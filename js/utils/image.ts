@@ -6,13 +6,13 @@ export interface ImageStr {
   data: string;
 }
 
-export function parseImageString(imageString: string | DataView | ImageStr): ImageStr {
+export function parseImageString(imageString: string | Uint8Array | ImageStr): ImageStr {
   if (typeof imageString === "object" && "height" in imageString && "width" in imageString && "data" in imageString)
     return imageString as ImageStr;
-  else if (imageString instanceof DataView) imageString = new TextDecoder().decode(imageString);
+  else if (imageString instanceof Uint8Array) imageString = new TextDecoder().decode(imageString);
   else if (typeof imageString !== "string") {
     console.error("Invalid imageString type:", typeof imageString, imageString);
-    throw new Error("Invalid imageString type. Expected string or DataView.");
+    throw new Error("Invalid imageString type. Expected string or Uint8Array.");
   }
   const headerIndex = imageString.indexOf("|");
   const header = imageString.slice(0, headerIndex);
@@ -33,9 +33,9 @@ export class LabelMap {
     public readonly data: string = "",
   ) {}
 
-  public static parse(labelMapStr: string | DataView | LabelMap): LabelMap {
+  public static parse(labelMapStr: string | Uint8Array | LabelMap): LabelMap {
     if (labelMapStr instanceof LabelMap) return labelMapStr;
-    if (labelMapStr instanceof DataView) labelMapStr = new TextDecoder().decode(labelMapStr);
+    if (labelMapStr instanceof Uint8Array) labelMapStr = new TextDecoder().decode(labelMapStr);
     if (typeof labelMapStr !== "string" || !labelMapStr.includes("|")) return new LabelMap();
 
     const maxLabelIndex = labelMapStr.indexOf("|");

@@ -1,5 +1,8 @@
 import * as React from "react";
 import { create, StoreApi, UseBoundStore } from "zustand";
+import { CachedFieldDef, CacheKey, NeoscopeTransport, ResourceDeserializer } from "./resourceCache";
+
+export type { CachedFieldDef, CacheKey, NeoscopeTransport, ResourceDeserializer };
 
 // ============================================================================
 //   --- NEOSCOPE STORE FACTORY ---
@@ -21,7 +24,7 @@ export function createNeoscopeStore<EventsList extends EventMap<EventsList> = {}
   ] {
     type Model = InferModel<S>;
 
-    // 1. The factory function that creates a new isolated store instance
+    // 1. Factory function that creates a new isolated store instance
     const createStoreInstance = (emitEvent?: EventEmitter): NeoscopeStore<Model, ActionsList, EventsList> => {
       const actions: Actions<Model, ActionsList> = options?.actions ?? (() => ({}) as ActionsList);
       const initialState = buildInitialState(schema);
@@ -43,12 +46,13 @@ export function createNeoscopeStore<EventsList extends EventMap<EventsList> = {}
       return store;
     };
 
-    // 2. Hook that use the store provided by the React context
+    // 2. Hook that consumes the store provided by the React context
     const useScopedStore: UseNeoscopeBoundStore<Model & ActionsList & EventsList> = <U>(
       selector?: (state: Model & ActionsList & EventsList) => U,
     ) => {
-      const store = React.useContext(NeoscopeStoreContext);
-      if (!store) throw new Error("This hook must be used within a NeoscopeStoreContext provider.");
+      const ctx = React.useContext(NeoscopeStoreContext);
+      if (!ctx) throw new Error("This hook must be used within a NeoscopeStoreContext provider.");
+      const { store } = ctx;
 
       // Create a proxy to intercept event calls and forward them to the store's emitEvent function
       const createStateProxy = (targetState: any) =>
@@ -102,7 +106,12 @@ export type NeoscopeStoreFactory<
   EventsList extends EventMap<EventsList> = {},
 > = (emitEvent?: EventEmitter) => NeoscopeStore<Model, ActionsList, EventsList>;
 
-export const NeoscopeStoreContext = React.createContext<NeoscopeStore<any, any> | null>(null);
+export interface NeoscopeContextValue {
+  store: NeoscopeStore<any, any>;
+  transport: NeoscopeTransport;
+}
+
+export const NeoscopeStoreContext = React.createContext<NeoscopeContextValue | null>(null);
 
 export interface UseNeoscopeBoundStore<State> {
   (): State;
@@ -156,17 +165,14 @@ export interface RecordDiscriminatedDef<
 
 export type SchemaNode =
   | FieldDef<any>
+  | CachedFieldDef<any>
   | SubModelDef<any>
   | SubModelDiscriminatedDef<any, any>
   | RecordDef<any>
   | RecordDiscriminatedDef<any, any>;
 export type ModelSchema = { [key: string]: SchemaNode };
 
-/** Declare a field in the model
- * @param defaultValue The default value for this field
- * @param opts Optional serialization/deserialization functions for this field
- * @returns A FieldDef object that can be used in a ModelSchema
- */
+/** Declare a standard synchronized field in the model */
 export function field<T>(
   defaultValue: T | (() => T),
   opts?: { serialize?: Serializer<T>; deserialize?: Deserializer<T> },
@@ -174,20 +180,20 @@ export function field<T>(
   return { __kind: "field", default: defaultValue, ...opts };
 }
 
-/** Declare a field referencing another model as a submodel
- * @param schema The schema of the submodel
- * @returns A SubModelDef object that can be used in a ModelSchema
- */
+/** Declare a read-only cached heavy resource field in the model (no serializer since frontend cannot mutate it) */
+export function cachedField<T>(
+  defaultValue: T | (() => T),
+  opts?: { deserialize?: ResourceDeserializer<T> },
+): CachedFieldDef<T> {
+  return { __kind: "cached_field", default: defaultValue, ...opts };
+}
+
+/** Declare a field referencing another model as a submodel */
 export function subModel<S extends ModelSchema>(schema: S): SubModelDef<S> {
   return { __kind: "submodel", schema };
 }
 
-/** Declare a field referencing a discriminated submodel that can vary according to a discriminator key
- * @param discriminatorKey The field name used as discriminator (e.g. "layer_type")
- * @param schemas A dictionary mapping discriminator values to ModelSchemas
- * @param defaultSchemaKey Optional key of the default schema to use for initial state
- * @returns A SubModelDiscriminatedDef object that can be used in a ModelSchema
- */
+/** Declare a field referencing a discriminated submodel that can vary according to a discriminator key */
 export function subModelDiscriminated<D extends string, M extends Record<string, ModelSchema>>(
   discriminatorKey: D,
   schemas: M,
@@ -202,12 +208,7 @@ export function subModelDiscriminated<D extends string, M extends Record<string,
   };
 }
 
-/** Declare a field that is a dictionary of submodels, where each key maps to a submodel defined by itemSchema
- *
- * @param itemSchema
- * @param defaultValue
- * @returns
- */
+/** Declare a field that is a dictionary of submodels */
 export function recordOf<S extends ModelSchema>(
   itemSchema: S,
   defaultValue: Record<string, InferModel<S>> = {},
@@ -215,12 +216,7 @@ export function recordOf<S extends ModelSchema>(
   return { __kind: "record", itemSchema, default: defaultValue };
 }
 
-/** Declare a field that is a dictionary of discriminated submodels, where each item can have a different schema according to discriminatorKey
- * @param discriminatorKey The field name used as discriminator (e.g. "layer_type")
- * @param schemas A dictionary mapping discriminator values to ModelSchemas
- * @param defaultValue Optional default dictionary of items
- * @returns A RecordDiscriminatedDef object that can be used in a ModelSchema
- */
+/** Declare a field that is a dictionary of discriminated submodels */
 export function recordOfDiscriminated<D extends string, M extends Record<string, ModelSchema>>(
   discriminatorKey: D,
   schemas: M,
@@ -243,15 +239,17 @@ export type InferUnionModel<M extends Record<string, ModelSchema>> = {
 export type InferModel<S extends ModelSchema> = {
   [K in keyof S]: S[K] extends FieldDef<infer T>
     ? T
-    : S[K] extends SubModelDef<infer Sub>
-      ? InferModel<Sub>
-      : S[K] extends SubModelDiscriminatedDef<any, infer M>
-        ? InferUnionModel<M>
-        : S[K] extends RecordDef<infer Item>
-          ? Record<string, InferModel<Item>>
-          : S[K] extends RecordDiscriminatedDef<any, infer M>
-            ? Record<string, InferUnionModel<M>>
-            : never;
+    : S[K] extends CachedFieldDef<any>
+      ? CacheKey<S[K]>
+      : S[K] extends SubModelDef<infer Sub>
+        ? InferModel<Sub>
+        : S[K] extends SubModelDiscriminatedDef<any, infer M>
+          ? InferUnionModel<M>
+          : S[K] extends RecordDef<infer Item>
+            ? Record<string, InferModel<Item>>
+            : S[K] extends RecordDiscriminatedDef<any, infer M>
+              ? Record<string, InferUnionModel<M>>
+              : never;
 };
 
 /** Automatic type inference for useNeoscopeStore of a Model schema */
@@ -259,13 +257,7 @@ export type UseModelSchema<S extends ModelSchema> = UseNeoscopeBoundStore<
   InferModel<S> & Actions<any, any> & EventMap<any>
 >;
 
-/** Resolve a schema node based on a path of keys. This function traverses the schema according to the provided path and returns the corresponding SchemaNode if found, or null if the path is invalid.
- * @param schema The root schema to start from
- * @param path An array of keys representing the path to traverse in the schema
- * @param currentState Optional current state to resolve discriminated nodes
- * @param incomingValue Optional incoming value for update targets
- * @return The SchemaNode at the end of the path, or null if the path is invalid
- */
+/** Resolve a schema node based on a path of keys */
 export function resolveSchemaNode(
   schema: ModelSchema,
   path: string[],
@@ -302,7 +294,6 @@ export function resolveSchemaNode(
         current = next;
       }
     } else if (current.__kind === "record") {
-      // Le segment est une clé dynamique du dictionnaire -> le nœud enfant a la structure itemSchema
       current = { __kind: "submodel", schema: current.itemSchema };
       currentVal = currentVal?.[segment];
     } else if (current.__kind === "record_discriminated") {
@@ -317,7 +308,7 @@ export function resolveSchemaNode(
       }
       currentVal = currentVal?.[segment];
     } else {
-      return null; // On ne peut pas descendre sous une feuille
+      return null; // Cannot traverse below a leaf node
     }
   }
   return current;
@@ -333,6 +324,8 @@ export function buildInitialState<S extends ModelSchema>(schema: S): InferModel<
   for (const [key, node] of Object.entries(schema)) {
     if (node.__kind === "field") {
       state[key] = typeof node.default === "function" ? (node.default as () => any)() : structuredClone(node.default);
+    } else if (node.__kind === "cached_field") {
+      state[key] = { __isCacheKey: true, key: "", schema: node } satisfies CacheKey;
     } else if (node.__kind === "submodel") {
       state[key] = buildInitialState(node.schema);
     } else if (node.__kind === "submodel_discriminated") {
@@ -351,9 +344,16 @@ export function buildInitialState<S extends ModelSchema>(schema: S): InferModel<
 /** Recursively deserialize a raw value according to the corresponding schema node */
 export function deserializeNode(node: SchemaNode, rawValue: any): any {
   switch (node.__kind) {
-    // ----------
     case "field":
       return node.deserialize ? node.deserialize(rawValue) : rawValue;
+
+    case "cached_field":
+      return {
+        __isCacheKey: true,
+        key: typeof rawValue === "string" ? rawValue : "",
+        schema: node,
+      } satisfies CacheKey;
+
     case "submodel":
       const base = buildInitialState(node.schema);
       if (rawValue && typeof rawValue === "object") {
@@ -365,7 +365,6 @@ export function deserializeNode(node: SchemaNode, rawValue: any): any {
       }
       return base;
 
-    // ----------
     case "submodel_discriminated":
       if (rawValue && typeof rawValue === "object") {
         const typeTag = rawValue[node.discriminatorKey] ?? node.defaultSchemaKey;
@@ -376,7 +375,6 @@ export function deserializeNode(node: SchemaNode, rawValue: any): any {
       }
       return rawValue;
 
-    // ----------
     case "record":
       const out: Record<string, any> = {};
       if (rawValue && typeof rawValue === "object") {
@@ -387,7 +385,6 @@ export function deserializeNode(node: SchemaNode, rawValue: any): any {
       }
       return out;
 
-    // ----------
     case "record_discriminated":
       const outDiscriminated: Record<string, any> = {};
       if (rawValue && typeof rawValue === "object") {
@@ -407,20 +404,20 @@ export function deserializeNode(node: SchemaNode, rawValue: any): any {
       }
       return outDiscriminated;
 
-    // ----------
     default:
       return rawValue;
   }
 }
 
-/** Recursively serialize a raw value according to the corresponding schema node */
+/** Recursively serialize a state value according to the corresponding schema node */
 export function serializeNode(node: SchemaNode, value: any): any {
   switch (node.__kind) {
-    // ----------
     case "field":
       return node.serialize ? node.serialize(value) : value;
 
-    // ----------
+    case "cached_field":
+      return value?.key ?? "";
+
     case "submodel":
       const out: Record<string, any> = {};
       for (const [k, childNode] of Object.entries(node.schema) as [string, SchemaNode][]) {
@@ -430,7 +427,6 @@ export function serializeNode(node: SchemaNode, value: any): any {
       }
       return out;
 
-    // ----------
     case "submodel_discriminated":
       const typeTag = value?.[node.discriminatorKey] ?? node.defaultSchemaKey;
       const targetSchema = typeTag ? node.schemas[typeTag] : undefined;
@@ -439,7 +435,6 @@ export function serializeNode(node: SchemaNode, value: any): any {
       }
       return value;
 
-    // ----------
     case "record":
       const outRecord: Record<string, any> = {};
       const itemNode: SubModelDef<any> = { __kind: "submodel", schema: node.itemSchema };
@@ -448,7 +443,6 @@ export function serializeNode(node: SchemaNode, value: any): any {
       }
       return outRecord;
 
-    // ----------
     case "record_discriminated":
       const outRecordDiscriminated: Record<string, any> = {};
       for (const [dictKey, dictVal] of Object.entries(value)) {
@@ -467,18 +461,13 @@ export function serializeNode(node: SchemaNode, value: any): any {
         }
       }
       return outRecordDiscriminated;
+
     default:
       return value;
   }
 }
 
-/** Update a state with the given updates
- *
- * @param schema The schema of the model
- * @param currentState The current state of the model
- * @param updates A flat object containing the updates to apply, where keys are dot-separated paths in the model
- * @returns An object containing the next state and a boolean indicating if any changes were made.
- */
+/** Update state with incoming flat patches */
 export function applyUpdates<S extends ModelSchema>(
   schema: S,
   currentState: InferModel<S>,
@@ -487,15 +476,13 @@ export function applyUpdates<S extends ModelSchema>(
   let nextState: any = { ...currentState };
   let hasChanges = false;
 
-  console.log("Applying updates:", updates, "to current state:", currentState, "with schema:", schema);
-
   for (const [flatKey, rawValue] of Object.entries(updates)) {
     if (flatKey === "__version__") continue;
     const parts = flatKey.split(".");
     const parentParts = parts.slice(0, -1);
     const targetKey = parts[parts.length - 1];
 
-    // 1. Suppression explicite d'une clé dans un Record
+    // 1. Explicit deletion of a key in a Record
     if (isDeletedMarker(rawValue)) {
       let curr: any = nextState;
       let valid = true;
@@ -514,7 +501,7 @@ export function applyUpdates<S extends ModelSchema>(
       continue;
     }
 
-    // 2. Remplacement complet du nœud cible (feuille, submodel ou record)
+    // 2. Full replacement of the target node
     const targetNode = resolveSchemaNode(schema, parts, nextState, rawValue);
     if (!targetNode) continue;
 
@@ -528,7 +515,9 @@ export function applyUpdates<S extends ModelSchema>(
       currOld = currOld?.[p];
     }
 
-    if (currOld?.[targetKey] !== deserializedValue) {
+    const isSameCacheKey = targetNode.__kind === "cached_field" && currOld?.[targetKey]?.key === deserializedValue?.key;
+
+    if (!isSameCacheKey && currOld?.[targetKey] !== deserializedValue) {
       currNew[targetKey] = deserializedValue;
       hasChanges = true;
     }
@@ -537,7 +526,6 @@ export function applyUpdates<S extends ModelSchema>(
   return { nextState, hasChanges };
 }
 
-/** Check if a value is a deleted marker */
 function isDeletedMarker(value: any): boolean {
   return value?.__deleted__ === true;
 }
@@ -546,14 +534,8 @@ const DELETED_MARKER = { __deleted__: true };
 // ============================================================================
 //     --- STATE DIFF COMPUTATION ---
 // ============================================================================
-/** Compute the difference between two states based on the schema, returning a flat object of updates
- * @param schema The schema of the model
- * @param prevState The previous state of the model
- * @param nextState The next state of the model
- * @param prefix A prefix for the keys in the diff (used for recursion)
- * @param diff An accumulator for the diff (used for recursion)
- * @returns A flat object containing the differences between prevState and nextState, where keys are dot-separated paths in the model
- */
+
+/** Compute flat state diff for frontend -> Python synchronization */
 export function computeStateDiff(
   schema: ModelSchema,
   prevState: any,
@@ -568,7 +550,10 @@ export function computeStateDiff(
 
     if (prevVal === nextVal) continue;
 
-    if (node.__kind === "field") {
+    if (node.__kind === "cached_field") {
+      // Cached resources are strictly read-only from the frontend perspective
+      continue;
+    } else if (node.__kind === "field") {
       diff[path] = serializeNode(node, nextVal);
     } else if (node.__kind === "submodel") {
       if (!prevVal || !nextVal) {

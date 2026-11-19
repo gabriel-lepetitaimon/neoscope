@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import functools
 import types
-from collections.abc import Callable, Generator, Iterator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
-from typing import Annotated, Any, Self, Union, get_args, get_origin
+from typing import Annotated, Any, Union, get_args, get_origin
 
 import pydantic
 
-from neoscope.utils import ContextFlag
+from ..utils import ContextFlag
+from .resources import _CachedValue
 
 _DELETED = {"__deleted__": True}
 
@@ -28,6 +29,13 @@ class BaseModel(pydantic.BaseModel):
         self._silence_change_notifications = ContextFlag()
         for field_name in self.model_all_fields():
             self._bind_field_watcher(field_name, getattr(self, field_name))
+
+    def __getattribute__(self, name: str) -> Any:
+        val = super().__getattribute__(name)
+        # Unwrap _CachedValue transparently so Python consumers access the underlying object directly
+        if isinstance(val, _CachedValue):
+            return val.value
+        return val
 
     @classmethod
     def _is_subclass(cls, tp: Any) -> bool:
@@ -59,11 +67,11 @@ class BaseModel(pydantic.BaseModel):
 
     @classmethod
     def _is_model_dict_field(cls, field_name: str) -> bool:
-        """Indique si le champ est déclaré comme un dictionnaire de BaseModel (recordOf)."""
+        """Indicate whether the field is declared as a dictionary of BaseModel (recordOf)."""
         return cls._get_watched_dict_adapter(field_name) is not None
 
     def _bind_field_watcher(self, field_name: str, value: Any) -> None:
-        """Bind a watcher to a field if the value is a BaseModel or a dict. This allows nested models to notify the parent model of changes."""
+        """Bind a watcher to a field if the value is a BaseModel or a dict of BaseModels."""
         if isinstance(value, BaseModel):
             value.on_change(self._notify_watchers, prefix=f"{field_name}.", silenceable=False)
         elif isinstance(value, dict) and not isinstance(value, _WatchedDict):
@@ -78,49 +86,34 @@ class BaseModel(pydantic.BaseModel):
                     on_delete=lambda sub_key, f=field_name: self._notify_watchers(f"{f}.{sub_key}", _DELETED),
                     value_adapter=adapter,
                 )
-                # Inplace the watched dict directly in the dict. Using setattr here would trigger the pydantic validator
-                # which would cast the _WatchedDict back to a regular dict.
+                # Store the watched dict directly in __dict__ to bypass Pydantic's validate_assignment
                 self.__dict__[field_name] = watched  # type: ignore
 
     def on_change(self, callback: Callable[[str, Any], None], prefix: str = "", silenceable: bool = False) -> None:
-        """Add a watcher callback that will be called when the model changes.
-        The callback will be called with the name of the field that changed and its new value.
-        """
+        """Add a watcher callback that will be called when the model changes."""
         self._watchers.append((prefix, silenceable, callback))
 
     def notify_field_changed(self, field_name: str) -> None:
-        """Force the sending of a notification for a modified atomic field in place (e.g., list, simple dict, ndarray)."""
+        """Force sending a notification for an atomic field modified in place (e.g., list, simple dict, ndarray)."""
         if field_name in type(self).model_all_fields():
             self._notify_watchers(field=field_name, value=getattr(self, field_name))
 
     @contextmanager
     def mutate(self, field_name: str) -> Generator[Any]:
-        """Context manager allowing to mutate an atomic field in place and notify on exit.
-
-        Example
-        -------
-        >>> class MyModel(BaseModel):
-        ...     my_list: list[int] = []
-        ...
-        >>> m = MyModel()
-        >>> with m.mutate("my_list") as my_list:
-        ...     my_list.append(1)
-        ... # The watcher will be notified of the change to 'my_list' when exiting the context.
-        """
+        """Context manager allowing to mutate an atomic field in place and notify on exit."""
         yield getattr(self, field_name)
         self.notify_field_changed(field_name)
 
     def _notify_watchers(self, field: str, value: Any) -> None:
         """Notify all watchers of a change in the model."""
         for watcher_prefix, silenceable, watcher in self._watchers:
-            # watcher = watcher_ref()
             if watcher is not None and (not silenceable or not self._silence_change_notifications):
                 watcher(f"{watcher_prefix}{field}", value)
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name in type(self).model_fields:
             old_value = getattr(self, name, None)
-            super().__setattr__(name, value)  # Set value applying pydantic validation
+            super().__setattr__(name, value)
             new_value = getattr(self, name)
 
             self._bind_field_watcher(name, new_value)
@@ -141,7 +134,7 @@ class BaseModel(pydantic.BaseModel):
         return curr
 
     def dump_flat_json(self, *, sep: str = ".", prefix: str = "") -> dict[str, Any]:
-        """Aplatit le modèle pour l'état initial complet."""
+        """Flatten the model for initial full state serialization."""
         flat: dict[str, Any] = {}
         serialized = self.model_dump(mode="json")
 
@@ -152,7 +145,7 @@ class BaseModel(pydantic.BaseModel):
 
             if isinstance(val, BaseModel):
                 flat.update(val.dump_flat_json(sep=sep, prefix=key))
-            elif isinstance(val, dict) and any(isinstance(v, BaseModel) for v in val.values()):
+            elif isinstance(val, dict) and type(self)._is_model_dict_field(field_name):
                 assert ser_val is not None, f"Serialized value for field {field_name} is None"
                 for dict_key, dict_item in val.items():
                     item_prefix = f"{key}{sep}{dict_key}"
@@ -167,7 +160,7 @@ class BaseModel(pydantic.BaseModel):
 
 
 def _extract_model_dict_value_type(annotation: Any) -> Any | None:
-    """Retourne le type de valeur V si l'annotation est un dict[str, V] où V est un BaseModel, sinon None."""
+    """Return value type V if annotation is dict[str, V] where V inherits from BaseModel, else None."""
     origin = get_origin(annotation)
     if origin is Annotated:
         return _extract_model_dict_value_type(get_args(annotation)[0])
@@ -185,7 +178,7 @@ def _extract_model_dict_value_type(annotation: Any) -> Any | None:
 
 
 class _WatchedDict(dict):
-    """Dictionnaire observable séparant mutations et suppressions."""
+    """Observable dictionary separating mutations and deletions."""
 
     def __init__(
         self,

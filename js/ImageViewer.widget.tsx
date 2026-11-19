@@ -1,5 +1,5 @@
 import * as React from "react";
-import { createNeoscopeRenderer, createNeoscopeStore, field } from "./framework-glue/base";
+import { cachedField, createNeoscopeRenderer, createNeoscopeStore, field, useCache } from "./framework-glue/base";
 import { useZoomTransform, ZoomAreaController } from "./utils/zoom-area-controller";
 import { useSceneMouseEventListener } from "./utils/zoom-area-events";
 import { Point, PointLike, Rect } from "./utils/geometry";
@@ -9,12 +9,14 @@ import RulerAxis from "./components/RulerAxis";
 import "./css/ImageViewer.css";
 import CursorOverlay from "./components/CursorOverlay";
 import { createInstanciatedStore } from "./utils/zustand";
+import { fieldRect } from "./framework-glue/basic-fields";
 
 /*************************************************************************
  *  === ImageViewer MODEL ===
  *************************************************************************/
 const Model = {
-  image: field<ImageStr>({ width: 0, height: 0, data: "" }, { deserialize: (bytes) => parseImageString(bytes) }),
+  image: cachedField<ImageStr>({ width: 0, height: 0, data: "" }, { deserialize: (bytes) => parseImageString(bytes) }),
+  domain: fieldRect(() => new Rect(new Point(0, 0), new Point(1, 1))),
 };
 interface Events {
   onClick: (y: number, x: number) => void;
@@ -37,9 +39,8 @@ const useCursorStore = createInstanciatedStore<CursorStore>("ImageViewer.cursor"
 
 const ImageViewer = () => {
   // === UNPACK STATE ===
-  const { image, onClick } = useImageViewerStore();
-  const { height, width, data } = image;
-  const domain = new Rect(new Point(height, width));
+  const { image, onClick, domain } = useImageViewerStore();
+  const [{ data }, loading] = useCache(image);
   const leftRuler = true;
   const topRuler = true;
   const cursorInstance = 0;
@@ -92,10 +93,14 @@ const ImageViewer = () => {
       >
         <div className={"ImageViewport"}>
           <div style={sceneTransform}>
-            <img
-              src={data}
-              style={{ width: "100%", height: "100%", imageRendering: pixelSize < 7 ? "auto" : "pixelated" }}
-            />
+            {loading >= 1 ? (
+              <img
+                src={data}
+                style={{ width: "100%", height: "100%", imageRendering: pixelSize < 7 ? "auto" : "pixelated" }}
+              />
+            ) : (
+              <div className="ImageLoadingOverlay">Loading {loading * 100}%...</div>
+            )}
           </div>
         </div>
 
@@ -128,7 +133,9 @@ function HorizontalRuler({ thickness, zoomController, cursorInstance, style }: R
     <RulerAxis
       orientation={"horizontal"}
       center={() => zoomController.state.center.x}
-      cursorPos={() => useCursorStore(cursorInstance, (state) => state.cursorPos?.x || null)}
+      cursorPos={() =>
+        useCursorStore(cursorInstance, (state) => (state.cursorPos ? Math.round(state.cursorPos.x) : null))
+      }
       onPanCenter={(delta) => zoomController.panHorizontallyBy(delta)}
       onSetCenter={(x) => zoomController.setCenterX(x)}
       axisInterval={{ start: zoomController.state.sceneDomain.left, end: zoomController.state.sceneDomain.right }}
@@ -143,7 +150,9 @@ function VerticalRuler({ thickness, zoomController, cursorInstance, style }: Rul
     <RulerAxis
       orientation={"vertical"}
       center={() => zoomController.state.center.y}
-      cursorPos={() => useCursorStore(cursorInstance, (state) => state.cursorPos?.y || null)}
+      cursorPos={() =>
+        useCursorStore(cursorInstance, (state) => (state.cursorPos ? Math.round(state.cursorPos.y) : null))
+      }
       onPanCenter={(delta) => zoomController.panVerticallyBy(delta)}
       onSetCenter={(y) => zoomController.setCenterY(y)}
       axisInterval={{ start: zoomController.state.sceneDomain.top, end: zoomController.state.sceneDomain.bottom }}

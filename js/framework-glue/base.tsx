@@ -1,14 +1,31 @@
 import React from "react";
 import { createAnywidgetRenderer } from "./anywidget";
 import { createStreamlitRenderer } from "./streamlit";
-import { NeoscopeStore, NeoscopeStoreContext, NeoscopeStoreFactory } from "./neoscopeStore";
+import {
+  NeoscopeStore,
+  NeoscopeStoreContext,
+  NeoscopeStoreFactory,
+  NeoscopeTransport,
+  CachedFieldDef,
+  CacheKey,
+} from "./neoscopeStore";
+import { resourceCache } from "./resourceCache";
 import "__FRAMEWORK_CSS__";
 import { ResizeHeightHandle } from "../components/resizable";
 
-export type { NeoscopeStore, NeoscopeStoreFactory, UseModelSchema, InferModel } from "./neoscopeStore";
+export type {
+  NeoscopeStore,
+  NeoscopeStoreFactory,
+  UseModelSchema,
+  InferModel,
+  CachedFieldDef,
+  CacheKey,
+  NeoscopeTransport,
+} from "./neoscopeStore";
 export {
   createNeoscopeStore,
   field,
+  cachedField,
   subModel,
   subModelDiscriminated,
   recordOf,
@@ -20,13 +37,50 @@ export interface WidgetRendererOpts {
   resizeableHeight?: number;
 }
 
+/** React hook to asynchronously resolve a CacheKey<S> from the global resource cache.
+ * Returns [resolvedValueOrDefault, progressPercentage].
+ */
+export function useCache<S extends CachedFieldDef<any>>(
+  cacheKey: CacheKey<S>,
+): [T: S extends CachedFieldDef<infer T> ? T : never, progress: number] {
+  const ctx = React.useContext(NeoscopeStoreContext);
+  const key = cacheKey.key;
+
+  // 1. Retain reference while mounted and trigger fetch if missing
+  React.useEffect(() => {
+    if (!key) return;
+    resourceCache.retain(key);
+    resourceCache.ensureFetched(cacheKey, ctx?.transport.fetchResource);
+    return () => resourceCache.release(key);
+  }, [key, cacheKey, ctx?.transport.fetchResource]);
+
+  // 2. Subscribe to chunk progress and completion updates
+  const snapshotValue = React.useSyncExternalStore(
+    React.useCallback((onStoreChange) => resourceCache.subscribe(key, onStoreChange), [key]),
+    () => {
+      const s = resourceCache.getSnapshot(key);
+      return s.status === "ready" ? s.data : s.progress;
+    },
+  );
+
+  const entry = resourceCache.getSnapshot(key);
+  if (entry.status === "ready") {
+    return [entry.data, 1];
+  }
+
+  const defaultVal =
+    typeof cacheKey.schema.default === "function" ? (cacheKey.schema.default as () => any)() : cacheKey.schema.default;
+
+  return [defaultVal, typeof snapshotValue === "number" ? snapshotValue : 0];
+}
+
 export function createNeoscopeRenderer<Model extends Record<string, any>>(
   render: () => React.ReactNode,
   createStore: NeoscopeStoreFactory<Model, any, any>,
   opts?: WidgetRendererOpts,
 ) {
-  const renderWithStore = (store: NeoscopeStore<Model, any, any>) => (
-    <NeoscopeWidgetContainer store={store} opts={opts}>
+  const renderWithStore = (store: NeoscopeStore<Model, any, any>, transport: NeoscopeTransport = {}) => (
+    <NeoscopeWidgetContainer store={store} transport={transport} opts={opts}>
       {render()}
     </NeoscopeWidgetContainer>
   );
@@ -38,16 +92,15 @@ export function createNeoscopeRenderer<Model extends Record<string, any>>(
 
 /* ==============================================================
     NeoscopeWidgetContainer
-    A simple container component to wrap the widget content.
-    It can be used to apply common styles or layout properties to the widget.
    ============================================================== */
 interface NeoscopeWidgetContainerProps {
   store: NeoscopeStore<any, any, any>;
+  transport: NeoscopeTransport;
   opts?: WidgetRendererOpts;
-  children: React.ReactNode; // Accepts any valid React child
+  children: React.ReactNode;
 }
 
-function NeoscopeWidgetContainer({ store, opts, children }: NeoscopeWidgetContainerProps) {
+function NeoscopeWidgetContainer({ store, transport, opts, children }: NeoscopeWidgetContainerProps) {
   let style: React.CSSProperties = {};
   let className = "neoscope-widget";
   if (opts?.maximizableHeight) className += " maximizable-height";
@@ -66,7 +119,7 @@ function NeoscopeWidgetContainer({ store, opts, children }: NeoscopeWidgetContai
     style["--widget-height"] = `${height}px`;
   }
   return (
-    <NeoscopeStoreContext.Provider value={store}>
+    <NeoscopeStoreContext.Provider value={{ store, transport }}>
       <div className={className} style={style}>
         {children}
         {resizeHandle}

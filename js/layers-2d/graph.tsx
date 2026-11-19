@@ -61,7 +61,7 @@ export const GraphSchema = {
   node_color: fieldDiscreteColorScale(() => new DiscreteColorScale(["black"])),
   node_size: field<number>(5.0),
   node_stroke_width: field<number>(1.0),
-  edge_mode: field<"line" | "bspline" | "curves">("line"),
+  edge_mode: field<"line" | "bspline" | "curve" | "auto">("line"),
   edge_color: fieldDiscreteColorScale(() => new DiscreteColorScale(["white"])),
   edge_width: field<number>(1.5), // Optionnel, utile pour contrôler l'épaisseur des arcs
 };
@@ -91,7 +91,7 @@ export const GraphLayer = memoLayer<typeof GraphSchema>(
           },
         };
 
-        if (model.edge_mode === "bspline" && model.edge_paths?.[i]) {
+        if ((model.edge_mode === "auto" || model.edge_mode === "bspline") && model.edge_paths?.[i]) {
           model.edge_paths[i].forEach((seg, segIdx) => {
             const d = bsplineToSvgPath(seg.bspline);
             if (!d) return;
@@ -99,7 +99,7 @@ export const GraphLayer = memoLayer<typeof GraphSchema>(
               <path key={`e-${i}-${segIdx}`} d={d} fill="none" strokeDasharray={seg.dasharray} {...style} />,
             );
           });
-        } else if (model.edge_mode === "curves" && model.edge_curves?.[i]) {
+        } else if ((model.edge_mode === "auto" || model.edge_mode === "curve") && model.edge_curves?.[i]) {
           const d = d3LineGenerator(model.edge_curves[i]);
           if (!d) continue;
           edgePaths.push(<path key={`e-${i}`} d={d} fill="none" {...style} />);

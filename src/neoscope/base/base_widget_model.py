@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, ParamSpec, Self
 import pydantic
 
 from .base_model import _DELETED, BaseModel
+from .resources import RSC_PREFIX, _CachedValue
 
 _WIDGET_KEY = "__WIDGET__"
 P = ParamSpec("P")
@@ -41,14 +42,13 @@ class BaseWidgetModel(BaseModel):
         for attr_value in cls.__dict__.values():
             if callable(attr_value) and hasattr(attr_value, "_callback_on_event"):
                 event_name = attr_value._callback_on_event
-                # Register the event callback
                 events_callback[event_name] = attr_value
         cls._events_callback = events_callback
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self._anywidget: NeoscopeAnyWidget[Self] | None = None
-        self._event_listeners: dict[str, list[Callable[..., Any]]] = {}  # Instance specific event listeners
+        self._event_listeners: dict[str, list[Callable[..., Any]]] = {}
 
     @classmethod
     def widget_name(cls) -> str:
@@ -64,7 +64,7 @@ class BaseWidgetModel(BaseModel):
 
     ### STATE SYNCHRONIZATION ###
     def on_frontend_change(self, keys: str | Sequence[str], value) -> bool:
-        """Update the widget when the model changes."""
+        """Update the model when a state patch is received from the frontend."""
         if self._silence_change_notifications:
             return False
 
@@ -77,7 +77,7 @@ class BaseWidgetModel(BaseModel):
 
         last_key = keys[-1]
 
-        # Suppression explicite d'une clé de dictionnaire
+        # Explicit deletion of a dictionary key
         if value == _DELETED:
             if isinstance(curr, dict) and last_key in curr:
                 with self._silence_change_notifications:
@@ -85,10 +85,15 @@ class BaseWidgetModel(BaseModel):
                 return True
             return False
 
+        # Block frontend -> Python updates on cached resource fields (strictly read-only from frontend)
+        if isinstance(curr, BaseModel):
+            raw_current = curr.__dict__.get(last_key)
+            if isinstance(raw_current, _CachedValue) or (isinstance(value, str) and value.startswith(RSC_PREFIX)):
+                return False
+
         with self._silence_change_notifications:
             try:
                 if isinstance(curr, dict):
-                    # Pydantic valide/convertit automatiquement si value est un dict représentant un BaseModel
                     curr[last_key] = value
                 else:
                     setattr(curr, last_key, value)
@@ -112,30 +117,16 @@ class BaseWidgetModel(BaseModel):
         """Call the internal event handler and all dynamic event listeners for the given event name."""
         kwargs = kwargs or {}
 
-        # 1. Call the internal event handler (registered with @event) if it exists
         internal_cb = type(self)._events_callback.get(event_name)
         if internal_cb is not None:
             internal_cb(self, *args, **kwargs)
 
-        # 2. Call all dynamic event listeners (registered with @event_subscribe)
-        # (Iterate over a copy, in case listeners are removed during iteration)
         for listener in list(self._event_listeners.get(event_name, [])):
             listener(*args, **kwargs)
 
     ### ANYWIDGET INTEGRATION ###
     def anywidget(self, single: bool = False) -> NeoscopeAnyWidget[Self]:
-        """Create a NeoscopeAnyWidget instance from the model.
-
-        Parameters
-        ----------
-        single : bool, optional
-            If True, create a new AnyWidget instance each time. If False, reuse the same AnyWidget instance for the model. Default is False.
-
-        Returns
-        -------
-        NeoscopeAnyWidget[Self]
-            An AnyWidget wrapper of this widget.
-        """
+        """Create a NeoscopeAnyWidget instance from the model."""
         from .anywidget import render_anywidget
 
         if single:
@@ -160,8 +151,6 @@ class BaseWidgetModel(BaseModel):
         from .streamlit import render_streamlit
 
         return render_streamlit(self, key=key)
-
-    # TODO: bind _repr_* method to anywidget if in jupyter environment
 
 
 ################################################
@@ -188,7 +177,7 @@ class EventSubscription:
 
 
 class BoundEventSubscriber[**P]:
-    """Object bound to a model intance, allowing to subscribe to an event with a callback."""
+    """Object bound to a model instance, allowing to subscribe to an event with a callback."""
 
     def __init__(self, model: BaseWidgetModel, event_name: str, doc: str | None = None):
         self._model = model
@@ -213,16 +202,7 @@ def event(name: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
 def event_subscribe(
     name: str,
 ) -> Callable[[Callable[P, Any]], EventSubscribeDescriptor[P]]:
-    """Decorator for exposing a typed and documented subscription method on the model.
-
-    The signature of the decorated method defines the expected type for the callback:
-    ```python
-    @event_subscribe("click")
-    def on_click(value: int) -> None:
-        '''Called when the button is clicked.'''
-        ...
-    ```
-    """
+    """Decorator for exposing a typed and documented subscription method on the model."""
 
     def decorator(func: Callable[P, Any]) -> EventSubscribeDescriptor[P]:
         return EventSubscribeDescriptor[P](name, func)

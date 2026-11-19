@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import weakref
 from typing import Any
 
@@ -7,8 +8,10 @@ from .. import __asset_dir__
 from ..utils.safe_import import anywidget, traitlets
 from .base_model import _DELETED, BaseModel, is_deleted
 from .base_widget_model import _WIDGET_KEY, BaseWidgetModel
+from .resources import ResourceManager
 
 _FRONTEND_DATA_KEY = "_frontend_data"
+CHUNK_SIZE = 1024 * 1024  # 1 MiB per binary chunk
 
 
 def render_anywidget[MODEL: BaseWidgetModel](widget: MODEL) -> NeoscopeAnyWidget[MODEL]:
@@ -16,22 +19,20 @@ def render_anywidget[MODEL: BaseWidgetModel](widget: MODEL) -> NeoscopeAnyWidget
 
 
 class NeoscopeAnyWidget[MODEL: BaseWidgetModel](anywidget.AnyWidget):
-    """Base class for all widgets in the neoscope package.
-    This class provides a common interface for all widgets.
-    """
+    """Base class for all widgets in the neoscope package."""
 
     _frontend_data = traitlets.Dict().tag(sync=True)
-    """The _frontend_data traitlet is used to send the initial model data to the frontend and provide a way to save the model state in the frontend. All subsequent changes to the model are sent as patch messages."""
 
     def __init__(self, model: MODEL):
         super().__init__()
         self._model = weakref.ref(model)
         self._version = 0
+        self._active_transfers: set[asyncio.Task[Any]] = set()
         setattr(self, _FRONTEND_DATA_KEY, model.model_dump(mode="json") | {"__version__": self._version})
         self.on_msg(self.on_msg_received)
         model.on_change(self.on_python_model_change, silenceable=True)
 
-    def on_python_model_change(self, field: str, value: Any):
+    def on_python_model_change(self, field: str, value: Any) -> None:
         model = self._model()
         if model is None or model._silence_change_notifications:
             return
@@ -41,14 +42,21 @@ class NeoscopeAnyWidget[MODEL: BaseWidgetModel](anywidget.AnyWidget):
         serialized_patch = _DELETED if is_deleted(value) else model.serialize_field(field)
         self.send({"patch": {field: serialized_patch}, "__version__": self._version})
 
-    def on_msg_received(self, widget, msg, buffers):
-        """Gère les messages custom reçus du frontend (événements et patchs d'état)."""
+    def on_msg_received(self, widget: Any, msg: Any, buffers: Any) -> None:
+        """Handle custom messages received from the frontend (events, state patches, resource fetches)."""
         model = self._model()
         self._last_received_msg = msg
         if model is None:
             return
 
-        # 1. UI Event messages  (ex: click)
+        # 0. Asynchronous heavy resource fetch request
+        if (fetch_key := msg.get("fetchRsc")) is not None and isinstance(fetch_key, str):
+            task = asyncio.create_task(self._stream_resource(fetch_key))
+            self._active_transfers.add(task)
+            task.add_done_callback(self._active_transfers.discard)
+            return
+
+        # 1. UI Event messages (e.g., click)
         if (event_msg := msg.get("event")) is not None and isinstance(event_msg, dict):
             event_type = event_msg.get("type")
             if isinstance(event_type, str):
@@ -58,7 +66,7 @@ class NeoscopeAnyWidget[MODEL: BaseWidgetModel](anywidget.AnyWidget):
                     kwargs=event_msg.get("kwargs", {}),
                 )
 
-        # 2. Frontend state patch messages (ex: input value change)
+        # 2. Frontend state patch messages (e.g., input value change)
         if (patch := msg.get("patch")) is not None and isinstance(patch, dict):
             incoming_version = msg.get("__version__", self._version + 1)
             if incoming_version < self._version:
@@ -68,17 +76,50 @@ class NeoscopeAnyWidget[MODEL: BaseWidgetModel](anywidget.AnyWidget):
             for key, new_value in patch.items():
                 model.on_frontend_change(key, new_value)
 
+    async def _stream_resource(self, key: str) -> None:
+        """Asynchronously stream a binary resource in chunks over anywidget buffers."""
+        entry = ResourceManager.get().get_resource(key)
+        if entry is None:
+            self.send({"rscError": key, "reason": "not_found"})
+            return
+
+        # Acquire a temporary reference handle during transfer to prevent premature eviction
+        handle = ResourceManager.get().acquire(key)
+        try:
+            data = entry.data
+            total_bytes = len(data)
+            total_chunks = max(1, (total_bytes + CHUNK_SIZE - 1) // CHUNK_SIZE)
+
+            for idx in range(total_chunks):
+                start = idx * CHUNK_SIZE
+                end = min(start + CHUNK_SIZE, total_bytes)
+                chunk = data[start:end]
+                self.send(
+                    {
+                        "rscChunk": {
+                            "key": key,
+                            "index": idx,
+                            "totalChunks": total_chunks,
+                            "totalBytes": total_bytes,
+                            "offset": start,
+                        }
+                    },
+                    buffers=[chunk],
+                )
+                # Yield control back to the event loop between chunks
+                await asyncio.sleep(0)
+        finally:
+            del handle
+
     @classmethod
     def specialize(cls, model_cls: type[MODEL]) -> type[NeoscopeAnyWidget[MODEL]]:
         """Create a specialized AnyWidget class for the given model type."""
         if not issubclass(model_cls, BaseWidgetModel):
             raise TypeError(f"model must be a subclass of BaseWidgetModel, got {model_cls}")
 
-        # === Check for existing specialized class ===
         if hasattr(model_cls, "_anywidget_cls"):
             return model_cls._anywidget_cls  # type: ignore
 
-        # === Otherwise create the specialized class ===
         widget_name = getattr(model_cls, _WIDGET_KEY, None)
         if not isinstance(widget_name, str):
             widget_name = getattr(widget_name, "default", None)

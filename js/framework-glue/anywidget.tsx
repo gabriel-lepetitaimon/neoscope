@@ -1,14 +1,22 @@
 import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { Render } from "@anywidget/types";
-import { NeoscopeStore, NeoscopeStoreFactory, serializeNode, applyUpdates, computeStateDiff } from "./neoscopeStore";
+import {
+  NeoscopeStore,
+  NeoscopeStoreFactory,
+  NeoscopeTransport,
+  serializeNode,
+  applyUpdates,
+  computeStateDiff,
+} from "./neoscopeStore";
+import { resourceCache } from "./resourceCache";
 
 interface NeoscopeAnyWidgetModel {
   _frontend_data: Record<string, any>;
 }
 
 export function createAnywidgetRenderer<Model extends Record<string, any>>(
-  render: (store: NeoscopeStore<Model, any>) => React.ReactNode,
+  render: (store: NeoscopeStore<Model, any>, transport: NeoscopeTransport) => React.ReactNode,
   createStore: NeoscopeStoreFactory<Model, any>,
   debounceMs: number = 50,
 ) {
@@ -17,16 +25,21 @@ export function createAnywidgetRenderer<Model extends Record<string, any>>(
       model.send({ event: { type: eventName, args } });
     }
 
+    // Transport callbacks bound to this specific AnyWidget instance
+    const transport: NeoscopeTransport = {
+      fetchResource: (key: string) => model.send({ fetchRsc: key }),
+    };
+
     // Create the store and the React root for this widget instance
     const store = createStore((eventName, eventArgs) => sendEvent(eventName, eventArgs));
     const root = createRoot(el);
     el.classList.add("neoscope-widget-root");
 
-    // Listen to changes from the React store and update the Python model accordingly
+    // Track state version for bi-directional synchronization
     let currentVersion: number = -1;
     let lastSyncedState = store.getState();
 
-    // Debounce mechanism to avoid sending too many updates in a short time
+    // Debounce mechanism to batch rapid frontend updates
     let sendTimeout: ReturnType<typeof setTimeout> | null = null;
     let pendingPatch: Record<string, any> = {};
 
@@ -38,14 +51,13 @@ export function createAnywidgetRenderer<Model extends Record<string, any>>(
     }
 
     function updateLocalSnapshot(state: any) {
-      // Update the local snapshot of the frontend state so it may be saved with the notebook
-      // but don't call save_changes() to avoid triggering a full sync with Python.
+      // Update local traitlet snapshot for notebook persistence without triggering save_changes()
       const fullSnapshot = serializeNode({ __kind: "submodel", schema: store.schema }, state);
       fullSnapshot.__version__ = currentVersion;
       model.set("_frontend_data", fullSnapshot);
     }
 
-    // 1. Initialize the store with the traitlet's _frontend_data
+    // 1. Initialize store with initial _frontend_data traitlet
     const initialData = model.get("_frontend_data");
     if (initialData) {
       currentVersion = initialData.__version__ ?? 0;
@@ -56,14 +68,13 @@ export function createAnywidgetRenderer<Model extends Record<string, any>>(
       }
     }
 
-    // 2. Frontend (Zustand) -> Python (Partial udpate)
+    // 2. Frontend (Zustand) -> Python (Partial patch updates)
     const unsubscribeStore = store.subscribe((state) => {
       const diff = computeStateDiff(store.schema, lastSyncedState, state);
       lastSyncedState = state;
 
       if (Object.keys(diff).length === 0) return;
 
-      // Accumule les changements dans le patch en attente
       Object.assign(pendingPatch, diff);
       updateLocalSnapshot(state);
 
@@ -76,9 +87,23 @@ export function createAnywidgetRenderer<Model extends Record<string, any>>(
       }
     });
 
-    /// 3. Python -> Frontend (Réception des messages custom)
-    function onCustomMessage(msg: any) {
-      if (!msg || typeof msg !== "object" || !msg.patch) return;
+    // 3. Python -> Frontend (Custom messages: binary resource chunks and state patches)
+    function onCustomMessage(msg: any, buffers?: DataView[]) {
+      if (!msg || typeof msg !== "object") return;
+
+      // Handle binary resource chunks streamed from Python
+      if (msg.rscChunk && buffers && buffers.length > 0) {
+        resourceCache.onChunkReceived(msg.rscChunk, buffers[0]);
+        return;
+      }
+
+      // Handle missing or failed resource errors
+      if (msg.rscError) {
+        resourceCache.onError(msg.rscError);
+        return;
+      }
+
+      if (!msg.patch) return;
 
       const incomingVersion = msg.__version__ ?? 0;
       if (incomingVersion <= currentVersion) return;
@@ -93,7 +118,7 @@ export function createAnywidgetRenderer<Model extends Record<string, any>>(
     }
 
     model.on("msg:custom", onCustomMessage);
-    root.render(render(store)); // Render the React component with the appropriate store
+    root.render(render(store, transport));
 
     return () => {
       if (sendTimeout) {
@@ -101,7 +126,7 @@ export function createAnywidgetRenderer<Model extends Record<string, any>>(
         sendPendingPatch();
       }
       unsubscribeStore();
-      model.off("change:_frontend_data", onCustomMessage);
+      model.off("msg:custom", onCustomMessage);
       root.unmount();
     };
   };

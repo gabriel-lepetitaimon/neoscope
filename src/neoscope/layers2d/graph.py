@@ -38,19 +38,19 @@ class GraphLayer(BaseLayer2D, layer_type="Graph"):
     node_color: DiscreteColorScale = Field(default_factory=lambda: DiscreteColorScale(["white"]))
     """ Color scale for node stroke colors. Can be a single color for all nodes or a mapping of node indices to colors."""
 
-    node_size: float = 5.0
+    node_size: float = 10.0
     """ Size of the nodes in pixels."""
 
-    node_stroke_width: float = 1.0
+    node_stroke_width: float = 2.0
     """ Width of the node strokes in pixels."""
 
-    edge_mode: Literal["line", "bspline", "curves"] = "line"
+    edge_mode: Literal["line", "bspline", "curve", "auto"] = "auto"
     """ Mode of rendering the graph. Can be 'line' for straight lines in between nodes, 'bspline' for B-spline curves, or 'curves' for pixel-based curves."""
 
     edge_color: DiscreteColorScale
     """ Color scale for edge colors. Can be a single color for all edges or a mapping of edge indices to colors."""
 
-    edge_width: float | list[float] = 1.0
+    edge_width: float | list[float] = 3.0
     """ Width of the edges in pixels. Can be a single width for all edges or a list of widths for each edge."""
 
     @computed_field
