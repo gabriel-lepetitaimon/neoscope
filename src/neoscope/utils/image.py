@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import base64
 import os
 import re
@@ -5,10 +7,10 @@ from pathlib import Path
 from typing import Annotated, Literal, TypeAlias, overload
 
 import numpy as np
-from pydantic import BeforeValidator, PlainSerializer, WithJsonSchema
+from pydantic import BeforeValidator, PlainSerializer, PlainValidator, WithJsonSchema
 from pydantic_core import PydanticSerializationError, core_schema
 
-from .color import Color, ColorLike
+from glakit.color import RGB, ColorLike
 
 
 def load_image_from_url(url: str | Path):
@@ -93,8 +95,8 @@ def checkerboard(
     shape_ = shape + (3,)
     tile12 = np.concatenate(
         [
-            np.full(square_size + (3,), Color(color1), dtype=np.uint8),
-            np.full(square_size + (3,), Color(color2), dtype=np.uint8),
+            np.full(square_size + (3,), RGB(color1), dtype=np.uint8),
+            np.full(square_size + (3,), RGB(color2), dtype=np.uint8),
         ],
         axis=1,
     )
@@ -163,19 +165,81 @@ def _serialize_image_field(image) -> str:
     raise PydanticSerializationError(f"Invalid image type: {type(image)}. Must be str, Path, or np.ndarray.")
 
 
-class _ImageLikePydanticAnnotation:
-    @classmethod
-    def __get_pydantic_core_schema__(cls, source_type, handler) -> core_schema.CoreSchema:
-        # We use an 'any' schema to swallow the input safely, and pass it downstream to _validate_image_field
-        if source_type is not None and not issubclass(source_type, (str, Path, np.ndarray)):
-            raise TypeError(f"Invalid source type for ImageField: {source_type}. Must be str, Path, or np.ndarray.")
-        return core_schema.chain_schema([core_schema.any_schema()])
-
-
 type ImageField = Annotated[
     np.ndarray,
-    _ImageLikePydanticAnnotation,
-    BeforeValidator(_validate_image_field, json_schema_input_type=str),
+    PlainValidator(_validate_image_field, json_schema_input_type=str),
     PlainSerializer(_serialize_image_field, return_type=str),
+    WithJsonSchema({"type": "string", "format": "data-url"}),
+]
+
+
+type UIntMapLike = np.ndarray
+
+
+def _validate_uint_map_field(obj: UIntMapLike) -> np.ndarray[tuple[int, int], np.dtype[np.uint32]]:
+    """Validate that the object is an integer map-like object.
+
+    Parameters
+    ----------
+        obj : object
+            Object to validate.
+
+    Returns
+    -------
+        np.ndarray
+            The validated integer map.
+
+    Raises
+    ------
+        ValueError
+            If the object is not an integer map-like object.
+    """
+    if isinstance(obj, np.ndarray):
+        if obj.ndim != 2:
+            raise ValueError("Array must be 2D.")
+        if not np.issubdtype(obj.dtype, np.integer):
+            raise ValueError("Array must be of integer type.")
+        if np.issubdtype(obj.dtype, np.signedinteger) and np.any(obj < 0):
+            raise ValueError("Array must be of unsigned integer type.")
+        return obj.astype(np.uint32)
+
+    raise TypeError("The provided object is not an integer map-like object.")
+
+
+def _serialize_uint_map_field(map: UIntMapField) -> str:
+    """Serialize an integer map-like object to a base64 string.
+
+    Parameters
+    ----------
+        obj : np.ndarray
+            Numpy array to serialize.
+
+    Returns
+    -------
+        list
+            The serialized list.
+    """
+    MAX_ENCODABLE_LABEL = 0xFFFFFF  # 16 777 215 (2^24 - 1)
+
+    if map.size == 0:
+        return "0|0,0,|"  # Return a default value for empty maps
+
+    if (min_val := int(map.min())) < 0:
+        raise ValueError(f"Label map cannot contain negative values (found {min_val}).")
+    if (max_val := int(map.max())) > MAX_ENCODABLE_LABEL:
+        raise ValueError(f"Label ID {max_val} exceeds the maximum encodable value of {MAX_ENCODABLE_LABEL} (2^24 - 1).")
+
+    blue = ((map >> 16) & 0xFF).astype(np.uint8)
+    green = ((map >> 8) & 0xFF).astype(np.uint8)
+    red = (map & 0xFF).astype(np.uint8)
+    rgb_map = np.stack((red, green, blue), axis=-1)
+
+    return f"{max_val:d}|" + encode_image_to_base64(rgb_map, ext="png", format="neoscope")
+
+
+type UIntMapField = Annotated[
+    np.ndarray[tuple[int, int], np.dtype[np.uint32]],
+    PlainValidator(_validate_uint_map_field, json_schema_input_type=str),
+    PlainSerializer(_serialize_uint_map_field, return_type=str),
     WithJsonSchema({"type": "string", "format": "data-url"}),
 ]

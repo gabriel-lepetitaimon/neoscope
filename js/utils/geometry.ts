@@ -1,3 +1,23 @@
+export type PointTuple = [number, number]; // [y, x]
+export type BezierCubicTuple = [PointTuple, PointTuple, PointTuple, PointTuple];
+export type BSplineTuple = BezierCubicTuple[];
+export type EdgePathSegment = { bspline: BSplineTuple; dasharray: string };
+
+/** Convertit une BSpline sérialisée ([y, x]) en commande SVG 'd' (x, y) */
+export function bsplineToSvgPath(bspline: BSplineTuple): string {
+  if (!bspline || bspline.length === 0) return "";
+  return bspline
+    .map(([p0, c0, c1, p1]) => {
+      if (Number.isNaN(p0[0]) || Number.isNaN(p0[1])) return "";
+      const start = `M ${p0[1]},${p0[0]}`;
+      if (p0[0] === c0[0] && p0[1] === c0[1] && c1[0] === p1[0] && c1[1] === p1[1]) {
+        return `${start} L ${p1[1]},${p1[0]}`;
+      }
+      return `${start} C ${c0[1]},${c0[0]} ${c1[1]},${c1[0]} ${p1[1]},${p1[0]}`;
+    })
+    .join(" ");
+}
+
 /*********************************************************
  *     === Point ===
  *********************************************************/
@@ -158,7 +178,12 @@ export class Rect {
     }
   }
 
-  static EMPTY = Object.freeze(new Rect(ORIGIN, ORIGIN));
+  static EMPTY = Object.freeze(
+    new Rect(
+      new Point(Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY),
+      new Point(Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY),
+    ),
+  );
 
   static unitary(): Rect {
     return new Rect(new Point(1, 1));
@@ -183,6 +208,21 @@ export class Rect {
       h = -h;
     }
     return new Rect(new Point(y, x), new Point(y + h, x + w));
+  }
+
+  static bbox(points: Point[]): Rect {
+    if (points.length === 0) return Rect.EMPTY;
+    let minY = points[0].y;
+    let minX = points[0].x;
+    let maxY = points[0].y;
+    let maxX = points[0].x;
+    for (const p of points) {
+      minY = Math.min(minY, p.y);
+      minX = Math.min(minX, p.x);
+      maxY = Math.max(maxY, p.y);
+      maxX = Math.max(maxX, p.x);
+    }
+    return new Rect(new Point(minY, minX), new Point(maxY, maxX));
   }
 
   toTuple(): number[] {
@@ -231,12 +271,21 @@ export class Rect {
     return new Point((this.bottomRight.y + this.topLeft.y) / 2, (this.bottomRight.x + this.topLeft.x) / 2);
   }
 
+  corners(): [Point, Point, Point, Point] {
+    return [
+      this.topLeft,
+      new Point(this.topLeft.y, this.bottomRight.x),
+      this.bottomRight,
+      new Point(this.bottomRight.y, this.topLeft.x),
+    ];
+  }
+
   checkPositiveSize(): boolean {
     return this.width >= 0 && this.height >= 0;
   }
 
   isEmpty(): boolean {
-    return this.width <= 0 || this.height <= 0;
+    return this.width < 0 || this.height < 0 || isNaN(this.width) || isNaN(this.height);
   }
 
   translate(f: number | Point): Rect {
@@ -252,6 +301,7 @@ export class Rect {
   }
 
   intersection(r: Rect): Rect {
+    if (this.isEmpty() || r.isEmpty()) return Rect.EMPTY;
     return new Rect(this.topLeft.clip(r), this.bottomRight.clip(r));
   }
 
@@ -268,6 +318,8 @@ export class Rect {
     if (r instanceof Point) {
       return this.union(Rect.fromXY(this.center.x, r.x, this.center.y, r.y));
     } else {
+      if (this.isEmpty()) return r;
+      if (r.isEmpty()) return this;
       return Rect.fromXY(
         Math.min(this.left, r.left),
         Math.max(this.right, r.right),
@@ -307,6 +359,116 @@ export class Rect {
       this.bottomRight.subtract(r.topLeft).divide(r.size),
     );
   }
+}
+
+interface PointRectLike {
+  topLeft: PointLike;
+  bottomRight: PointLike;
+}
+interface SideRectLike {
+  top: number;
+  left: number;
+  bottom: number;
+  right: number;
+}
+interface SizeRectLike {
+  width: number;
+  height: number;
+  y: number;
+  x: number;
+}
+
+export type RectLike = PointRectLike | SideRectLike | SizeRectLike | PointLike | Rect;
+
+export function asRect(r: RectLike): Rect {
+  if (r instanceof Rect) return r;
+  if ("topLeft" in r && "bottomRight" in r) return new Rect(asPoint(r.topLeft), asPoint(r.bottomRight));
+  if ("top" in r && "left" in r && "bottom" in r && "right" in r)
+    return new Rect(new Point(r.top, r.left), new Point(r.bottom, r.right));
+  if ("width" in r && "height" in r && "y" in r && "x" in r)
+    return new Rect(new Point(r.y, r.x), new Point(r.y + r.height, r.x + r.width));
+  if ("y" in r && "x" in r) return new Rect(new Point(r.y, r.x));
+  throw new Error("Invalid RectLike object: " + JSON.stringify(r));
+}
+
+export function asRectOrNull(r: RectLike | null): Rect | null {
+  return r != null ? asRect(r) : null;
+}
+
+/*********************************************************
+ *     === TRANSFORM ===
+ *********************************************************/
+export class TransformMatrix {
+  constructor(
+    public xx: number = 1,
+    public xy: number = 0,
+    public yx: number = 0,
+    public yy: number = 1,
+    public tx: number = 0,
+    public ty: number = 0,
+  ) {}
+
+  static identity(): TransformMatrix {
+    return new TransformMatrix();
+  }
+
+  static fromCSSMatrix(cssMatrix: string): TransformMatrix {
+    const match = cssMatrix.match(/matrix\(([^)]+)\)/);
+    if (!match) throw new Error("Invalid CSS matrix string: " + cssMatrix);
+    const m = match[1].split(",").map(Number);
+    if (m.length !== 6) throw new Error("Invalid CSS matrix string: " + cssMatrix);
+    return new TransformMatrix(...m);
+  }
+
+  toCSSMatrix(): string {
+    return `matrix(${this.xx}, ${this.xy}, ${this.yx}, ${this.yy}, ${this.tx}, ${this.ty})`;
+  }
+
+  toArray(): [number, number, number, number, number, number] {
+    return [this.xx, this.xy, this.yx, this.yy, this.tx, this.ty];
+  }
+
+  apply(p: Point): Point;
+  apply(r: Rect): Rect;
+  apply(p: Point | Rect | RectLike | PointLike): Point | Rect {
+    if ("x" in p && "y" in p)
+      return new Point(this.xx * p.x + this.xy * p.y + this.tx, this.yx * p.x + this.yy * p.y + this.ty);
+    return Rect.bbox(
+      asRect(p)
+        .corners()
+        .map((corner) => this.apply(corner)),
+    );
+  }
+}
+
+interface TransformMatrixInterface {
+  xx: number;
+  xy: number;
+  yx: number;
+  yy: number;
+  tx: number;
+  ty: number;
+}
+
+export type TransformMatrixLike =
+  | TransformMatrix
+  | TransformMatrixInterface
+  | string
+  | [number, number, number, number, number, number]
+  | [[number, number, number], [number, number, number]];
+
+export function asTransformMatrix(m: TransformMatrixLike): TransformMatrix {
+  if (m instanceof TransformMatrix) return m;
+  if (typeof m === "string") return TransformMatrix.fromCSSMatrix(m);
+  if (Array.isArray(m)) {
+    if (m.length == 6) return new TransformMatrix(...m);
+    else if (m.length == 2 && Array.isArray(m[0]) && Array.isArray(m[1]) && m[0].length == 3 && m[1].length == 3)
+      return new TransformMatrix(m[0][0], m[0][1], m[1][0], m[1][1], 0, 0);
+    throw new Error("Invalid TransformMatrixLike array: " + JSON.stringify(m));
+  }
+  if ("xx" in m && "xy" in m && "yx" in m && "yy" in m && "tx" in m && "ty" in m)
+    return new TransformMatrix(m.xx, m.xy, m.yx, m.yy, m.tx, m.ty);
+  throw new Error("Invalid TransformMatrixLike object: " + JSON.stringify(m));
 }
 
 /*********************************************************

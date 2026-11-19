@@ -58,14 +58,14 @@ export function useSceneMouseEventListener(
       onMouseMove: (ev, ctrls) => {
         if (ctrls.panning && ctrls.lastEvent) ctrls.pan(ev.movementView.neg(), false, "view");
         else {
-          onCursorChange?.(ev.cursor.floor());
+          onCursorChange?.(ev.cursor);
           userEvents?.onMouseMove?.(ev, ctrls);
         }
       },
       onMouseUp: (ev, ctrls) => {
         if (ctrls.panning && ev.button === ctrls.initialEvent?.button) {
           ctrls.endPan();
-          onCursorChange?.(ev.cursor.floor());
+          onCursorChange?.(ev.cursor);
         } else userEvents?.onMouseUp?.(ev, ctrls);
       },
       onClick: (ev, ctrls) => {
@@ -75,7 +75,7 @@ export function useSceneMouseEventListener(
       },
       onMouseEnter: (ev, ctrls) => {
         userEvents?.onMouseEnter?.(ev, ctrls);
-        onCursorChange?.(ev.cursor.floor());
+        onCursorChange?.(ev.cursor);
       },
       onMouseLeave: (ev, ctrls) => {
         if (ctrls.panning) ctrls.endPan();

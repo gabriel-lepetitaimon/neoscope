@@ -1,5 +1,200 @@
 import * as d3 from "d3";
 
+export type HexColor = `#${string}`;
+export type RGBATuple = readonly [number, number, number, number];
+export type ColorLike = Color | HexColor | string | readonly [number, number, number, number?];
+export type DiscreteColorScaleJSON<K extends string | number = string | number> = [HexColor[], [K, HexColor][]];
+
+/**
+ * Immutable 8-bit RGBA color storing channels as [r, g, b, a] in.
+ */
+export class Color {
+  public readonly rgba: RGBATuple;
+
+  constructor(r: number, g: number, b: number, a: number = 255) {
+    this.rgba = [Color.clampByte(r), Color.clampByte(g), Color.clampByte(b), Color.clampByte(a)];
+  }
+
+  get r(): number {
+    return this.rgba[0];
+  }
+
+  get g(): number {
+    return this.rgba[1];
+  }
+
+  get b(): number {
+    return this.rgba[2];
+  }
+
+  get a(): number {
+    return this.rgba[3];
+  }
+
+  private static clampByte(value: number): number {
+    return Math.min(255, Math.max(0, Math.round(value)));
+  }
+
+  /**
+   * Parse a Color, HEX string (#rgb, #rgba, #rrggbb, #rrggbbaa), CSS color name, or RGB/RGBA tuple.
+   */
+  static from(value: ColorLike): Color {
+    if (value instanceof Color) {
+      return value;
+    }
+
+    if (Array.isArray(value)) {
+      if (value.length === 3) {
+        return new Color(value[0], value[1], value[2], 255);
+      }
+      if (value.length === 4) {
+        return new Color(value[0], value[1], value[2], value[3]);
+      }
+      throw new Error(`Invalid color tuple length: expected 3 or 4, got ${value.length}`);
+    }
+
+    if (typeof value === "string") {
+      const clean = value.trim();
+      if (clean.startsWith("#")) {
+        return Color.fromHex(clean);
+      }
+      // Fallback to d3.color for named CSS colors (e.g., "red", "steelblue") or rgb()/hsl() strings
+      const parsed = d3.color(clean);
+      if (parsed) {
+        const rgb = parsed.rgb();
+        return new Color(rgb.r, rgb.g, rgb.b, Math.round(rgb.opacity * 255));
+      }
+      throw new Error(`Invalid color string: "${value}"`);
+    }
+
+    throw new Error(`Unsupported color specification: ${String(value)}`);
+  }
+
+  /**
+   * Parse a HEX string (#rgb, #rgba, #rrggbb, #rrggbbaa) into a Color instance.
+   */
+  static fromHex(hex: string): Color {
+    const clean = hex.trim().replace(/^#/, "");
+    if (clean.length === 3 || clean.length === 4) {
+      const r = parseInt(clean[0] + clean[0], 16);
+      const g = parseInt(clean[1] + clean[1], 16);
+      const b = parseInt(clean[2] + clean[2], 16);
+      const a = clean.length === 4 ? parseInt(clean[3] + clean[3], 16) : 255;
+      return new Color(r, g, b, a);
+    }
+    if (clean.length === 6 || clean.length === 8) {
+      const r = parseInt(clean.slice(0, 2), 16);
+      const g = parseInt(clean.slice(2, 4), 16);
+      const b = parseInt(clean.slice(4, 6), 16);
+      const a = clean.length === 8 ? parseInt(clean.slice(6, 8), 16) : 255;
+      return new Color(r, g, b, a);
+    }
+    throw new Error(`Invalid HEX color: "${hex}"`);
+  }
+
+  /**
+   * Serialize to HEX string (#rrggbb if opaque, #rrggbbaa otherwise).
+   */
+  toHex(): HexColor {
+    const hexByte = (n: number) => n.toString(16).padStart(2, "0");
+    const rgbHex = `#${hexByte(this.r)}${hexByte(this.g)}${hexByte(this.b)}`;
+    return (this.a === 255 ? rgbHex : `${rgbHex}${hexByte(this.a)}`) as HexColor;
+  }
+
+  /**
+   * Serialize directly to HEX string when JSON.stringify is called.
+   */
+  toJSON(): HexColor {
+    return this.toHex();
+  }
+
+  /**
+   * Return the color as a 32-bit unsigned integer in ABGR format (Little-Endian).
+   * This is directly compatible with a Uint32Array in ImageData.
+   */
+  toUint32(): number {
+    return ((this.a << 24) | (this.b << 16) | (this.g << 8) | this.r) >>> 0;
+  }
+
+  toString(): string {
+    return this.toHex();
+  }
+
+  assignAt(i: number, imgDataArray: ImageDataArray) {
+    imgDataArray[i] = this.r;
+    imgDataArray[i + 1] = this.g;
+    imgDataArray[i + 2] = this.b;
+    imgDataArray[i + 3] = this.a;
+  }
+}
+
+export class DiscreteColorScale<K extends string | number = string | number> {
+  private palette: Color[];
+  private mapping: Map<K, Color>;
+  private ordinalScale: d3.ScaleOrdinal<K, Color, never>;
+
+  constructor(palette: Iterable<ColorLike> = [], mapping: Iterable<[K, ColorLike]> = []) {
+    this.palette = Array.from(palette, (c) => Color.from(c));
+    this.mapping = new Map<K, Color>(Array.from(mapping, ([k, c]) => [k, Color.from(c)]));
+
+    // d3.scaleOrdinal stores and returns Color instances directly
+    this.ordinalScale = d3.scaleOrdinal<K, Color, never>().range(this.palette);
+  }
+
+  /**
+   * Deserialize from the JSON payload produced by Pydantic: [palette, entries].
+   */
+  static fromJSON<K extends string | number = string | number>(
+    data: DiscreteColorScaleJSON<K> | string,
+  ): DiscreteColorScale<K> {
+    const parsed: DiscreteColorScaleJSON<K> = typeof data === "string" ? JSON.parse(data) : data;
+
+    if (!Array.isArray(parsed) || parsed.length !== 2) {
+      throw new Error("Invalid DiscreteColorScale JSON format: expected [palette, entries].");
+    }
+
+    const [palette, entries] = parsed;
+    return new DiscreteColorScale<K>(palette, entries);
+  }
+
+  /**
+   * Serialize to the JSON tuple format expected by Pydantic: [palette, entries].
+   */
+  toJSON(): DiscreteColorScaleJSON<K> {
+    return [this.palette.map((c) => c.toHex()), Array.from(this.mapping.entries(), ([k, c]) => [k, c.toHex()])];
+  }
+
+  /**
+   * Return the Color mapped to key, or assign and cache the next Color from the palette via d3.scaleOrdinal.
+   */
+  get(key: K): Color {
+    const explicit = this.mapping.get(key);
+    if (explicit !== undefined) {
+      return explicit;
+    }
+
+    if (this.palette.length === 0) {
+      throw new Error(`Key "${String(key)}" not found in mapping and fallback palette is empty.`);
+    }
+
+    return this.ordinalScale(key);
+  }
+
+  /**
+   * Set or update an explicit mapping entry.
+   */
+  set(key: K, color: ColorLike): this {
+    this.mapping.set(key, Color.from(color));
+    return this;
+  }
+
+  toLUT32(length: number): Uint32Array {
+    const lut = new Uint32Array(length);
+    for (let i = 0; i < length; i++) lut[i] = this.get(i as unknown as K).toUint32();
+    return lut;
+  }
+}
+
 export function linearChromaticScale(colorStops: { [key: number]: string }) {
   // 1. Sort entries by stop value ascending to ensure monotonic mapping
   const sortedEntries = Object.entries(colorStops)

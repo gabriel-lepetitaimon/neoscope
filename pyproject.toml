@@ -13,12 +13,33 @@ requires-python = ">=3.12"
 authors = [
     { name = "Gabriel Lepetit-Aimon", email = "gabriel.lepetitaimon@gmail.com" },
 ]
-dependencies = ["pydantic", "webcolors"]
+dependencies = [
+    "pydantic",
+    "webcolors",
+    "glakit @ git+https://github.com/gabriel-lepetitaimon/glakit.git",
+]
 
 [dependency-groups]
 anywidget = ["anywidget"]
 streamlit = ["streamlit"]
-dev = ["nodeenv"]
+dev = [
+    "nodeenv",          # To create a node environment to build the js part of the widget
+    'sphinx',           # Documentation generator
+    'sphinx-rtd-theme', # Read the docs theme
+    'nbsphinx',         # To include notebook in doc
+    'ipython',          # (also required to parse notebook)
+    'pytest',           # To run tests
+]
+
+[tool.ruff.isort]
+known-first-party = ["glakit"]
+section-order = [
+    "future",
+    "standard-library",
+    "third-party",
+    "first-party",
+    "local-folder",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -30,3 +51,9 @@ include-package-data = true
 [tool.setuptools.package-data]
 # Les chemins ici doivent être relatifs au package Python lui-même (donc à l'intérieur de src/neoscope)
 neoscope = ["static/**/*", "pyproject.toml"]
+
+
+[tool.pytest.ini_options]
+addopts = "--doctest-modules src/neoscope --doctest-report ndiff -v"
+testpaths = ["tests"]
+doctest_optionflags = ["NORMALIZE_WHITESPACE", "ELLIPSIS"]

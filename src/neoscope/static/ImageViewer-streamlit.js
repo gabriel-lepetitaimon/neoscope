@@ -14313,15 +14313,41 @@ const NeoscopeStoreContext = reactExports.createContext(null);
 function field(defaultValue, opts) {
   return { __kind: "field", default: defaultValue, ...opts };
 }
-function resolveSchemaNode(schema, path) {
+function resolveSchemaNode(schema, path, currentState, incomingValue) {
   let current = { __kind: "submodel", schema };
-  for (const segment of path) {
+  let currentVal = currentState;
+  for (let i = 0; i < path.length; i++) {
+    const segment = path[i];
+    const isLastSegment = i === path.length - 1;
     if (current.__kind === "submodel") {
       const next = current.schema[segment];
       if (!next) return null;
-      current = next;
+      currentVal = currentVal?.[segment];
+      if (next.__kind === "submodel_discriminated") {
+        const typeTag = (isLastSegment ? incomingValue?.[next.discriminatorKey] : void 0) ?? currentVal?.[next.discriminatorKey] ?? next.defaultSchemaKey;
+        const chosenSchema = typeTag ? next.schemas[typeTag] : void 0;
+        if (chosenSchema) {
+          current = { __kind: "submodel", schema: chosenSchema };
+        } else if (isLastSegment) {
+          current = next;
+        } else {
+          return null;
+        }
+      } else {
+        current = next;
+      }
     } else if (current.__kind === "record") {
       current = { __kind: "submodel", schema: current.itemSchema };
+      currentVal = currentVal?.[segment];
+    } else if (current.__kind === "record_discriminated") {
+      const typeTag = (isLastSegment ? incomingValue?.[current.discriminatorKey] : void 0) ?? currentVal?.[segment]?.[current.discriminatorKey];
+      const itemSchema = typeTag ? current.schemas[typeTag] : void 0;
+      if (itemSchema) {
+        current = { __kind: "submodel", schema: itemSchema };
+      } else {
+        return null;
+      }
+      currentVal = currentVal?.[segment];
     } else {
       return null;
     }
@@ -14335,65 +14361,130 @@ function buildInitialState(schema) {
       state[key] = structuredClone(node.default);
     } else if (node.__kind === "submodel") {
       state[key] = buildInitialState(node.schema);
+    } else if (node.__kind === "submodel_discriminated") {
+      const initialKey = node.defaultSchemaKey ?? Object.keys(node.schemas)[0];
+      const chosenSchema = initialKey ? node.schemas[initialKey] : void 0;
+      state[key] = chosenSchema ? buildInitialState(chosenSchema) : null;
     } else if (node.__kind === "record") {
+      state[key] = structuredClone(node.default);
+    } else if (node.__kind === "record_discriminated") {
       state[key] = structuredClone(node.default);
     }
   }
   return state;
 }
 function deserializeNode(node, rawValue) {
-  if (node.__kind === "field") {
-    return node.deserialize ? node.deserialize(rawValue) : rawValue;
-  }
-  if (node.__kind === "submodel") {
-    const base = buildInitialState(node.schema);
-    if (rawValue && typeof rawValue === "object") {
-      for (const [k, childNode] of Object.entries(node.schema)) {
-        if (k in rawValue) {
-          base[k] = deserializeNode(childNode, rawValue[k]);
+  switch (node.__kind) {
+    // ----------
+    case "field":
+      return node.deserialize ? node.deserialize(rawValue) : rawValue;
+    case "submodel":
+      const base = buildInitialState(node.schema);
+      if (rawValue && typeof rawValue === "object") {
+        for (const [k, childNode] of Object.entries(node.schema)) {
+          if (k in rawValue) {
+            base[k] = deserializeNode(childNode, rawValue[k]);
+          }
         }
       }
-    }
-    return base;
-  }
-  if (node.__kind === "record") {
-    const out = {};
-    if (rawValue && typeof rawValue === "object") {
-      const itemNode = { __kind: "submodel", schema: node.itemSchema };
-      for (const [dictKey, dictRaw] of Object.entries(rawValue)) {
-        out[dictKey] = deserializeNode(itemNode, dictRaw);
+      return base;
+    // ----------
+    case "submodel_discriminated":
+      if (rawValue && typeof rawValue === "object") {
+        const typeTag = rawValue[node.discriminatorKey] ?? node.defaultSchemaKey;
+        const targetSchema = typeTag ? node.schemas[typeTag] : void 0;
+        if (targetSchema) {
+          return deserializeNode({ __kind: "submodel", schema: targetSchema }, rawValue);
+        }
       }
-    }
-    return out;
+      return rawValue;
+    // ----------
+    case "record":
+      const out = {};
+      if (rawValue && typeof rawValue === "object") {
+        const itemNode = { __kind: "submodel", schema: node.itemSchema };
+        for (const [dictKey, dictRaw] of Object.entries(rawValue)) {
+          out[dictKey] = deserializeNode(itemNode, dictRaw);
+        }
+      }
+      return out;
+    // ----------
+    case "record_discriminated":
+      const outDiscriminated = {};
+      if (rawValue && typeof rawValue === "object") {
+        for (const [dictKey, dictRaw] of Object.entries(rawValue)) {
+          outDiscriminated[dictKey] = dictRaw;
+          if (!dictRaw || typeof dictRaw !== "object") continue;
+          const typeTag = dictRaw[node.discriminatorKey];
+          if (!typeTag) continue;
+          const itemSchema = node.schemas[typeTag];
+          if (!itemSchema) continue;
+          const itemNode = { __kind: "submodel", schema: itemSchema };
+          outDiscriminated[dictKey] = deserializeNode(itemNode, dictRaw);
+        }
+      }
+      return outDiscriminated;
+    // ----------
+    default:
+      return rawValue;
   }
-  return rawValue;
 }
 function serializeNode(node, value) {
-  if (node.__kind === "field") {
-    return node.serialize ? node.serialize(value) : value;
-  }
-  if (node.__kind === "submodel" && value && typeof value === "object") {
-    const out = {};
-    for (const [k, childNode] of Object.entries(node.schema)) {
-      if (k in value) {
-        out[k] = serializeNode(childNode, value[k]);
+  switch (node.__kind) {
+    // ----------
+    case "field":
+      return node.serialize ? node.serialize(value) : value;
+    // ----------
+    case "submodel":
+      const out = {};
+      for (const [k, childNode] of Object.entries(node.schema)) {
+        if (k in value) {
+          out[k] = serializeNode(childNode, value[k]);
+        }
       }
-    }
-    return out;
+      return out;
+    // ----------
+    case "submodel_discriminated":
+      const typeTag = value?.[node.discriminatorKey] ?? node.defaultSchemaKey;
+      const targetSchema = typeTag ? node.schemas[typeTag] : void 0;
+      if (targetSchema) {
+        return serializeNode({ __kind: "submodel", schema: targetSchema }, value);
+      }
+      return value;
+    // ----------
+    case "record":
+      const outRecord = {};
+      const itemNode = { __kind: "submodel", schema: node.itemSchema };
+      for (const [dictKey, dictVal] of Object.entries(value)) {
+        outRecord[dictKey] = serializeNode(itemNode, dictVal);
+      }
+      return outRecord;
+    // ----------
+    case "record_discriminated":
+      const outRecordDiscriminated = {};
+      for (const [dictKey, dictVal] of Object.entries(value)) {
+        if (!dictVal || typeof dictVal !== "object") {
+          outRecordDiscriminated[dictKey] = dictVal;
+          continue;
+        }
+        const typeTag2 = dictVal[node.discriminatorKey];
+        const itemSchema = typeTag2 ? node.schemas[typeTag2] : void 0;
+        if (itemSchema) {
+          const itemNode2 = { __kind: "submodel", schema: itemSchema };
+          outRecordDiscriminated[dictKey] = serializeNode(itemNode2, dictVal);
+        } else {
+          outRecordDiscriminated[dictKey] = dictVal;
+        }
+      }
+      return outRecordDiscriminated;
+    default:
+      return value;
   }
-  if (node.__kind === "record" && value && typeof value === "object") {
-    const out = {};
-    const itemNode = { __kind: "submodel", schema: node.itemSchema };
-    for (const [dictKey, dictVal] of Object.entries(value)) {
-      out[dictKey] = serializeNode(itemNode, dictVal);
-    }
-    return out;
-  }
-  return value;
 }
 function applyUpdates(schema, currentState, updates) {
   let nextState = { ...currentState };
   let hasChanges = false;
+  console.log("Applying updates:", updates, "to current state:", currentState, "with schema:", schema);
   for (const [flatKey, rawValue] of Object.entries(updates)) {
     if (flatKey === "__version__") continue;
     const parts = flatKey.split(".");
@@ -14416,7 +14507,7 @@ function applyUpdates(schema, currentState, updates) {
       }
       continue;
     }
-    const targetNode = resolveSchemaNode(schema, parts);
+    const targetNode = resolveSchemaNode(schema, parts, nextState, rawValue);
     if (!targetNode) continue;
     const deserializedValue = deserializeNode(targetNode, rawValue);
     let currNew = nextState;
@@ -14451,6 +14542,23 @@ function computeStateDiff(schema, prevState, nextState, prefix = "", diff = {}) 
       } else {
         computeStateDiff(node.schema, prevVal, nextVal, path, diff);
       }
+    } else if (node.__kind === "submodel_discriminated") {
+      if (!prevVal || !nextVal) {
+        diff[path] = serializeNode(node, nextVal);
+      } else {
+        const prevTag = prevVal[node.discriminatorKey];
+        const nextTag = nextVal[node.discriminatorKey];
+        if (prevTag !== nextTag) {
+          diff[path] = serializeNode(node, nextVal);
+        } else {
+          const itemSchema = node.schemas[nextTag];
+          if (itemSchema) {
+            computeStateDiff(itemSchema, prevVal, nextVal, path, diff);
+          } else {
+            diff[path] = serializeNode(node, nextVal);
+          }
+        }
+      }
     } else if (node.__kind === "record") {
       if (!prevVal || !nextVal) {
         diff[path] = serializeNode(node, nextVal);
@@ -14466,6 +14574,33 @@ function computeStateDiff(schema, prevState, nextState, prefix = "", diff = {}) 
             diff[`${path}.${dictKey}`] = serializeNode(itemNode, nextVal[dictKey]);
           } else if (prevVal[dictKey] !== nextVal[dictKey]) {
             computeStateDiff(node.itemSchema, prevVal[dictKey], nextVal[dictKey], `${path}.${dictKey}`, diff);
+          }
+        }
+      }
+    } else if (node.__kind === "record_discriminated") {
+      if (!prevVal || !nextVal) {
+        diff[path] = serializeNode(node, nextVal);
+      } else {
+        for (const dictKey of Object.keys(prevVal)) {
+          if (!(dictKey in nextVal)) {
+            diff[`${path}.${dictKey}`] = DELETED_MARKER;
+          }
+        }
+        for (const dictKey of Object.keys(nextVal)) {
+          const nextItem = nextVal[dictKey];
+          const prevItem = prevVal[dictKey];
+          const nextTag = nextItem?.[node.discriminatorKey];
+          const prevTag = prevItem?.[node.discriminatorKey];
+          const itemSchema = nextTag ? node.schemas[nextTag] : void 0;
+          if (!itemSchema) {
+            diff[`${path}.${dictKey}`] = nextItem;
+            continue;
+          }
+          if (!(dictKey in prevVal) || prevTag !== nextTag) {
+            const itemNode = { __kind: "submodel", schema: itemSchema };
+            diff[`${path}.${dictKey}`] = serializeNode(itemNode, nextItem);
+          } else if (prevItem !== nextItem) {
+            computeStateDiff(itemSchema, prevItem, nextItem, `${path}.${dictKey}`, diff);
           }
         }
       }
@@ -14835,6 +14970,20 @@ const _Rect = class _Rect {
     }
     return new _Rect(new Point(y, x), new Point(y + h, x + w));
   }
+  static bbox(points) {
+    if (points.length === 0) return _Rect.EMPTY;
+    let minY = points[0].y;
+    let minX = points[0].x;
+    let maxY = points[0].y;
+    let maxX = points[0].x;
+    for (const p of points) {
+      minY = Math.min(minY, p.y);
+      minX = Math.min(minX, p.x);
+      maxY = Math.max(maxY, p.y);
+      maxX = Math.max(maxX, p.x);
+    }
+    return new _Rect(new Point(minY, minX), new Point(maxY, maxX));
+  }
   toTuple() {
     return [this.height, this.width, this.top, this.left];
   }
@@ -14870,11 +15019,19 @@ const _Rect = class _Rect {
   get center() {
     return new Point((this.bottomRight.y + this.topLeft.y) / 2, (this.bottomRight.x + this.topLeft.x) / 2);
   }
+  corners() {
+    return [
+      this.topLeft,
+      new Point(this.topLeft.y, this.bottomRight.x),
+      this.bottomRight,
+      new Point(this.bottomRight.y, this.topLeft.x)
+    ];
+  }
   checkPositiveSize() {
     return this.width >= 0 && this.height >= 0;
   }
   isEmpty() {
-    return this.width <= 0 || this.height <= 0;
+    return this.width <= 0 || this.height <= 0 || isNaN(this.width) || isNaN(this.height);
   }
   translate(f) {
     return new _Rect(this.topLeft.add(f), this.bottomRight.add(f));
@@ -14886,6 +15043,7 @@ const _Rect = class _Rect {
     return this.topLeft.in(r, strict) && this.bottomRight.in(r, strict);
   }
   intersection(r) {
+    if (this.isEmpty() || r.isEmpty()) return _Rect.EMPTY;
     return new _Rect(this.topLeft.clip(r), this.bottomRight.clip(r));
   }
   equals(r) {
@@ -14895,6 +15053,8 @@ const _Rect = class _Rect {
     if (r instanceof Point) {
       return this.union(_Rect.fromXY(this.center.x, r.x, this.center.y, r.y));
     } else {
+      if (this.isEmpty()) return r;
+      if (r.isEmpty()) return this;
       return _Rect.fromXY(
         Math.min(this.left, r.left),
         Math.max(this.right, r.right),
@@ -14932,7 +15092,12 @@ const _Rect = class _Rect {
     );
   }
 };
-_Rect.EMPTY = Object.freeze(new _Rect(ORIGIN, ORIGIN));
+_Rect.EMPTY = Object.freeze(
+  new _Rect(
+    new Point(Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY),
+    new Point(Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY)
+  )
+);
 let Rect = _Rect;
 function isSameTransform(t1, t2) {
   return t1.center.equals(t2.center) && t1.zoom === t2.zoom;
@@ -15240,7 +15405,7 @@ function useZoomTransform(sceneDomain, maxScale, sceneOuterRect) {
     );
   }
   const controller = controllerRef.current;
-  controller.setAreaProperties(sceneDomain, maxScale, sceneOuterRect);
+  controller.setAreaProperties(sceneDomain, maxScale, sceneOuterRect, false);
   const areaRefCallback = reactExports.useCallback(
     (node) => {
       if (controller.areaNode !== node) controller.setAreaNode(node);

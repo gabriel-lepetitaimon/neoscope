@@ -1,5 +1,5 @@
-function getDefaultExportFromCjs(x) {
-  return x && x.__esModule && Object.prototype.hasOwnProperty.call(x, "default") ? x["default"] : x;
+function getDefaultExportFromCjs(x2) {
+  return x2 && x2.__esModule && Object.prototype.hasOwnProperty.call(x2, "default") ? x2["default"] : x2;
 }
 var jsxRuntime = { exports: {} };
 var reactJsxRuntime_production = {};
@@ -95,7 +95,7 @@ function requireReact_production() {
   assign(pureComponentPrototype, Component.prototype);
   pureComponentPrototype.isPureReactComponent = true;
   var isArrayImpl = Array.isArray;
-  function noop() {
+  function noop2() {
   }
   var ReactSharedInternals = { H: null, A: null, T: null, S: null }, hasOwnProperty = Object.prototype.hasOwnProperty;
   function ReactElement(type, key, props) {
@@ -131,7 +131,7 @@ function requireReact_production() {
       case "rejected":
         throw thenable.reason;
       default:
-        switch ("string" === typeof thenable.status ? thenable.then(noop, noop) : (thenable.status = "pending", thenable.then(
+        switch ("string" === typeof thenable.status ? thenable.then(noop2, noop2) : (thenable.status = "pending", thenable.then(
           function(fulfilledValue) {
             "pending" === thenable.status && (thenable.status = "fulfilled", thenable.value = fulfilledValue);
           },
@@ -147,7 +147,7 @@ function requireReact_production() {
     }
     throw thenable;
   }
-  function mapIntoArray(children, array, escapedPrefix, nameSoFar, callback) {
+  function mapIntoArray(children, array2, escapedPrefix, nameSoFar, callback) {
     var type = typeof children;
     if ("undefined" === type || "boolean" === type) children = null;
     var invokeCallback = false;
@@ -168,7 +168,7 @@ function requireReact_production() {
             case REACT_LAZY_TYPE:
               return invokeCallback = children._init, mapIntoArray(
                 invokeCallback(children._payload),
-                array,
+                array2,
                 escapedPrefix,
                 nameSoFar,
                 callback
@@ -176,22 +176,22 @@ function requireReact_production() {
           }
       }
     if (invokeCallback)
-      return callback = callback(children), invokeCallback = "" === nameSoFar ? "." + getElementKey(children, 0) : nameSoFar, isArrayImpl(callback) ? (escapedPrefix = "", null != invokeCallback && (escapedPrefix = invokeCallback.replace(userProvidedKeyEscapeRegex, "$&/") + "/"), mapIntoArray(callback, array, escapedPrefix, "", function(c) {
-        return c;
+      return callback = callback(children), invokeCallback = "" === nameSoFar ? "." + getElementKey(children, 0) : nameSoFar, isArrayImpl(callback) ? (escapedPrefix = "", null != invokeCallback && (escapedPrefix = invokeCallback.replace(userProvidedKeyEscapeRegex, "$&/") + "/"), mapIntoArray(callback, array2, escapedPrefix, "", function(c2) {
+        return c2;
       })) : null != callback && (isValidElement(callback) && (callback = cloneAndReplaceKey(
         callback,
         escapedPrefix + (null == callback.key || children && children.key === callback.key ? "" : ("" + callback.key).replace(
           userProvidedKeyEscapeRegex,
           "$&/"
         ) + "/") + invokeCallback
-      )), array.push(callback)), 1;
+      )), array2.push(callback)), 1;
     invokeCallback = 0;
     var nextNamePrefix = "" === nameSoFar ? "." : nameSoFar + ":";
     if (isArrayImpl(children))
       for (var i = 0; i < children.length; i++)
         nameSoFar = children[i], type = nextNamePrefix + getElementKey(nameSoFar, i), invokeCallback += mapIntoArray(
           nameSoFar,
-          array,
+          array2,
           escapedPrefix,
           type,
           callback
@@ -200,7 +200,7 @@ function requireReact_production() {
       for (children = i.call(children), i = 0; !(nameSoFar = children.next()).done; )
         nameSoFar = nameSoFar.value, type = nextNamePrefix + getElementKey(nameSoFar, i++), invokeCallback += mapIntoArray(
           nameSoFar,
-          array,
+          array2,
           escapedPrefix,
           type,
           callback
@@ -209,14 +209,14 @@ function requireReact_production() {
       if ("function" === typeof children.then)
         return mapIntoArray(
           resolveThenable(children),
-          array,
+          array2,
           escapedPrefix,
           nameSoFar,
           callback
         );
-      array = String(children);
+      array2 = String(children);
       throw Error(
-        "Objects are not valid as a React child (found: " + ("[object Object]" === array ? "object with keys {" + Object.keys(children).join(", ") + "}" : array) + "). If you meant to render a collection of children, use an array instead."
+        "Objects are not valid as a React child (found: " + ("[object Object]" === array2 ? "object with keys {" + Object.keys(children).join(", ") + "}" : array2) + "). If you meant to render a collection of children, use an array instead."
       );
     }
     return invokeCallback;
@@ -269,7 +269,7 @@ function requireReact_production() {
     try {
       var returnValue = scope(), onStartTransitionFinish = ReactSharedInternals.S;
       null !== onStartTransitionFinish && onStartTransitionFinish(currentTransition, returnValue);
-      "object" === typeof returnValue && null !== returnValue && "function" === typeof returnValue.then && returnValue.then(noop, reportGlobalError);
+      "object" === typeof returnValue && null !== returnValue && "function" === typeof returnValue.then && returnValue.then(noop2, reportGlobalError);
     } catch (error) {
       reportGlobalError(error);
     } finally {
@@ -527,9 +527,9 @@ function requireScheduler_production() {
       }
       return first;
     }
-    function compare(a, b) {
-      var diff = a.sortIndex - b.sortIndex;
-      return 0 !== diff ? diff : a.id - b.id;
+    function compare(a2, b) {
+      var diff = a2.sortIndex - b.sortIndex;
+      return 0 !== diff ? diff : a2.id - b.id;
     }
     exports.unstable_now = void 0;
     if ("object" === typeof performance && "function" === typeof performance.now) {
@@ -773,21 +773,21 @@ function requireReactDom_production() {
     }
     return "Minified React error #" + code + "; visit " + url + " for the full message or use the non-minified dev environment for full errors and additional helpful warnings.";
   }
-  function noop() {
+  function noop2() {
   }
   var Internals = {
     d: {
-      f: noop,
+      f: noop2,
       r: function() {
         throw Error(formatProdErrorMessage(522));
       },
-      D: noop,
-      C: noop,
-      L: noop,
-      m: noop,
-      X: noop,
-      S: noop,
-      M: noop
+      D: noop2,
+      C: noop2,
+      L: noop2,
+      m: noop2,
+      X: noop2,
+      S: noop2,
+      M: noop2
     },
     p: 0,
     findDOMNode: null
@@ -900,8 +900,8 @@ function requireReactDom_production() {
   reactDom_production.requestFormReset = function(form) {
     Internals.d.r(form);
   };
-  reactDom_production.unstable_batchedUpdates = function(fn, a) {
-    return fn(a);
+  reactDom_production.unstable_batchedUpdates = function(fn, a2) {
+    return fn(a2);
   };
   reactDom_production.useFormState = function(action, initialState, permalink) {
     return ReactSharedInternals.H.useFormState(action, initialState, permalink);
@@ -982,55 +982,55 @@ function requireReactDomClient_production() {
       if (null === alternate) throw Error(formatProdErrorMessage(188));
       return alternate !== fiber ? null : fiber;
     }
-    for (var a = fiber, b = alternate; ; ) {
-      var parentA = a.return;
+    for (var a2 = fiber, b = alternate; ; ) {
+      var parentA = a2.return;
       if (null === parentA) break;
       var parentB = parentA.alternate;
       if (null === parentB) {
         b = parentA.return;
         if (null !== b) {
-          a = b;
+          a2 = b;
           continue;
         }
         break;
       }
       if (parentA.child === parentB.child) {
         for (parentB = parentA.child; parentB; ) {
-          if (parentB === a) return assertIsMounted(parentA), fiber;
+          if (parentB === a2) return assertIsMounted(parentA), fiber;
           if (parentB === b) return assertIsMounted(parentA), alternate;
           parentB = parentB.sibling;
         }
         throw Error(formatProdErrorMessage(188));
       }
-      if (a.return !== b.return) a = parentA, b = parentB;
+      if (a2.return !== b.return) a2 = parentA, b = parentB;
       else {
         for (var didFindChild = false, child$0 = parentA.child; child$0; ) {
-          if (child$0 === a) {
+          if (child$0 === a2) {
             didFindChild = true;
-            a = parentA;
+            a2 = parentA;
             b = parentB;
             break;
           }
           if (child$0 === b) {
             didFindChild = true;
             b = parentA;
-            a = parentB;
+            a2 = parentB;
             break;
           }
           child$0 = child$0.sibling;
         }
         if (!didFindChild) {
           for (child$0 = parentB.child; child$0; ) {
-            if (child$0 === a) {
+            if (child$0 === a2) {
               didFindChild = true;
-              a = parentB;
+              a2 = parentB;
               b = parentA;
               break;
             }
             if (child$0 === b) {
               didFindChild = true;
               b = parentB;
-              a = parentA;
+              a2 = parentA;
               break;
             }
             child$0 = child$0.sibling;
@@ -1038,10 +1038,10 @@ function requireReactDomClient_production() {
           if (!didFindChild) throw Error(formatProdErrorMessage(189));
         }
       }
-      if (a.alternate !== b) throw Error(formatProdErrorMessage(190));
+      if (a2.alternate !== b) throw Error(formatProdErrorMessage(190));
     }
-    if (3 !== a.tag) throw Error(formatProdErrorMessage(188));
-    return a.stateNode.current === a ? fiber : alternate;
+    if (3 !== a2.tag) throw Error(formatProdErrorMessage(188));
+    return a2.stateNode.current === a2 ? fiber : alternate;
   }
   function findCurrentHostFiberImpl(node) {
     var tag = node.tag;
@@ -1053,15 +1053,15 @@ function requireReactDomClient_production() {
     }
     return null;
   }
-  function traverseVisibleInstancesAndTextInstances(child, searchWithinHosts, fn, a, b, c) {
+  function traverseVisibleInstancesAndTextInstances(child, searchWithinHosts, fn, a2, b, c2) {
     for (; null !== child; ) {
-      if ((5 === child.tag || 27 === child.tag || 6 === child.tag) && fn(child, a, b, c) || (22 !== child.tag || null === child.memoizedState) && (searchWithinHosts || 5 !== child.tag && 27 !== child.tag) && traverseVisibleInstancesAndTextInstances(
+      if ((5 === child.tag || 27 === child.tag || 6 === child.tag) && fn(child, a2, b, c2) || (22 !== child.tag || null === child.memoizedState) && (searchWithinHosts || 5 !== child.tag && 27 !== child.tag) && traverseVisibleInstancesAndTextInstances(
         child.child,
         searchWithinHosts,
         fn,
-        a,
+        a2,
         b,
-        c
+        c2
       ))
         return true;
       child = child.sibling;
@@ -1202,7 +1202,7 @@ function requireReactDomClient_production() {
           type = type._init;
           try {
             return getComponentNameFromType(type(innerType));
-          } catch (x) {
+          } catch (x2) {
           }
       }
     return null;
@@ -1273,10 +1273,10 @@ function requireReactDomClient_production() {
     if (void 0 === prefix)
       try {
         throw Error();
-      } catch (x) {
-        var match = x.stack.trim().match(/\n( *(at )?)/);
+      } catch (x2) {
+        var match = x2.stack.trim().match(/\n( *(at )?)/);
         prefix = match && match[1] || "";
-        suffix = -1 < x.stack.indexOf("\n    at") ? " (<anonymous>)" : -1 < x.stack.indexOf("@") ? "@unknown:0:0" : "";
+        suffix = -1 < x2.stack.indexOf("\n    at") ? " (<anonymous>)" : -1 < x2.stack.indexOf("@") ? "@unknown:0:0" : "";
       }
     return "\n" + prefix + name + suffix;
   }
@@ -1302,8 +1302,8 @@ function requireReactDomClient_production() {
               if ("object" === typeof Reflect && Reflect.construct) {
                 try {
                   Reflect.construct(Fake, []);
-                } catch (x) {
-                  var control = x;
+                } catch (x2) {
+                  var control = x2;
                 }
                 Reflect.construct(fn, [], Fake);
               } else {
@@ -1421,8 +1421,8 @@ function requireReactDomClient_production() {
         info += describeFiber(workInProgress2, previous), previous = workInProgress2, workInProgress2 = workInProgress2.return;
       while (workInProgress2);
       return info;
-    } catch (x) {
-      return "\nError generating stack: " + x.message + "\n" + x.stack;
+    } catch (x2) {
+      return "\nError generating stack: " + x2.message + "\n" + x2.stack;
     }
   }
   var hasOwnProperty = Object.prototype.hasOwnProperty, scheduleCallback$3 = Scheduler.unstable_scheduleCallback, cancelCallback$1 = Scheduler.unstable_cancelCallback, shouldYield = Scheduler.unstable_shouldYield, requestPaint = Scheduler.unstable_requestPaint, now = Scheduler.unstable_now, getCurrentPriorityLevel = Scheduler.unstable_getCurrentPriorityLevel, ImmediatePriority = Scheduler.unstable_ImmediatePriority, UserBlockingPriority = Scheduler.unstable_UserBlockingPriority, NormalPriority$1 = Scheduler.unstable_NormalPriority, LowPriority = Scheduler.unstable_LowPriority, IdlePriority = Scheduler.unstable_IdlePriority, log$1 = Scheduler.log, unstable_setDisableYieldValue = Scheduler.unstable_setDisableYieldValue, rendererID = null, injectedHook = null;
@@ -1435,9 +1435,9 @@ function requireReactDomClient_production() {
       }
   }
   var clz32 = Math.clz32 ? Math.clz32 : clz32Fallback, log = Math.log, LN2 = Math.LN2;
-  function clz32Fallback(x) {
-    x >>>= 0;
-    return 0 === x ? 32 : 31 - (log(x) / LN2 | 0) | 0;
+  function clz32Fallback(x2) {
+    x2 >>>= 0;
+    return 0 === x2 ? 32 : 31 - (log(x2) / LN2 | 0) | 0;
   }
   var nextTransitionUpdateLane = 256, nextTransitionDeferredLane = 262144, nextRetryLane = 4194304;
   function getHighestPriorityLanes(lanes) {
@@ -2163,16 +2163,16 @@ function requireReactDomClient_production() {
     }
   }
   var isInsideEventHandler = false;
-  function batchedUpdates$1(fn, a, b) {
-    if (isInsideEventHandler) return fn(a, b);
+  function batchedUpdates$1(fn, a2, b) {
+    if (isInsideEventHandler) return fn(a2, b);
     isInsideEventHandler = true;
     try {
-      var JSCompiler_inline_result = fn(a);
+      var JSCompiler_inline_result = fn(a2);
       return JSCompiler_inline_result;
     } finally {
       if (isInsideEventHandler = false, null !== restoreTarget || null !== restoreQueue) {
-        if (flushSyncWork$1(), restoreTarget && (a = restoreTarget, fn = restoreQueue, restoreQueue = restoreTarget = null, restoreStateOfTarget(a), fn))
-          for (a = 0; a < fn.length; a++) restoreStateOfTarget(fn[a]);
+        if (flushSyncWork$1(), restoreTarget && (a2 = restoreTarget, fn = restoreQueue, restoreQueue = restoreTarget = null, restoreStateOfTarget(a2), fn))
+          for (a2 = 0; a2 < fn.length; a2++) restoreStateOfTarget(fn[a2]);
       }
     }
   }
@@ -2581,8 +2581,8 @@ function requireReactDomClient_production() {
     if ("input" === domEventName || "change" === domEventName)
       return getInstIfValueChanged(targetInst);
   }
-  function is(x, y) {
-    return x === y && (0 !== x || 1 / x === 1 / y) || x !== x && y !== y;
+  function is(x2, y2) {
+    return x2 === y2 && (0 !== x2 || 1 / x2 === 1 / y2) || x2 !== x2 && y2 !== y2;
   }
   var objectIs = "function" === typeof Object.is ? Object.is : is;
   function shallowEqual(objA, objB) {
@@ -3469,10 +3469,10 @@ function requireReactDomClient_production() {
     try {
       var init = lazyType._init;
       return init(lazyType._payload);
-    } catch (x) {
-      if (null !== x && "object" === typeof x && "function" === typeof x.then)
-        throw suspendedThenable = x, SuspenseException;
-      throw x;
+    } catch (x2) {
+      if (null !== x2 && "object" === typeof x2 && "function" === typeof x2.then)
+        throw suspendedThenable = x2, SuspenseException;
+      throw x2;
     }
   }
   var suspendedThenable = null;
@@ -3936,9 +3936,9 @@ function requireReactDomClient_production() {
         );
         thenableState$1 = null;
         return firstChildFiber;
-      } catch (x) {
-        if (x === SuspenseException || x === SuspenseActionException) throw x;
-        var fiber = createFiberImplClass(29, x, null, returnFiber.mode);
+      } catch (x2) {
+        if (x2 === SuspenseException || x2 === SuspenseActionException) throw x2;
+        var fiber = createFiberImplClass(29, x2, null, returnFiber.mode);
         fiber.lanes = lanes;
         fiber.return = returnFiber;
         return fiber;
@@ -4357,8 +4357,8 @@ function requireReactDomClient_production() {
     if (null == memoCache) {
       var current = currentlyRenderingFiber.alternate;
       null !== current && (current = current.updateQueue, null !== current && (current = current.memoCache, null != current && (memoCache = {
-        data: current.data.map(function(array) {
-          return array.slice();
+        data: current.data.map(function(array2) {
+          return array2.slice();
         }),
         index: 0
       })));
@@ -4740,9 +4740,9 @@ function requireReactDomClient_production() {
     if ("object" === typeof currentStateHook && null !== currentStateHook && "function" === typeof currentStateHook.then)
       try {
         var state = useThenable(currentStateHook);
-      } catch (x) {
-        if (x === SuspenseException) throw SuspenseActionException;
-        throw x;
+      } catch (x2) {
+        if (x2 === SuspenseException) throw SuspenseActionException;
+        throw x2;
       }
     else state = currentStateHook;
     currentStateHook = updateWorkInProgressHook();
@@ -4937,7 +4937,7 @@ function requireReactDomClient_production() {
       ReactDOMSharedInternals.p = previousPriority, null !== prevTransition && null !== currentTransition.types && (prevTransition.types = currentTransition.types), ReactSharedInternals.T = prevTransition;
     }
   }
-  function noop() {
+  function noop2() {
   }
   function startHostTransition(formFiber, pendingState, action, formData) {
     if (5 !== formFiber.tag) throw Error(formatProdErrorMessage(476));
@@ -4947,7 +4947,7 @@ function requireReactDomClient_production() {
       queue,
       pendingState,
       sharedNotPendingObject,
-      null === action ? noop : function() {
+      null === action ? noop2 : function() {
         requestFormReset$1(formFiber);
         return action(formData);
       }
@@ -12245,7 +12245,7 @@ function requireReactDomClient_production() {
         passiveCallback();
       });
       return transition;
-    } catch (x) {
+    } catch (x2) {
       return mutationCallback(), layoutCallback(), spawnedWorkCallback(), null;
     }
   }
@@ -13583,8 +13583,8 @@ function requireReactDomClient_production() {
   function markRetryLaneImpl(fiber, retryLane) {
     fiber = fiber.memoizedState;
     if (null !== fiber && null !== fiber.dehydrated) {
-      var a = fiber.retryLane;
-      fiber.retryLane = 0 !== a && a < retryLane ? a : retryLane;
+      var a2 = fiber.retryLane;
+      fiber.retryLane = 0 !== a2 && a2 < retryLane ? a2 : retryLane;
     }
   }
   function markRetryLaneIfNotHydrated(fiber, retryLane) {
@@ -14313,18 +14313,49 @@ const NeoscopeStoreContext = reactExports.createContext(null);
 function field(defaultValue, opts) {
   return { __kind: "field", default: defaultValue, ...opts };
 }
-function recordOf(itemSchema, defaultValue = {}) {
-  return { __kind: "record", itemSchema, default: defaultValue };
+function recordOfDiscriminated(discriminatorKey, schemas, defaultValue = {}) {
+  return {
+    __kind: "record_discriminated",
+    discriminatorKey,
+    schemas,
+    default: defaultValue
+  };
 }
-function resolveSchemaNode(schema, path) {
+function resolveSchemaNode(schema, path, currentState, incomingValue) {
   let current = { __kind: "submodel", schema };
-  for (const segment of path) {
+  let currentVal = currentState;
+  for (let i = 0; i < path.length; i++) {
+    const segment = path[i];
+    const isLastSegment = i === path.length - 1;
     if (current.__kind === "submodel") {
       const next = current.schema[segment];
       if (!next) return null;
-      current = next;
+      currentVal = currentVal?.[segment];
+      if (next.__kind === "submodel_discriminated") {
+        const typeTag = (isLastSegment ? incomingValue?.[next.discriminatorKey] : void 0) ?? currentVal?.[next.discriminatorKey] ?? next.defaultSchemaKey;
+        const chosenSchema = typeTag ? next.schemas[typeTag] : void 0;
+        if (chosenSchema) {
+          current = { __kind: "submodel", schema: chosenSchema };
+        } else if (isLastSegment) {
+          current = next;
+        } else {
+          return null;
+        }
+      } else {
+        current = next;
+      }
     } else if (current.__kind === "record") {
       current = { __kind: "submodel", schema: current.itemSchema };
+      currentVal = currentVal?.[segment];
+    } else if (current.__kind === "record_discriminated") {
+      const typeTag = (isLastSegment ? incomingValue?.[current.discriminatorKey] : void 0) ?? currentVal?.[segment]?.[current.discriminatorKey];
+      const itemSchema = typeTag ? current.schemas[typeTag] : void 0;
+      if (itemSchema) {
+        current = { __kind: "submodel", schema: itemSchema };
+      } else {
+        return null;
+      }
+      currentVal = currentVal?.[segment];
     } else {
       return null;
     }
@@ -14335,68 +14366,133 @@ function buildInitialState(schema) {
   const state = {};
   for (const [key, node] of Object.entries(schema)) {
     if (node.__kind === "field") {
-      state[key] = structuredClone(node.default);
+      state[key] = typeof node.default === "function" ? node.default() : structuredClone(node.default);
     } else if (node.__kind === "submodel") {
       state[key] = buildInitialState(node.schema);
+    } else if (node.__kind === "submodel_discriminated") {
+      const initialKey = node.defaultSchemaKey ?? Object.keys(node.schemas)[0];
+      const chosenSchema = initialKey ? node.schemas[initialKey] : void 0;
+      state[key] = chosenSchema ? buildInitialState(chosenSchema) : null;
     } else if (node.__kind === "record") {
+      state[key] = structuredClone(node.default);
+    } else if (node.__kind === "record_discriminated") {
       state[key] = structuredClone(node.default);
     }
   }
   return state;
 }
 function deserializeNode(node, rawValue) {
-  if (node.__kind === "field") {
-    return node.deserialize ? node.deserialize(rawValue) : rawValue;
-  }
-  if (node.__kind === "submodel") {
-    const base = buildInitialState(node.schema);
-    if (rawValue && typeof rawValue === "object") {
-      for (const [k, childNode] of Object.entries(node.schema)) {
-        if (k in rawValue) {
-          base[k] = deserializeNode(childNode, rawValue[k]);
+  switch (node.__kind) {
+    // ----------
+    case "field":
+      return node.deserialize ? node.deserialize(rawValue) : rawValue;
+    case "submodel":
+      const base = buildInitialState(node.schema);
+      if (rawValue && typeof rawValue === "object") {
+        for (const [k2, childNode] of Object.entries(node.schema)) {
+          if (k2 in rawValue) {
+            base[k2] = deserializeNode(childNode, rawValue[k2]);
+          }
         }
       }
-    }
-    return base;
-  }
-  if (node.__kind === "record") {
-    const out = {};
-    if (rawValue && typeof rawValue === "object") {
-      const itemNode = { __kind: "submodel", schema: node.itemSchema };
-      for (const [dictKey, dictRaw] of Object.entries(rawValue)) {
-        out[dictKey] = deserializeNode(itemNode, dictRaw);
+      return base;
+    // ----------
+    case "submodel_discriminated":
+      if (rawValue && typeof rawValue === "object") {
+        const typeTag = rawValue[node.discriminatorKey] ?? node.defaultSchemaKey;
+        const targetSchema = typeTag ? node.schemas[typeTag] : void 0;
+        if (targetSchema) {
+          return deserializeNode({ __kind: "submodel", schema: targetSchema }, rawValue);
+        }
       }
-    }
-    return out;
+      return rawValue;
+    // ----------
+    case "record":
+      const out = {};
+      if (rawValue && typeof rawValue === "object") {
+        const itemNode = { __kind: "submodel", schema: node.itemSchema };
+        for (const [dictKey, dictRaw] of Object.entries(rawValue)) {
+          out[dictKey] = deserializeNode(itemNode, dictRaw);
+        }
+      }
+      return out;
+    // ----------
+    case "record_discriminated":
+      const outDiscriminated = {};
+      if (rawValue && typeof rawValue === "object") {
+        for (const [dictKey, dictRaw] of Object.entries(rawValue)) {
+          outDiscriminated[dictKey] = dictRaw;
+          if (!dictRaw || typeof dictRaw !== "object") continue;
+          const typeTag = dictRaw[node.discriminatorKey];
+          if (!typeTag) continue;
+          const itemSchema = node.schemas[typeTag];
+          if (!itemSchema) continue;
+          const itemNode = { __kind: "submodel", schema: itemSchema };
+          outDiscriminated[dictKey] = deserializeNode(itemNode, dictRaw);
+        }
+      }
+      return outDiscriminated;
+    // ----------
+    default:
+      return rawValue;
   }
-  return rawValue;
 }
 function serializeNode(node, value) {
-  if (node.__kind === "field") {
-    return node.serialize ? node.serialize(value) : value;
-  }
-  if (node.__kind === "submodel" && value && typeof value === "object") {
-    const out = {};
-    for (const [k, childNode] of Object.entries(node.schema)) {
-      if (k in value) {
-        out[k] = serializeNode(childNode, value[k]);
+  switch (node.__kind) {
+    // ----------
+    case "field":
+      return node.serialize ? node.serialize(value) : value;
+    // ----------
+    case "submodel":
+      const out = {};
+      for (const [k2, childNode] of Object.entries(node.schema)) {
+        if (k2 in value) {
+          out[k2] = serializeNode(childNode, value[k2]);
+        }
       }
-    }
-    return out;
+      return out;
+    // ----------
+    case "submodel_discriminated":
+      const typeTag = value?.[node.discriminatorKey] ?? node.defaultSchemaKey;
+      const targetSchema = typeTag ? node.schemas[typeTag] : void 0;
+      if (targetSchema) {
+        return serializeNode({ __kind: "submodel", schema: targetSchema }, value);
+      }
+      return value;
+    // ----------
+    case "record":
+      const outRecord = {};
+      const itemNode = { __kind: "submodel", schema: node.itemSchema };
+      for (const [dictKey, dictVal] of Object.entries(value)) {
+        outRecord[dictKey] = serializeNode(itemNode, dictVal);
+      }
+      return outRecord;
+    // ----------
+    case "record_discriminated":
+      const outRecordDiscriminated = {};
+      for (const [dictKey, dictVal] of Object.entries(value)) {
+        if (!dictVal || typeof dictVal !== "object") {
+          outRecordDiscriminated[dictKey] = dictVal;
+          continue;
+        }
+        const typeTag2 = dictVal[node.discriminatorKey];
+        const itemSchema = typeTag2 ? node.schemas[typeTag2] : void 0;
+        if (itemSchema) {
+          const itemNode2 = { __kind: "submodel", schema: itemSchema };
+          outRecordDiscriminated[dictKey] = serializeNode(itemNode2, dictVal);
+        } else {
+          outRecordDiscriminated[dictKey] = dictVal;
+        }
+      }
+      return outRecordDiscriminated;
+    default:
+      return value;
   }
-  if (node.__kind === "record" && value && typeof value === "object") {
-    const out = {};
-    const itemNode = { __kind: "submodel", schema: node.itemSchema };
-    for (const [dictKey, dictVal] of Object.entries(value)) {
-      out[dictKey] = serializeNode(itemNode, dictVal);
-    }
-    return out;
-  }
-  return value;
 }
 function applyUpdates(schema, currentState, updates) {
   let nextState = { ...currentState };
   let hasChanges = false;
+  console.log("Applying updates:", updates, "to current state:", currentState, "with schema:", schema);
   for (const [flatKey, rawValue] of Object.entries(updates)) {
     if (flatKey === "__version__") continue;
     const parts = flatKey.split(".");
@@ -14419,7 +14515,7 @@ function applyUpdates(schema, currentState, updates) {
       }
       continue;
     }
-    const targetNode = resolveSchemaNode(schema, parts);
+    const targetNode = resolveSchemaNode(schema, parts, nextState, rawValue);
     if (!targetNode) continue;
     const deserializedValue = deserializeNode(targetNode, rawValue);
     let currNew = nextState;
@@ -14454,6 +14550,23 @@ function computeStateDiff(schema, prevState, nextState, prefix = "", diff = {}) 
       } else {
         computeStateDiff(node.schema, prevVal, nextVal, path, diff);
       }
+    } else if (node.__kind === "submodel_discriminated") {
+      if (!prevVal || !nextVal) {
+        diff[path] = serializeNode(node, nextVal);
+      } else {
+        const prevTag = prevVal[node.discriminatorKey];
+        const nextTag = nextVal[node.discriminatorKey];
+        if (prevTag !== nextTag) {
+          diff[path] = serializeNode(node, nextVal);
+        } else {
+          const itemSchema = node.schemas[nextTag];
+          if (itemSchema) {
+            computeStateDiff(itemSchema, prevVal, nextVal, path, diff);
+          } else {
+            diff[path] = serializeNode(node, nextVal);
+          }
+        }
+      }
     } else if (node.__kind === "record") {
       if (!prevVal || !nextVal) {
         diff[path] = serializeNode(node, nextVal);
@@ -14469,6 +14582,33 @@ function computeStateDiff(schema, prevState, nextState, prefix = "", diff = {}) 
             diff[`${path}.${dictKey}`] = serializeNode(itemNode, nextVal[dictKey]);
           } else if (prevVal[dictKey] !== nextVal[dictKey]) {
             computeStateDiff(node.itemSchema, prevVal[dictKey], nextVal[dictKey], `${path}.${dictKey}`, diff);
+          }
+        }
+      }
+    } else if (node.__kind === "record_discriminated") {
+      if (!prevVal || !nextVal) {
+        diff[path] = serializeNode(node, nextVal);
+      } else {
+        for (const dictKey of Object.keys(prevVal)) {
+          if (!(dictKey in nextVal)) {
+            diff[`${path}.${dictKey}`] = DELETED_MARKER;
+          }
+        }
+        for (const dictKey of Object.keys(nextVal)) {
+          const nextItem = nextVal[dictKey];
+          const prevItem = prevVal[dictKey];
+          const nextTag = nextItem?.[node.discriminatorKey];
+          const prevTag = prevItem?.[node.discriminatorKey];
+          const itemSchema = nextTag ? node.schemas[nextTag] : void 0;
+          if (!itemSchema) {
+            diff[`${path}.${dictKey}`] = nextItem;
+            continue;
+          }
+          if (!(dictKey in prevVal) || prevTag !== nextTag) {
+            const itemNode = { __kind: "submodel", schema: itemSchema };
+            diff[`${path}.${dictKey}`] = serializeNode(itemNode, nextItem);
+          } else if (prevItem !== nextItem) {
+            computeStateDiff(itemSchema, prevItem, nextItem, `${path}.${dictKey}`, diff);
           }
         }
       }
@@ -14709,10 +14849,21 @@ function NeoscopeWidgetContainer({ store, opts, children }) {
     resizeHandle
   ] }) });
 }
+function bsplineToSvgPath(bspline) {
+  if (!bspline || bspline.length === 0) return "";
+  return bspline.map(([p0, c0, c1, p1]) => {
+    if (Number.isNaN(p0[0]) || Number.isNaN(p0[1])) return "";
+    const start = `M ${p0[1]},${p0[0]}`;
+    if (p0[0] === c0[0] && p0[1] === c0[1] && c1[0] === p1[0] && c1[1] === p1[1]) {
+      return `${start} L ${p1[1]},${p1[0]}`;
+    }
+    return `${start} C ${c0[1]},${c0[0]} ${c1[1]},${c1[0]} ${p1[1]},${p1[0]}`;
+  }).join(" ");
+}
 const _Point = class _Point {
-  constructor(y = 0, x = 0) {
-    this.y = y;
-    this.x = x;
+  constructor(y2 = 0, x2 = 0) {
+    this.y = y2;
+    this.x = x2;
   }
   add(fy, fx) {
     if (fy instanceof _Point) return new _Point(this.y + fy.y, this.x + fy.x);
@@ -14827,16 +14978,30 @@ const _Rect = class _Rect {
     return new _Rect(new Point(Math.min(y1, y2), Math.min(x1, x2)), new Point(Math.max(y1, y2), Math.max(x1, x2)));
   }
   static fromTuple(hwyx) {
-    let [h, w, y, x] = hwyx;
+    let [h, w, y2, x2] = hwyx;
     if (w < 0) {
-      x += w;
+      x2 += w;
       w = -w;
     }
     if (h < 0) {
-      y += h;
+      y2 += h;
       h = -h;
     }
-    return new _Rect(new Point(y, x), new Point(y + h, x + w));
+    return new _Rect(new Point(y2, x2), new Point(y2 + h, x2 + w));
+  }
+  static bbox(points) {
+    if (points.length === 0) return _Rect.EMPTY;
+    let minY = points[0].y;
+    let minX = points[0].x;
+    let maxY = points[0].y;
+    let maxX = points[0].x;
+    for (const p of points) {
+      minY = Math.min(minY, p.y);
+      minX = Math.min(minX, p.x);
+      maxY = Math.max(maxY, p.y);
+      maxX = Math.max(maxX, p.x);
+    }
+    return new _Rect(new Point(minY, minX), new Point(maxY, maxX));
   }
   toTuple() {
     return [this.height, this.width, this.top, this.left];
@@ -14873,22 +15038,31 @@ const _Rect = class _Rect {
   get center() {
     return new Point((this.bottomRight.y + this.topLeft.y) / 2, (this.bottomRight.x + this.topLeft.x) / 2);
   }
+  corners() {
+    return [
+      this.topLeft,
+      new Point(this.topLeft.y, this.bottomRight.x),
+      this.bottomRight,
+      new Point(this.bottomRight.y, this.topLeft.x)
+    ];
+  }
   checkPositiveSize() {
     return this.width >= 0 && this.height >= 0;
   }
   isEmpty() {
-    return this.width <= 0 || this.height <= 0;
+    return this.width < 0 || this.height < 0 || isNaN(this.width) || isNaN(this.height);
   }
   translate(f) {
     return new _Rect(this.topLeft.add(f), this.bottomRight.add(f));
   }
-  scale(s) {
-    return new _Rect(this.topLeft.multiply(s), this.bottomRight.multiply(s));
+  scale(s2) {
+    return new _Rect(this.topLeft.multiply(s2), this.bottomRight.multiply(s2));
   }
   in(r, strict = false) {
     return this.topLeft.in(r, strict) && this.bottomRight.in(r, strict);
   }
   intersection(r) {
+    if (this.isEmpty() || r.isEmpty()) return _Rect.EMPTY;
     return new _Rect(this.topLeft.clip(r), this.bottomRight.clip(r));
   }
   equals(r) {
@@ -14898,6 +15072,8 @@ const _Rect = class _Rect {
     if (r instanceof Point) {
       return this.union(_Rect.fromXY(this.center.x, r.x, this.center.y, r.y));
     } else {
+      if (this.isEmpty()) return r;
+      if (r.isEmpty()) return this;
       return _Rect.fromXY(
         Math.min(this.left, r.left),
         Math.max(this.right, r.right),
@@ -14935,10 +15111,74 @@ const _Rect = class _Rect {
     );
   }
 };
-_Rect.EMPTY = Object.freeze(new _Rect(ORIGIN, ORIGIN));
+_Rect.EMPTY = Object.freeze(
+  new _Rect(
+    new Point(Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY),
+    new Point(Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY)
+  )
+);
 let Rect = _Rect;
-function isSameTransform(t1, t2) {
-  return t1.center.equals(t2.center) && t1.zoom === t2.zoom;
+function asRect(r) {
+  if (r instanceof Rect) return r;
+  if ("topLeft" in r && "bottomRight" in r) return new Rect(asPoint(r.topLeft), asPoint(r.bottomRight));
+  if ("top" in r && "left" in r && "bottom" in r && "right" in r)
+    return new Rect(new Point(r.top, r.left), new Point(r.bottom, r.right));
+  if ("width" in r && "height" in r && "y" in r && "x" in r)
+    return new Rect(new Point(r.y, r.x), new Point(r.y + r.height, r.x + r.width));
+  if ("y" in r && "x" in r) return new Rect(new Point(r.y, r.x));
+  throw new Error("Invalid RectLike object: " + JSON.stringify(r));
+}
+function asRectOrNull(r) {
+  return r != null ? asRect(r) : null;
+}
+class TransformMatrix {
+  constructor(xx = 1, xy = 0, yx = 0, yy = 1, tx = 0, ty = 0) {
+    this.xx = xx;
+    this.xy = xy;
+    this.yx = yx;
+    this.yy = yy;
+    this.tx = tx;
+    this.ty = ty;
+  }
+  static identity() {
+    return new TransformMatrix();
+  }
+  static fromCSSMatrix(cssMatrix) {
+    const match = cssMatrix.match(/matrix\(([^)]+)\)/);
+    if (!match) throw new Error("Invalid CSS matrix string: " + cssMatrix);
+    const m = match[1].split(",").map(Number);
+    if (m.length !== 6) throw new Error("Invalid CSS matrix string: " + cssMatrix);
+    return new TransformMatrix(...m);
+  }
+  toCSSMatrix() {
+    return `matrix(${this.xx}, ${this.xy}, ${this.yx}, ${this.yy}, ${this.tx}, ${this.ty})`;
+  }
+  toArray() {
+    return [this.xx, this.xy, this.yx, this.yy, this.tx, this.ty];
+  }
+  apply(p) {
+    if ("x" in p && "y" in p)
+      return new Point(this.xx * p.x + this.xy * p.y + this.tx, this.yx * p.x + this.yy * p.y + this.ty);
+    return Rect.bbox(
+      asRect(p).corners().map((corner) => this.apply(corner))
+    );
+  }
+}
+function asTransformMatrix(m) {
+  if (m instanceof TransformMatrix) return m;
+  if (typeof m === "string") return TransformMatrix.fromCSSMatrix(m);
+  if (Array.isArray(m)) {
+    if (m.length == 6) return new TransformMatrix(...m);
+    else if (m.length == 2 && Array.isArray(m[0]) && Array.isArray(m[1]) && m[0].length == 3 && m[1].length == 3)
+      return new TransformMatrix(m[0][0], m[0][1], m[1][0], m[1][1], 0, 0);
+    throw new Error("Invalid TransformMatrixLike array: " + JSON.stringify(m));
+  }
+  if ("xx" in m && "xy" in m && "yx" in m && "yy" in m && "tx" in m && "ty" in m)
+    return new TransformMatrix(m.xx, m.xy, m.yx, m.yy, m.tx, m.ty);
+  throw new Error("Invalid TransformMatrixLike object: " + JSON.stringify(m));
+}
+function isSameTransform(t12, t22) {
+  return t12.center.equals(t22.center) && t12.zoom === t22.zoom;
 }
 class Animator {
   constructor(opt, context) {
@@ -14970,7 +15210,7 @@ class Animator {
   }
   run(animations, duration, delay, globalEasing, initialCb = false, context_or_callback) {
     this.stop();
-    const anims = Object.fromEntries(Object.entries(animations).filter(([k, v]) => v !== null));
+    const anims = Object.fromEntries(Object.entries(animations).filter(([k2, v]) => v !== null));
     this.animations = anims;
     if (duration) this.duration = duration;
     if (globalEasing) this.globalEasing = globalEasing;
@@ -15032,14 +15272,14 @@ class Animator {
   }
   _callback() {
     if (!this.animations || !this.callback) return;
-    const y = {};
+    const y2 = {};
     const t = ease(this.t / this.duration, 0, 1, this.globalEasing);
-    for (const k in this.animations) {
-      Object.assign(y, {
-        [k]: this.animations[k].compute(t)
+    for (const k2 in this.animations) {
+      Object.assign(y2, {
+        [k2]: this.animations[k2].compute(t)
       });
     }
-    this.callback(y, this.context);
+    this.callback(y2, this.context);
   }
 }
 class Animation {
@@ -15076,10 +15316,10 @@ class Animation {
     this.keyframes[0].v = v0;
     this.keyframes[this.keyframes.length - 1].v = v1;
   }
-  static simple(v0, v1, easing = "linear", t0 = 0, t1 = 1) {
+  static simple(v0, v1, easing = "linear", t02 = 0, t12 = 1) {
     return new Animation([
-      { t: t0, v: v0, easing },
-      { t: t1, v: v1 }
+      { t: t02, v: v0, easing },
+      { t: t12, v: v1 }
     ]);
   }
 }
@@ -15092,18 +15332,18 @@ const Easing = {
   quadraticOut: (t) => t * (2 - t),
   quadraticInOut: (t) => t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t,
   cubicIn: (t) => Math.pow(t, 3),
-  cubicOut: (t0) => {
-    const t = t0 - 1;
+  cubicOut: (t02) => {
+    const t = t02 - 1;
     return Math.pow(t, 3) + 1;
   },
   cubicInOut: (t) => t < 0.5 ? 4 * Math.pow(t, 3) : (t - 1) * (2 * t - 2) * (2 * t - 2) + 1,
   quarticIn: (t) => Math.pow(t, 4),
-  quarticOut: (t0) => {
-    const t = t0 - 1;
+  quarticOut: (t02) => {
+    const t = t02 - 1;
     return 1 - Math.pow(t, 4);
   },
-  quarticInOut: (t0) => {
-    let t = t0;
+  quarticInOut: (t02) => {
+    let t = t02;
     if (t < 0.5) {
       return 8 * Math.pow(t, 4);
     }
@@ -15111,12 +15351,12 @@ const Easing = {
     return 1 - 8 * Math.pow(t, 4);
   },
   quinticIn: (t) => Math.pow(t, 5),
-  quinticOut: (t0) => {
-    const t = t0 - 1;
+  quinticOut: (t02) => {
+    const t = t02 - 1;
     return 1 + Math.pow(t, 5);
   },
-  quinticInOut: (t0) => {
-    let t = t0;
+  quinticInOut: (t02) => {
+    let t = t02;
     if (t < 0.5) {
       return 16 * Math.pow(t, 5);
     }
@@ -15124,12 +15364,12 @@ const Easing = {
     return 1 + 16 * Math.pow(t, 5);
   },
   circularIn: (t) => -(Math.sqrt(1 - t * t) - 1),
-  circularOut: (t0) => {
-    const t = t0 - 1;
+  circularOut: (t02) => {
+    const t = t02 - 1;
     return Math.sqrt(1 - t * t);
   },
-  circularInOut: (t0) => {
-    let t = t0 * 2;
+  circularInOut: (t02) => {
+    let t = t02 * 2;
     if (t < 1) {
       return -0.5 * (Math.sqrt(1 - t * t) - 1);
     }
@@ -15138,30 +15378,30 @@ const Easing = {
   },
   exponentialIn: (t) => 2 ** (10 * (t - 1)) - 1e-3,
   exponentialOut: (t) => 1 - 2 ** (-10 * t),
-  exponentialInOut: (t0) => {
-    const t = t0 * 2;
+  exponentialInOut: (t02) => {
+    const t = t02 * 2;
     if (t < 1) {
       return 0.5 * 2 ** (10 * (t - 1));
     }
     return 0.5 * (2 - 2 ** (-10 * (t - 1)));
   },
   backIn: (t) => {
-    const s = 1.70158;
-    return t * t * ((s + 1) * t - s);
+    const s2 = 1.70158;
+    return t * t * ((s2 + 1) * t - s2);
   },
-  backOut: (t0) => {
-    const s = 1.70158;
-    const t = t0 - 1;
-    return t * t * ((s + 1) * t + s) + 1;
+  backOut: (t02) => {
+    const s2 = 1.70158;
+    const t = t02 - 1;
+    return t * t * ((s2 + 1) * t + s2) + 1;
   },
-  backInOut: (t0) => {
-    const s = 1.70158 * 1.525;
-    let t = t0 * 2;
+  backInOut: (t02) => {
+    const s2 = 1.70158 * 1.525;
+    let t = t02 * 2;
     if (t < 1) {
-      return 0.5 * (t * t * ((s + 1) * t - s));
+      return 0.5 * (t * t * ((s2 + 1) * t - s2));
     }
     t -= 2;
-    return 0.5 * (t * t * ((s + 1) * t + s) + 2);
+    return 0.5 * (t * t * ((s2 + 1) * t + s2) + 2);
   },
   elasticIn: (t) => {
     if (t === 0) {
@@ -15181,22 +15421,22 @@ const Easing = {
     }
     return 2 ** (-10 * t) * Math.sin((t - 0.1) * 5 * Math.PI) + 1;
   },
-  elasticInOut: (t0) => {
-    if (t0 === 0) {
+  elasticInOut: (t02) => {
+    if (t02 === 0) {
       return 0;
     }
-    if (t0 === 1) {
+    if (t02 === 1) {
       return 1;
     }
-    const t = t0 * 2;
+    const t = t02 * 2;
     if (t < 1) {
       return -0.5 * 2 ** (10 * (t - 1)) * Math.sin((t - 1.1) * 5 * Math.PI);
     }
     return 0.5 * 2 ** (-10 * (t - 1)) * Math.sin((t - 1.1) * 5 * Math.PI) + 1;
   },
   bounceIn: (t) => 1 - Easing.easingBounceOut(1 - t),
-  bounceOut: (t0) => {
-    let t = t0;
+  bounceOut: (t02) => {
+    let t = t02;
     if (t < 1 / 2.75) {
       return 7.5625 * t * t;
     }
@@ -15234,7 +15474,7 @@ function ease(t, start, stop, f) {
   }
 }
 function useZoomTransform(sceneDomain, maxScale, sceneOuterRect) {
-  const [, redraw] = reactExports.useReducer((c) => c + 1, 0);
+  const [, redraw] = reactExports.useReducer((c2) => c2 + 1, 0);
   const controllerRef = reactExports.useRef(null);
   if (controllerRef.current === null) {
     controllerRef.current = new ZoomAreaController(
@@ -15243,7 +15483,7 @@ function useZoomTransform(sceneDomain, maxScale, sceneOuterRect) {
     );
   }
   const controller = controllerRef.current;
-  controller.setAreaProperties(sceneDomain, maxScale, sceneOuterRect);
+  controller.setAreaProperties(sceneDomain, maxScale, sceneOuterRect, false);
   const areaRefCallback = reactExports.useCallback(
     (node) => {
       if (controller.areaNode !== node) controller.setAreaNode(node);
@@ -15323,10 +15563,10 @@ class ZoomAreaCalculator {
   get maxScale() {
     return this._maxScale;
   }
-  setMaxScale(s) {
-    if (s === this._maxScale) return false;
-    if (s <= 0) throw new Error("maxScale must be positive");
-    this._maxScale = s;
+  setMaxScale(s2) {
+    if (s2 === this._maxScale) return false;
+    if (s2 <= 0) throw new Error("maxScale must be positive");
+    this._maxScale = s2;
     this._maxZoom = void 0;
     return true;
   }
@@ -15379,8 +15619,8 @@ class ZoomAreaCalculator {
     return this._maxZoom;
   }
   // === Coordinates system conversions ===
-  scale2zoom(s) {
-    return Math.log2(s / this.defaultScale);
+  scale2zoom(s2) {
+    return Math.log2(s2 / this.defaultScale);
   }
   zoom2scale(z) {
     return Math.pow(2, z) * this.defaultScale;
@@ -15854,14 +16094,14 @@ function useSceneMouseEventListener(zoomController, userEvents, onCursorChange) 
       onMouseMove: (ev, ctrls) => {
         if (ctrls.panning && ctrls.lastEvent) ctrls.pan(ev.movementView.neg(), false, "view");
         else {
-          onCursorChange?.(ev.cursor.floor());
+          onCursorChange?.(ev.cursor);
           userEvents?.onMouseMove?.(ev, ctrls);
         }
       },
       onMouseUp: (ev, ctrls) => {
         if (ctrls.panning && ev.button === ctrls.initialEvent?.button) {
           ctrls.endPan();
-          onCursorChange?.(ev.cursor.floor());
+          onCursorChange?.(ev.cursor);
         } else userEvents?.onMouseUp?.(ev, ctrls);
       },
       onClick: (ev, ctrls) => {
@@ -15871,7 +16111,7 @@ function useSceneMouseEventListener(zoomController, userEvents, onCursorChange) 
       },
       onMouseEnter: (ev, ctrls) => {
         userEvents?.onMouseEnter?.(ev, ctrls);
-        onCursorChange?.(ev.cursor.floor());
+        onCursorChange?.(ev.cursor);
       },
       onMouseLeave: (ev, ctrls) => {
         if (ctrls.panning) ctrls.endPan();
@@ -15924,11 +16164,11 @@ function useSceneMouseEventListener(zoomController, userEvents, onCursorChange) 
           lastPos: viewPos,
           mouseDownEvent: sceneMouseEvent,
           timeout: setTimeout(() => {
-            const c = clickTimers[ev.button];
-            if (c) {
+            const c2 = clickTimers[ev.button];
+            if (c2) {
               clickTimers[ev.button] = null;
-              events?.onMouseDown?.(c.mouseDownEvent, zoomCtrls);
-              const deltaView = c.lastPos.subtract(c.startPos);
+              events?.onMouseDown?.(c2.mouseDownEvent, zoomCtrls);
+              const deltaView = c2.lastPos.subtract(c2.startPos);
               const delta = deltaView.divide(zoomState.scale);
               sceneMouseEvent.movementView = deltaView;
               sceneMouseEvent.cursorView = sceneMouseEvent.cursorView.add(deltaView);
@@ -16174,26 +16414,26 @@ function validNumber(n, defaultN) {
   return isValidNumber(n) ? n : defaultN;
 }
 function linspace(start, end, step, roundStart = false, skipStep) {
-  const a = new Array();
+  const a2 = new Array();
   let i = roundStart ? Math.ceil(start / step) * step : start;
   while (i <= end) {
     if (skipStep === void 0 ? true : i % skipStep) {
-      a.push(i);
+      a2.push(i);
     }
     i += step;
   }
-  return a;
+  return a2;
 }
 function optiLog10Step(scale, minStepSize = 30) {
   const log10 = Math.log10(minStepSize / scale);
-  const a = Math.trunc(log10);
-  const b = log10 - a;
-  if (a >= 0 && b > 0.69897) {
-    return 10 ** (a + 1);
-  } else if (a > 0 && b <= 0.39794) {
-    return 10 ** a * 2.5;
+  const a2 = Math.trunc(log10);
+  const b = log10 - a2;
+  if (a2 >= 0 && b > 0.69897) {
+    return 10 ** (a2 + 1);
+  } else if (a2 > 0 && b <= 0.39794) {
+    return 10 ** a2 * 2.5;
   } else if (log10 >= 0) {
-    return 10 ** a * 5;
+    return 10 ** a2 * 5;
   } else {
     return 1;
   }
@@ -16430,11 +16670,11 @@ function RulerAxis(props) {
     if (!highlightArea || !inInterval(startPos, highlightArea)) startPos = void 0;
     const onMouseMove = (e2) => {
       if (ref.current === null || props.onSetCenter === void 0) return;
-      const c = ((hor ? e2.clientX : e2.clientY) - ref.current.getBoundingClientRect()[hor ? "left" : "top"] + rangeMin) / scale;
+      const c2 = ((hor ? e2.clientX : e2.clientY) - ref.current.getBoundingClientRect()[hor ? "left" : "top"] + rangeMin) / scale;
       if (startPos === void 0) {
-        props.onSetCenter(c);
+        props.onSetCenter(c2);
       } else {
-        props.onSetCenter(startCenter + c - startPos);
+        props.onSetCenter(startCenter + c2 - startPos);
       }
     };
     const onMouseUp = (e2) => {
@@ -16575,95 +16815,2115 @@ function createInstanciatedStore(storeName, initializer) {
   useInstanciatedStore.getState = (instance) => getVanillaStore(instance).getState();
   return useInstanciatedStore;
 }
+function ascending(a2, b) {
+  return a2 == null || b == null ? NaN : a2 < b ? -1 : a2 > b ? 1 : a2 >= b ? 0 : NaN;
+}
+function descending(a2, b) {
+  return a2 == null || b == null ? NaN : b < a2 ? -1 : b > a2 ? 1 : b >= a2 ? 0 : NaN;
+}
+function bisector(f) {
+  let compare1, compare2, delta;
+  if (f.length !== 2) {
+    compare1 = ascending;
+    compare2 = (d, x2) => ascending(f(d), x2);
+    delta = (d, x2) => f(d) - x2;
+  } else {
+    compare1 = f === ascending || f === descending ? f : zero;
+    compare2 = f;
+    delta = f;
+  }
+  function left(a2, x2, lo = 0, hi = a2.length) {
+    if (lo < hi) {
+      if (compare1(x2, x2) !== 0) return hi;
+      do {
+        const mid = lo + hi >>> 1;
+        if (compare2(a2[mid], x2) < 0) lo = mid + 1;
+        else hi = mid;
+      } while (lo < hi);
+    }
+    return lo;
+  }
+  function right(a2, x2, lo = 0, hi = a2.length) {
+    if (lo < hi) {
+      if (compare1(x2, x2) !== 0) return hi;
+      do {
+        const mid = lo + hi >>> 1;
+        if (compare2(a2[mid], x2) <= 0) lo = mid + 1;
+        else hi = mid;
+      } while (lo < hi);
+    }
+    return lo;
+  }
+  function center(a2, x2, lo = 0, hi = a2.length) {
+    const i = left(a2, x2, lo, hi - 1);
+    return i > lo && delta(a2[i - 1], x2) > -delta(a2[i], x2) ? i - 1 : i;
+  }
+  return { left, center, right };
+}
+function zero() {
+  return 0;
+}
+function number(x2) {
+  return x2 === null ? NaN : +x2;
+}
+bisector(ascending);
+bisector(number).center;
+class InternMap extends Map {
+  constructor(entries, key = keyof) {
+    super();
+    Object.defineProperties(this, { _intern: { value: /* @__PURE__ */ new Map() }, _key: { value: key } });
+    if (entries != null) for (const [key2, value] of entries) this.set(key2, value);
+  }
+  get(key) {
+    return super.get(intern_get(this, key));
+  }
+  has(key) {
+    return super.has(intern_get(this, key));
+  }
+  set(key, value) {
+    return super.set(intern_set(this, key), value);
+  }
+  delete(key) {
+    return super.delete(intern_delete(this, key));
+  }
+}
+function intern_get({ _intern, _key }, value) {
+  const key = _key(value);
+  return _intern.has(key) ? _intern.get(key) : value;
+}
+function intern_set({ _intern, _key }, value) {
+  const key = _key(value);
+  if (_intern.has(key)) return _intern.get(key);
+  _intern.set(key, value);
+  return value;
+}
+function intern_delete({ _intern, _key }, value) {
+  const key = _key(value);
+  if (_intern.has(key)) {
+    value = _intern.get(key);
+    _intern.delete(key);
+  }
+  return value;
+}
+function keyof(value) {
+  return value !== null && typeof value === "object" ? value.valueOf() : value;
+}
+function define(constructor, factory, prototype) {
+  constructor.prototype = factory.prototype = prototype;
+  prototype.constructor = constructor;
+}
+function extend(parent, definition) {
+  var prototype = Object.create(parent.prototype);
+  for (var key in definition) prototype[key] = definition[key];
+  return prototype;
+}
+function Color$1() {
+}
+var darker = 0.7;
+var brighter = 1 / darker;
+var reI = "\\s*([+-]?\\d+)\\s*", reN = "\\s*([+-]?(?:\\d*\\.)?\\d+(?:[eE][+-]?\\d+)?)\\s*", reP = "\\s*([+-]?(?:\\d*\\.)?\\d+(?:[eE][+-]?\\d+)?)%\\s*", reHex = /^#([0-9a-f]{3,8})$/, reRgbInteger = new RegExp(`^rgb\\(${reI},${reI},${reI}\\)$`), reRgbPercent = new RegExp(`^rgb\\(${reP},${reP},${reP}\\)$`), reRgbaInteger = new RegExp(`^rgba\\(${reI},${reI},${reI},${reN}\\)$`), reRgbaPercent = new RegExp(`^rgba\\(${reP},${reP},${reP},${reN}\\)$`), reHslPercent = new RegExp(`^hsl\\(${reN},${reP},${reP}\\)$`), reHslaPercent = new RegExp(`^hsla\\(${reN},${reP},${reP},${reN}\\)$`);
+var named = {
+  aliceblue: 15792383,
+  antiquewhite: 16444375,
+  aqua: 65535,
+  aquamarine: 8388564,
+  azure: 15794175,
+  beige: 16119260,
+  bisque: 16770244,
+  black: 0,
+  blanchedalmond: 16772045,
+  blue: 255,
+  blueviolet: 9055202,
+  brown: 10824234,
+  burlywood: 14596231,
+  cadetblue: 6266528,
+  chartreuse: 8388352,
+  chocolate: 13789470,
+  coral: 16744272,
+  cornflowerblue: 6591981,
+  cornsilk: 16775388,
+  crimson: 14423100,
+  cyan: 65535,
+  darkblue: 139,
+  darkcyan: 35723,
+  darkgoldenrod: 12092939,
+  darkgray: 11119017,
+  darkgreen: 25600,
+  darkgrey: 11119017,
+  darkkhaki: 12433259,
+  darkmagenta: 9109643,
+  darkolivegreen: 5597999,
+  darkorange: 16747520,
+  darkorchid: 10040012,
+  darkred: 9109504,
+  darksalmon: 15308410,
+  darkseagreen: 9419919,
+  darkslateblue: 4734347,
+  darkslategray: 3100495,
+  darkslategrey: 3100495,
+  darkturquoise: 52945,
+  darkviolet: 9699539,
+  deeppink: 16716947,
+  deepskyblue: 49151,
+  dimgray: 6908265,
+  dimgrey: 6908265,
+  dodgerblue: 2003199,
+  firebrick: 11674146,
+  floralwhite: 16775920,
+  forestgreen: 2263842,
+  fuchsia: 16711935,
+  gainsboro: 14474460,
+  ghostwhite: 16316671,
+  gold: 16766720,
+  goldenrod: 14329120,
+  gray: 8421504,
+  green: 32768,
+  greenyellow: 11403055,
+  grey: 8421504,
+  honeydew: 15794160,
+  hotpink: 16738740,
+  indianred: 13458524,
+  indigo: 4915330,
+  ivory: 16777200,
+  khaki: 15787660,
+  lavender: 15132410,
+  lavenderblush: 16773365,
+  lawngreen: 8190976,
+  lemonchiffon: 16775885,
+  lightblue: 11393254,
+  lightcoral: 15761536,
+  lightcyan: 14745599,
+  lightgoldenrodyellow: 16448210,
+  lightgray: 13882323,
+  lightgreen: 9498256,
+  lightgrey: 13882323,
+  lightpink: 16758465,
+  lightsalmon: 16752762,
+  lightseagreen: 2142890,
+  lightskyblue: 8900346,
+  lightslategray: 7833753,
+  lightslategrey: 7833753,
+  lightsteelblue: 11584734,
+  lightyellow: 16777184,
+  lime: 65280,
+  limegreen: 3329330,
+  linen: 16445670,
+  magenta: 16711935,
+  maroon: 8388608,
+  mediumaquamarine: 6737322,
+  mediumblue: 205,
+  mediumorchid: 12211667,
+  mediumpurple: 9662683,
+  mediumseagreen: 3978097,
+  mediumslateblue: 8087790,
+  mediumspringgreen: 64154,
+  mediumturquoise: 4772300,
+  mediumvioletred: 13047173,
+  midnightblue: 1644912,
+  mintcream: 16121850,
+  mistyrose: 16770273,
+  moccasin: 16770229,
+  navajowhite: 16768685,
+  navy: 128,
+  oldlace: 16643558,
+  olive: 8421376,
+  olivedrab: 7048739,
+  orange: 16753920,
+  orangered: 16729344,
+  orchid: 14315734,
+  palegoldenrod: 15657130,
+  palegreen: 10025880,
+  paleturquoise: 11529966,
+  palevioletred: 14381203,
+  papayawhip: 16773077,
+  peachpuff: 16767673,
+  peru: 13468991,
+  pink: 16761035,
+  plum: 14524637,
+  powderblue: 11591910,
+  purple: 8388736,
+  rebeccapurple: 6697881,
+  red: 16711680,
+  rosybrown: 12357519,
+  royalblue: 4286945,
+  saddlebrown: 9127187,
+  salmon: 16416882,
+  sandybrown: 16032864,
+  seagreen: 3050327,
+  seashell: 16774638,
+  sienna: 10506797,
+  silver: 12632256,
+  skyblue: 8900331,
+  slateblue: 6970061,
+  slategray: 7372944,
+  slategrey: 7372944,
+  snow: 16775930,
+  springgreen: 65407,
+  steelblue: 4620980,
+  tan: 13808780,
+  teal: 32896,
+  thistle: 14204888,
+  tomato: 16737095,
+  turquoise: 4251856,
+  violet: 15631086,
+  wheat: 16113331,
+  white: 16777215,
+  whitesmoke: 16119285,
+  yellow: 16776960,
+  yellowgreen: 10145074
+};
+define(Color$1, color, {
+  copy(channels) {
+    return Object.assign(new this.constructor(), this, channels);
+  },
+  displayable() {
+    return this.rgb().displayable();
+  },
+  hex: color_formatHex,
+  // Deprecated! Use color.formatHex.
+  formatHex: color_formatHex,
+  formatHex8: color_formatHex8,
+  formatHsl: color_formatHsl,
+  formatRgb: color_formatRgb,
+  toString: color_formatRgb
+});
+function color_formatHex() {
+  return this.rgb().formatHex();
+}
+function color_formatHex8() {
+  return this.rgb().formatHex8();
+}
+function color_formatHsl() {
+  return hslConvert(this).formatHsl();
+}
+function color_formatRgb() {
+  return this.rgb().formatRgb();
+}
+function color(format) {
+  var m, l;
+  format = (format + "").trim().toLowerCase();
+  return (m = reHex.exec(format)) ? (l = m[1].length, m = parseInt(m[1], 16), l === 6 ? rgbn(m) : l === 3 ? new Rgb(m >> 8 & 15 | m >> 4 & 240, m >> 4 & 15 | m & 240, (m & 15) << 4 | m & 15, 1) : l === 8 ? rgba(m >> 24 & 255, m >> 16 & 255, m >> 8 & 255, (m & 255) / 255) : l === 4 ? rgba(m >> 12 & 15 | m >> 8 & 240, m >> 8 & 15 | m >> 4 & 240, m >> 4 & 15 | m & 240, ((m & 15) << 4 | m & 15) / 255) : null) : (m = reRgbInteger.exec(format)) ? new Rgb(m[1], m[2], m[3], 1) : (m = reRgbPercent.exec(format)) ? new Rgb(m[1] * 255 / 100, m[2] * 255 / 100, m[3] * 255 / 100, 1) : (m = reRgbaInteger.exec(format)) ? rgba(m[1], m[2], m[3], m[4]) : (m = reRgbaPercent.exec(format)) ? rgba(m[1] * 255 / 100, m[2] * 255 / 100, m[3] * 255 / 100, m[4]) : (m = reHslPercent.exec(format)) ? hsla(m[1], m[2] / 100, m[3] / 100, 1) : (m = reHslaPercent.exec(format)) ? hsla(m[1], m[2] / 100, m[3] / 100, m[4]) : named.hasOwnProperty(format) ? rgbn(named[format]) : format === "transparent" ? new Rgb(NaN, NaN, NaN, 0) : null;
+}
+function rgbn(n) {
+  return new Rgb(n >> 16 & 255, n >> 8 & 255, n & 255, 1);
+}
+function rgba(r, g, b, a2) {
+  if (a2 <= 0) r = g = b = NaN;
+  return new Rgb(r, g, b, a2);
+}
+function rgbConvert(o) {
+  if (!(o instanceof Color$1)) o = color(o);
+  if (!o) return new Rgb();
+  o = o.rgb();
+  return new Rgb(o.r, o.g, o.b, o.opacity);
+}
+function rgb(r, g, b, opacity) {
+  return arguments.length === 1 ? rgbConvert(r) : new Rgb(r, g, b, opacity == null ? 1 : opacity);
+}
+function Rgb(r, g, b, opacity) {
+  this.r = +r;
+  this.g = +g;
+  this.b = +b;
+  this.opacity = +opacity;
+}
+define(Rgb, rgb, extend(Color$1, {
+  brighter(k2) {
+    k2 = k2 == null ? brighter : Math.pow(brighter, k2);
+    return new Rgb(this.r * k2, this.g * k2, this.b * k2, this.opacity);
+  },
+  darker(k2) {
+    k2 = k2 == null ? darker : Math.pow(darker, k2);
+    return new Rgb(this.r * k2, this.g * k2, this.b * k2, this.opacity);
+  },
+  rgb() {
+    return this;
+  },
+  clamp() {
+    return new Rgb(clampi(this.r), clampi(this.g), clampi(this.b), clampa(this.opacity));
+  },
+  displayable() {
+    return -0.5 <= this.r && this.r < 255.5 && (-0.5 <= this.g && this.g < 255.5) && (-0.5 <= this.b && this.b < 255.5) && (0 <= this.opacity && this.opacity <= 1);
+  },
+  hex: rgb_formatHex,
+  // Deprecated! Use color.formatHex.
+  formatHex: rgb_formatHex,
+  formatHex8: rgb_formatHex8,
+  formatRgb: rgb_formatRgb,
+  toString: rgb_formatRgb
+}));
+function rgb_formatHex() {
+  return `#${hex(this.r)}${hex(this.g)}${hex(this.b)}`;
+}
+function rgb_formatHex8() {
+  return `#${hex(this.r)}${hex(this.g)}${hex(this.b)}${hex((isNaN(this.opacity) ? 1 : this.opacity) * 255)}`;
+}
+function rgb_formatRgb() {
+  const a2 = clampa(this.opacity);
+  return `${a2 === 1 ? "rgb(" : "rgba("}${clampi(this.r)}, ${clampi(this.g)}, ${clampi(this.b)}${a2 === 1 ? ")" : `, ${a2})`}`;
+}
+function clampa(opacity) {
+  return isNaN(opacity) ? 1 : Math.max(0, Math.min(1, opacity));
+}
+function clampi(value) {
+  return Math.max(0, Math.min(255, Math.round(value) || 0));
+}
+function hex(value) {
+  value = clampi(value);
+  return (value < 16 ? "0" : "") + value.toString(16);
+}
+function hsla(h, s2, l, a2) {
+  if (a2 <= 0) h = s2 = l = NaN;
+  else if (l <= 0 || l >= 1) h = s2 = NaN;
+  else if (s2 <= 0) h = NaN;
+  return new Hsl(h, s2, l, a2);
+}
+function hslConvert(o) {
+  if (o instanceof Hsl) return new Hsl(o.h, o.s, o.l, o.opacity);
+  if (!(o instanceof Color$1)) o = color(o);
+  if (!o) return new Hsl();
+  if (o instanceof Hsl) return o;
+  o = o.rgb();
+  var r = o.r / 255, g = o.g / 255, b = o.b / 255, min2 = Math.min(r, g, b), max = Math.max(r, g, b), h = NaN, s2 = max - min2, l = (max + min2) / 2;
+  if (s2) {
+    if (r === max) h = (g - b) / s2 + (g < b) * 6;
+    else if (g === max) h = (b - r) / s2 + 2;
+    else h = (r - g) / s2 + 4;
+    s2 /= l < 0.5 ? max + min2 : 2 - max - min2;
+    h *= 60;
+  } else {
+    s2 = l > 0 && l < 1 ? 0 : h;
+  }
+  return new Hsl(h, s2, l, o.opacity);
+}
+function hsl(h, s2, l, opacity) {
+  return arguments.length === 1 ? hslConvert(h) : new Hsl(h, s2, l, opacity == null ? 1 : opacity);
+}
+function Hsl(h, s2, l, opacity) {
+  this.h = +h;
+  this.s = +s2;
+  this.l = +l;
+  this.opacity = +opacity;
+}
+define(Hsl, hsl, extend(Color$1, {
+  brighter(k2) {
+    k2 = k2 == null ? brighter : Math.pow(brighter, k2);
+    return new Hsl(this.h, this.s, this.l * k2, this.opacity);
+  },
+  darker(k2) {
+    k2 = k2 == null ? darker : Math.pow(darker, k2);
+    return new Hsl(this.h, this.s, this.l * k2, this.opacity);
+  },
+  rgb() {
+    var h = this.h % 360 + (this.h < 0) * 360, s2 = isNaN(h) || isNaN(this.s) ? 0 : this.s, l = this.l, m2 = l + (l < 0.5 ? l : 1 - l) * s2, m1 = 2 * l - m2;
+    return new Rgb(
+      hsl2rgb(h >= 240 ? h - 240 : h + 120, m1, m2),
+      hsl2rgb(h, m1, m2),
+      hsl2rgb(h < 120 ? h + 240 : h - 120, m1, m2),
+      this.opacity
+    );
+  },
+  clamp() {
+    return new Hsl(clamph(this.h), clampt(this.s), clampt(this.l), clampa(this.opacity));
+  },
+  displayable() {
+    return (0 <= this.s && this.s <= 1 || isNaN(this.s)) && (0 <= this.l && this.l <= 1) && (0 <= this.opacity && this.opacity <= 1);
+  },
+  formatHsl() {
+    const a2 = clampa(this.opacity);
+    return `${a2 === 1 ? "hsl(" : "hsla("}${clamph(this.h)}, ${clampt(this.s) * 100}%, ${clampt(this.l) * 100}%${a2 === 1 ? ")" : `, ${a2})`}`;
+  }
+}));
+function clamph(value) {
+  value = (value || 0) % 360;
+  return value < 0 ? value + 360 : value;
+}
+function clampt(value) {
+  return Math.max(0, Math.min(1, value || 0));
+}
+function hsl2rgb(h, m1, m2) {
+  return (h < 60 ? m1 + (m2 - m1) * h / 60 : h < 180 ? m2 : h < 240 ? m1 + (m2 - m1) * (240 - h) / 60 : m1) * 255;
+}
+const radians = Math.PI / 180;
+const degrees = 180 / Math.PI;
+const K = 18, Xn = 0.96422, Yn = 1, Zn = 0.82521, t0 = 4 / 29, t1 = 6 / 29, t2 = 3 * t1 * t1, t3 = t1 * t1 * t1;
+function labConvert(o) {
+  if (o instanceof Lab) return new Lab(o.l, o.a, o.b, o.opacity);
+  if (o instanceof Hcl) return hcl2lab(o);
+  if (!(o instanceof Rgb)) o = rgbConvert(o);
+  var r = rgb2lrgb(o.r), g = rgb2lrgb(o.g), b = rgb2lrgb(o.b), y2 = xyz2lab((0.2225045 * r + 0.7168786 * g + 0.0606169 * b) / Yn), x2, z;
+  if (r === g && g === b) x2 = z = y2;
+  else {
+    x2 = xyz2lab((0.4360747 * r + 0.3850649 * g + 0.1430804 * b) / Xn);
+    z = xyz2lab((0.0139322 * r + 0.0971045 * g + 0.7141733 * b) / Zn);
+  }
+  return new Lab(116 * y2 - 16, 500 * (x2 - y2), 200 * (y2 - z), o.opacity);
+}
+function lab(l, a2, b, opacity) {
+  return arguments.length === 1 ? labConvert(l) : new Lab(l, a2, b, opacity == null ? 1 : opacity);
+}
+function Lab(l, a2, b, opacity) {
+  this.l = +l;
+  this.a = +a2;
+  this.b = +b;
+  this.opacity = +opacity;
+}
+define(Lab, lab, extend(Color$1, {
+  brighter(k2) {
+    return new Lab(this.l + K * (k2 == null ? 1 : k2), this.a, this.b, this.opacity);
+  },
+  darker(k2) {
+    return new Lab(this.l - K * (k2 == null ? 1 : k2), this.a, this.b, this.opacity);
+  },
+  rgb() {
+    var y2 = (this.l + 16) / 116, x2 = isNaN(this.a) ? y2 : y2 + this.a / 500, z = isNaN(this.b) ? y2 : y2 - this.b / 200;
+    x2 = Xn * lab2xyz(x2);
+    y2 = Yn * lab2xyz(y2);
+    z = Zn * lab2xyz(z);
+    return new Rgb(
+      lrgb2rgb(3.1338561 * x2 - 1.6168667 * y2 - 0.4906146 * z),
+      lrgb2rgb(-0.9787684 * x2 + 1.9161415 * y2 + 0.033454 * z),
+      lrgb2rgb(0.0719453 * x2 - 0.2289914 * y2 + 1.4052427 * z),
+      this.opacity
+    );
+  }
+}));
+function xyz2lab(t) {
+  return t > t3 ? Math.pow(t, 1 / 3) : t / t2 + t0;
+}
+function lab2xyz(t) {
+  return t > t1 ? t * t * t : t2 * (t - t0);
+}
+function lrgb2rgb(x2) {
+  return 255 * (x2 <= 31308e-7 ? 12.92 * x2 : 1.055 * Math.pow(x2, 1 / 2.4) - 0.055);
+}
+function rgb2lrgb(x2) {
+  return (x2 /= 255) <= 0.04045 ? x2 / 12.92 : Math.pow((x2 + 0.055) / 1.055, 2.4);
+}
+function hclConvert(o) {
+  if (o instanceof Hcl) return new Hcl(o.h, o.c, o.l, o.opacity);
+  if (!(o instanceof Lab)) o = labConvert(o);
+  if (o.a === 0 && o.b === 0) return new Hcl(NaN, 0 < o.l && o.l < 100 ? 0 : NaN, o.l, o.opacity);
+  var h = Math.atan2(o.b, o.a) * degrees;
+  return new Hcl(h < 0 ? h + 360 : h, Math.sqrt(o.a * o.a + o.b * o.b), o.l, o.opacity);
+}
+function hcl(h, c2, l, opacity) {
+  return arguments.length === 1 ? hclConvert(h) : new Hcl(h, c2, l, opacity == null ? 1 : opacity);
+}
+function Hcl(h, c2, l, opacity) {
+  this.h = +h;
+  this.c = +c2;
+  this.l = +l;
+  this.opacity = +opacity;
+}
+function hcl2lab(o) {
+  if (isNaN(o.h)) return new Lab(o.l, 0, 0, o.opacity);
+  var h = o.h * radians;
+  return new Lab(o.l, Math.cos(h) * o.c, Math.sin(h) * o.c, o.opacity);
+}
+define(Hcl, hcl, extend(Color$1, {
+  brighter(k2) {
+    return new Hcl(this.h, this.c, this.l + K * (k2 == null ? 1 : k2), this.opacity);
+  },
+  darker(k2) {
+    return new Hcl(this.h, this.c, this.l - K * (k2 == null ? 1 : k2), this.opacity);
+  },
+  rgb() {
+    return hcl2lab(this).rgb();
+  }
+}));
+var A = -0.14861, B = 1.78277, C = -0.29227, D = -0.90649, E = 1.97294, ED = E * D, EB = E * B, BC_DA = B * C - D * A;
+function cubehelixConvert(o) {
+  if (o instanceof Cubehelix) return new Cubehelix(o.h, o.s, o.l, o.opacity);
+  if (!(o instanceof Rgb)) o = rgbConvert(o);
+  var r = o.r / 255, g = o.g / 255, b = o.b / 255, l = (BC_DA * b + ED * r - EB * g) / (BC_DA + ED - EB), bl = b - l, k2 = (E * (g - l) - C * bl) / D, s2 = Math.sqrt(k2 * k2 + bl * bl) / (E * l * (1 - l)), h = s2 ? Math.atan2(k2, bl) * degrees - 120 : NaN;
+  return new Cubehelix(h < 0 ? h + 360 : h, s2, l, o.opacity);
+}
+function cubehelix(h, s2, l, opacity) {
+  return arguments.length === 1 ? cubehelixConvert(h) : new Cubehelix(h, s2, l, opacity == null ? 1 : opacity);
+}
+function Cubehelix(h, s2, l, opacity) {
+  this.h = +h;
+  this.s = +s2;
+  this.l = +l;
+  this.opacity = +opacity;
+}
+define(Cubehelix, cubehelix, extend(Color$1, {
+  brighter(k2) {
+    k2 = k2 == null ? brighter : Math.pow(brighter, k2);
+    return new Cubehelix(this.h, this.s, this.l * k2, this.opacity);
+  },
+  darker(k2) {
+    k2 = k2 == null ? darker : Math.pow(darker, k2);
+    return new Cubehelix(this.h, this.s, this.l * k2, this.opacity);
+  },
+  rgb() {
+    var h = isNaN(this.h) ? 0 : (this.h + 120) * radians, l = +this.l, a2 = isNaN(this.s) ? 0 : this.s * l * (1 - l), cosh = Math.cos(h), sinh = Math.sin(h);
+    return new Rgb(
+      255 * (l + a2 * (A * cosh + B * sinh)),
+      255 * (l + a2 * (C * cosh + D * sinh)),
+      255 * (l + a2 * (E * cosh)),
+      this.opacity
+    );
+  }
+}));
+const pi$1 = Math.PI, tau$1 = 2 * pi$1, epsilon$1 = 1e-6, tauEpsilon = tau$1 - epsilon$1;
+function append(strings) {
+  this._ += strings[0];
+  for (let i = 1, n = strings.length; i < n; ++i) {
+    this._ += arguments[i] + strings[i];
+  }
+}
+function appendRound(digits) {
+  let d = Math.floor(digits);
+  if (!(d >= 0)) throw new Error(`invalid digits: ${digits}`);
+  if (d > 15) return append;
+  const k2 = 10 ** d;
+  return function(strings) {
+    this._ += strings[0];
+    for (let i = 1, n = strings.length; i < n; ++i) {
+      this._ += Math.round(arguments[i] * k2) / k2 + strings[i];
+    }
+  };
+}
+function equal(x0, y0, x1, y1) {
+  return x0 === x1 && y0 === y1;
+}
+function equalRound(digits) {
+  const d = Math.floor(digits);
+  if (!(d <= 15)) return equal;
+  const k2 = 10 ** d;
+  const r = function(value) {
+    return Math.round(value * k2);
+  };
+  return function(x0, y0, x1, y1) {
+    return r(x0) === r(x1) && r(y0) === r(y1);
+  };
+}
+class Path {
+  constructor(digits) {
+    this._x0 = this._y0 = // start of current subpath
+    this._x1 = this._y1 = null;
+    this._ = "";
+    this._append = digits == null ? append : appendRound(digits);
+    this._equal = digits == null ? equal : equalRound(digits);
+  }
+  moveTo(x2, y2) {
+    this._append`M${this._x0 = this._x1 = +x2},${this._y0 = this._y1 = +y2}`;
+  }
+  closePath() {
+    if (this._x1 !== null) {
+      this._x1 = this._x0, this._y1 = this._y0;
+      this._append`Z`;
+    }
+  }
+  lineTo(x2, y2) {
+    this._append`L${this._x1 = +x2},${this._y1 = +y2}`;
+  }
+  quadraticCurveTo(x1, y1, x2, y2) {
+    this._append`Q${+x1},${+y1},${this._x1 = +x2},${this._y1 = +y2}`;
+  }
+  bezierCurveTo(x1, y1, x2, y2, x3, y3) {
+    this._append`C${+x1},${+y1},${+x2},${+y2},${this._x1 = +x3},${this._y1 = +y3}`;
+  }
+  arcTo(x1, y1, x2, y2, r) {
+    x1 = +x1, y1 = +y1, x2 = +x2, y2 = +y2, r = +r;
+    if (r < 0) throw new Error(`negative radius: ${r}`);
+    let x0 = this._x1, y0 = this._y1, x21 = x2 - x1, y21 = y2 - y1, x01 = x0 - x1, y01 = y0 - y1, l01_2 = x01 * x01 + y01 * y01;
+    if (this._x1 === null) {
+      this._append`M${this._x1 = x1},${this._y1 = y1}`;
+    } else if (!(l01_2 > epsilon$1)) ;
+    else if (!(Math.abs(y01 * x21 - y21 * x01) > epsilon$1) || !r) {
+      this._append`L${this._x1 = x1},${this._y1 = y1}`;
+    } else {
+      let x20 = x2 - x0, y20 = y2 - y0, l21_2 = x21 * x21 + y21 * y21, l20_2 = x20 * x20 + y20 * y20, l21 = Math.sqrt(l21_2), l01 = Math.sqrt(l01_2), l = r * Math.tan((pi$1 - Math.acos((l21_2 + l01_2 - l20_2) / (2 * l21 * l01))) / 2), t01 = l / l01, t21 = l / l21;
+      if (Math.abs(t01 - 1) > epsilon$1) {
+        this._append`L${x1 + t01 * x01},${y1 + t01 * y01}`;
+      }
+      this._append`A${r},${r},0,0,${+(y01 * x20 > x01 * y20)},${this._x1 = x1 + t21 * x21},${this._y1 = y1 + t21 * y21}`;
+    }
+  }
+  arc(x2, y2, r, a0, a1, ccw) {
+    x2 = +x2, y2 = +y2, r = +r, ccw = !!ccw;
+    if (r < 0) throw new Error(`negative radius: ${r}`);
+    let dx = r * Math.cos(a0), dy = r * Math.sin(a0), x0 = x2 + dx, y0 = y2 + dy, cw = 1 ^ ccw, da = ccw ? a0 - a1 : a1 - a0;
+    if (this._x1 === null) {
+      this._append`M${x0},${y0}`;
+    } else if (Math.abs(this._x1 - x0) > epsilon$1 || Math.abs(this._y1 - y0) > epsilon$1) {
+      this._append`L${x0},${y0}`;
+    }
+    if (!r) return;
+    if (da < 0) da = da % tau$1 + tau$1;
+    if (da > tauEpsilon) {
+      this._append`A${r},${r},0,1,${cw},${x2 - dx},${y2 - dy}A${r},${r},0,1,${cw},${this._x1 = x0},${this._y1 = y0}`;
+    } else if (da > epsilon$1) {
+      const x1 = x2 + r * Math.cos(a1);
+      const y1 = y2 + r * Math.sin(a1);
+      if (da >= pi$1 && this._equal(x0, y0, x1, y1)) {
+        da /= 2;
+        let a00 = a0 + da;
+        this._append`A${r},${r},0,${+(da >= pi$1)},${cw},${x2 + r * Math.cos(a00)},${y2 + r * Math.sin(a00)}`;
+      }
+      this._append`A${r},${r},0,${+(da >= pi$1)},${cw},${this._x1 = x1},${this._y1 = y1}`;
+    }
+  }
+  rect(x2, y2, w, h) {
+    this._append`M${this._x0 = this._x1 = +x2},${this._y0 = this._y1 = +y2}h${w = +w}v${+h}h${-w}Z`;
+  }
+  toString() {
+    return this._;
+  }
+}
+function initRange(domain, range) {
+  switch (arguments.length) {
+    case 0:
+      break;
+    case 1:
+      this.range(domain);
+      break;
+    default:
+      this.range(range).domain(domain);
+      break;
+  }
+  return this;
+}
+const implicit = /* @__PURE__ */ Symbol("implicit");
+function ordinal() {
+  var index = new InternMap(), domain = [], range = [], unknown = implicit;
+  function scale(d) {
+    let i = index.get(d);
+    if (i === void 0) {
+      if (unknown !== implicit) return unknown;
+      index.set(d, i = domain.push(d) - 1);
+    }
+    return range[i % range.length];
+  }
+  scale.domain = function(_) {
+    if (!arguments.length) return domain.slice();
+    domain = [], index = new InternMap();
+    for (const value of _) {
+      if (index.has(value)) continue;
+      index.set(value, domain.push(value) - 1);
+    }
+    return scale;
+  };
+  scale.range = function(_) {
+    return arguments.length ? (range = Array.from(_), scale) : range.slice();
+  };
+  scale.unknown = function(_) {
+    return arguments.length ? (unknown = _, scale) : unknown;
+  };
+  scale.copy = function() {
+    return ordinal(domain, range).unknown(unknown);
+  };
+  initRange.apply(scale, arguments);
+  return scale;
+}
+function constant(x2) {
+  return function constant2() {
+    return x2;
+  };
+}
+const cos = Math.cos;
+const min = Math.min;
+const sin = Math.sin;
+const sqrt = Math.sqrt;
+const epsilon = 1e-12;
+const pi = Math.PI;
+const tau = 2 * pi;
+function withPath(shape) {
+  let digits = 3;
+  shape.digits = function(_) {
+    if (!arguments.length) return digits;
+    if (_ == null) {
+      digits = null;
+    } else {
+      const d = Math.floor(_);
+      if (!(d >= 0)) throw new RangeError(`invalid digits: ${_}`);
+      digits = d;
+    }
+    return shape;
+  };
+  return () => new Path(digits);
+}
+function array(x2) {
+  return typeof x2 === "object" && "length" in x2 ? x2 : Array.from(x2);
+}
+function Linear(context) {
+  this._context = context;
+}
+Linear.prototype = {
+  areaStart: function() {
+    this._line = 0;
+  },
+  areaEnd: function() {
+    this._line = NaN;
+  },
+  lineStart: function() {
+    this._point = 0;
+  },
+  lineEnd: function() {
+    if (this._line || this._line !== 0 && this._point === 1) this._context.closePath();
+    this._line = 1 - this._line;
+  },
+  point: function(x2, y2) {
+    x2 = +x2, y2 = +y2;
+    switch (this._point) {
+      case 0:
+        this._point = 1;
+        this._line ? this._context.lineTo(x2, y2) : this._context.moveTo(x2, y2);
+        break;
+      case 1:
+        this._point = 2;
+      // falls through
+      default:
+        this._context.lineTo(x2, y2);
+        break;
+    }
+  }
+};
+function curveLinear(context) {
+  return new Linear(context);
+}
+function x(p) {
+  return p[0];
+}
+function y(p) {
+  return p[1];
+}
+function line(x$1, y$1) {
+  var defined = constant(true), context = null, curve = curveLinear, output = null, path = withPath(line2);
+  x$1 = typeof x$1 === "function" ? x$1 : x$1 === void 0 ? x : constant(x$1);
+  y$1 = typeof y$1 === "function" ? y$1 : y$1 === void 0 ? y : constant(y$1);
+  function line2(data) {
+    var i, n = (data = array(data)).length, d, defined0 = false, buffer;
+    if (context == null) output = curve(buffer = path());
+    for (i = 0; i <= n; ++i) {
+      if (!(i < n && defined(d = data[i], i, data)) === defined0) {
+        if (defined0 = !defined0) output.lineStart();
+        else output.lineEnd();
+      }
+      if (defined0) output.point(+x$1(d, i, data), +y$1(d, i, data));
+    }
+    if (buffer) return output = null, buffer + "" || null;
+  }
+  line2.x = function(_) {
+    return arguments.length ? (x$1 = typeof _ === "function" ? _ : constant(+_), line2) : x$1;
+  };
+  line2.y = function(_) {
+    return arguments.length ? (y$1 = typeof _ === "function" ? _ : constant(+_), line2) : y$1;
+  };
+  line2.defined = function(_) {
+    return arguments.length ? (defined = typeof _ === "function" ? _ : constant(!!_), line2) : defined;
+  };
+  line2.curve = function(_) {
+    return arguments.length ? (curve = _, context != null && (output = curve(context)), line2) : curve;
+  };
+  line2.context = function(_) {
+    return arguments.length ? (_ == null ? context = output = null : output = curve(context = _), line2) : context;
+  };
+  return line2;
+}
+const sqrt3$2 = sqrt(3);
+var asterisk = {
+  draw(context, size) {
+    const r = sqrt(size + min(size / 28, 0.75)) * 0.59436;
+    const t = r / 2;
+    const u = t * sqrt3$2;
+    context.moveTo(0, r);
+    context.lineTo(0, -r);
+    context.moveTo(-u, -t);
+    context.lineTo(u, t);
+    context.moveTo(-u, t);
+    context.lineTo(u, -t);
+  }
+};
+var circle = {
+  draw(context, size) {
+    const r = sqrt(size / pi);
+    context.moveTo(r, 0);
+    context.arc(0, 0, r, 0, tau);
+  }
+};
+var cross = {
+  draw(context, size) {
+    const r = sqrt(size / 5) / 2;
+    context.moveTo(-3 * r, -r);
+    context.lineTo(-r, -r);
+    context.lineTo(-r, -3 * r);
+    context.lineTo(r, -3 * r);
+    context.lineTo(r, -r);
+    context.lineTo(3 * r, -r);
+    context.lineTo(3 * r, r);
+    context.lineTo(r, r);
+    context.lineTo(r, 3 * r);
+    context.lineTo(-r, 3 * r);
+    context.lineTo(-r, r);
+    context.lineTo(-3 * r, r);
+    context.closePath();
+  }
+};
+const tan30 = sqrt(1 / 3);
+const tan30_2 = tan30 * 2;
+var diamond = {
+  draw(context, size) {
+    const y2 = sqrt(size / tan30_2);
+    const x2 = y2 * tan30;
+    context.moveTo(0, -y2);
+    context.lineTo(x2, 0);
+    context.lineTo(0, y2);
+    context.lineTo(-x2, 0);
+    context.closePath();
+  }
+};
+var diamond2 = {
+  draw(context, size) {
+    const r = sqrt(size) * 0.62625;
+    context.moveTo(0, -r);
+    context.lineTo(r, 0);
+    context.lineTo(0, r);
+    context.lineTo(-r, 0);
+    context.closePath();
+  }
+};
+var plus = {
+  draw(context, size) {
+    const r = sqrt(size - min(size / 7, 2)) * 0.87559;
+    context.moveTo(-r, 0);
+    context.lineTo(r, 0);
+    context.moveTo(0, r);
+    context.lineTo(0, -r);
+  }
+};
+var square = {
+  draw(context, size) {
+    const w = sqrt(size);
+    const x2 = -w / 2;
+    context.rect(x2, x2, w, w);
+  }
+};
+var square2 = {
+  draw(context, size) {
+    const r = sqrt(size) * 0.4431;
+    context.moveTo(r, r);
+    context.lineTo(r, -r);
+    context.lineTo(-r, -r);
+    context.lineTo(-r, r);
+    context.closePath();
+  }
+};
+const ka = 0.8908130915292852;
+const kr = sin(pi / 10) / sin(7 * pi / 10);
+const kx = sin(tau / 10) * kr;
+const ky = -cos(tau / 10) * kr;
+var star = {
+  draw(context, size) {
+    const r = sqrt(size * ka);
+    const x2 = kx * r;
+    const y2 = ky * r;
+    context.moveTo(0, -r);
+    context.lineTo(x2, y2);
+    for (let i = 1; i < 5; ++i) {
+      const a2 = tau * i / 5;
+      const c2 = cos(a2);
+      const s2 = sin(a2);
+      context.lineTo(s2 * r, -c2 * r);
+      context.lineTo(c2 * x2 - s2 * y2, s2 * x2 + c2 * y2);
+    }
+    context.closePath();
+  }
+};
+const sqrt3$1 = sqrt(3);
+var triangle = {
+  draw(context, size) {
+    const y2 = -sqrt(size / (sqrt3$1 * 3));
+    context.moveTo(0, y2 * 2);
+    context.lineTo(-sqrt3$1 * y2, -y2);
+    context.lineTo(sqrt3$1 * y2, -y2);
+    context.closePath();
+  }
+};
+const sqrt3 = sqrt(3);
+var triangle2 = {
+  draw(context, size) {
+    const s2 = sqrt(size) * 0.6824;
+    const t = s2 / 2;
+    const u = s2 * sqrt3 / 2;
+    context.moveTo(0, -s2);
+    context.lineTo(u, t);
+    context.lineTo(-u, t);
+    context.closePath();
+  }
+};
+const c = -0.5;
+const s = sqrt(3) / 2;
+const k = 1 / sqrt(12);
+const a = (k / 2 + 1) * 3;
+var wye = {
+  draw(context, size) {
+    const r = sqrt(size / a);
+    const x0 = r / 2, y0 = r * k;
+    const x1 = x0, y1 = r * k + r;
+    const x2 = -x1, y2 = y1;
+    context.moveTo(x0, y0);
+    context.lineTo(x1, y1);
+    context.lineTo(x2, y2);
+    context.lineTo(c * x0 - s * y0, s * x0 + c * y0);
+    context.lineTo(c * x1 - s * y1, s * x1 + c * y1);
+    context.lineTo(c * x2 - s * y2, s * x2 + c * y2);
+    context.lineTo(c * x0 + s * y0, c * y0 - s * x0);
+    context.lineTo(c * x1 + s * y1, c * y1 - s * x1);
+    context.lineTo(c * x2 + s * y2, c * y2 - s * x2);
+    context.closePath();
+  }
+};
+var times = {
+  draw(context, size) {
+    const r = sqrt(size - min(size / 6, 1.7)) * 0.6189;
+    context.moveTo(-r, -r);
+    context.lineTo(r, r);
+    context.moveTo(-r, r);
+    context.lineTo(r, -r);
+  }
+};
+function Symbol$1(type, size) {
+  let context = null, path = withPath(symbol);
+  type = typeof type === "function" ? type : constant(type || circle);
+  size = typeof size === "function" ? size : constant(size === void 0 ? 64 : +size);
+  function symbol() {
+    let buffer;
+    if (!context) context = buffer = path();
+    type.apply(this, arguments).draw(context, +size.apply(this, arguments));
+    if (buffer) return context = null, buffer + "" || null;
+  }
+  symbol.type = function(_) {
+    return arguments.length ? (type = typeof _ === "function" ? _ : constant(_), symbol) : type;
+  };
+  symbol.size = function(_) {
+    return arguments.length ? (size = typeof _ === "function" ? _ : constant(+_), symbol) : size;
+  };
+  symbol.context = function(_) {
+    return arguments.length ? (context = _ == null ? null : _, symbol) : context;
+  };
+  return symbol;
+}
+function noop() {
+}
+function point$3(that, x2, y2) {
+  that._context.bezierCurveTo(
+    (2 * that._x0 + that._x1) / 3,
+    (2 * that._y0 + that._y1) / 3,
+    (that._x0 + 2 * that._x1) / 3,
+    (that._y0 + 2 * that._y1) / 3,
+    (that._x0 + 4 * that._x1 + x2) / 6,
+    (that._y0 + 4 * that._y1 + y2) / 6
+  );
+}
+function Basis(context) {
+  this._context = context;
+}
+Basis.prototype = {
+  areaStart: function() {
+    this._line = 0;
+  },
+  areaEnd: function() {
+    this._line = NaN;
+  },
+  lineStart: function() {
+    this._x0 = this._x1 = this._y0 = this._y1 = NaN;
+    this._point = 0;
+  },
+  lineEnd: function() {
+    switch (this._point) {
+      case 3:
+        point$3(this, this._x1, this._y1);
+      // falls through
+      case 2:
+        this._context.lineTo(this._x1, this._y1);
+        break;
+    }
+    if (this._line || this._line !== 0 && this._point === 1) this._context.closePath();
+    this._line = 1 - this._line;
+  },
+  point: function(x2, y2) {
+    x2 = +x2, y2 = +y2;
+    switch (this._point) {
+      case 0:
+        this._point = 1;
+        this._line ? this._context.lineTo(x2, y2) : this._context.moveTo(x2, y2);
+        break;
+      case 1:
+        this._point = 2;
+        break;
+      case 2:
+        this._point = 3;
+        this._context.lineTo((5 * this._x0 + this._x1) / 6, (5 * this._y0 + this._y1) / 6);
+      // falls through
+      default:
+        point$3(this, x2, y2);
+        break;
+    }
+    this._x0 = this._x1, this._x1 = x2;
+    this._y0 = this._y1, this._y1 = y2;
+  }
+};
+function Bundle(context, beta) {
+  this._basis = new Basis(context);
+  this._beta = beta;
+}
+Bundle.prototype = {
+  lineStart: function() {
+    this._x = [];
+    this._y = [];
+    this._basis.lineStart();
+  },
+  lineEnd: function() {
+    var x2 = this._x, y2 = this._y, j = x2.length - 1;
+    if (j > 0) {
+      var x0 = x2[0], y0 = y2[0], dx = x2[j] - x0, dy = y2[j] - y0, i = -1, t;
+      while (++i <= j) {
+        t = i / j;
+        this._basis.point(
+          this._beta * x2[i] + (1 - this._beta) * (x0 + t * dx),
+          this._beta * y2[i] + (1 - this._beta) * (y0 + t * dy)
+        );
+      }
+    }
+    this._x = this._y = null;
+    this._basis.lineEnd();
+  },
+  point: function(x2, y2) {
+    this._x.push(+x2);
+    this._y.push(+y2);
+  }
+};
+(function custom(beta) {
+  function bundle(context) {
+    return beta === 1 ? new Basis(context) : new Bundle(context, beta);
+  }
+  bundle.beta = function(beta2) {
+    return custom(+beta2);
+  };
+  return bundle;
+})(0.85);
+function point$2(that, x2, y2) {
+  that._context.bezierCurveTo(
+    that._x1 + that._k * (that._x2 - that._x0),
+    that._y1 + that._k * (that._y2 - that._y0),
+    that._x2 + that._k * (that._x1 - x2),
+    that._y2 + that._k * (that._y1 - y2),
+    that._x2,
+    that._y2
+  );
+}
+function Cardinal(context, tension) {
+  this._context = context;
+  this._k = (1 - tension) / 6;
+}
+Cardinal.prototype = {
+  areaStart: function() {
+    this._line = 0;
+  },
+  areaEnd: function() {
+    this._line = NaN;
+  },
+  lineStart: function() {
+    this._x0 = this._x1 = this._x2 = this._y0 = this._y1 = this._y2 = NaN;
+    this._point = 0;
+  },
+  lineEnd: function() {
+    switch (this._point) {
+      case 2:
+        this._context.lineTo(this._x2, this._y2);
+        break;
+      case 3:
+        point$2(this, this._x1, this._y1);
+        break;
+    }
+    if (this._line || this._line !== 0 && this._point === 1) this._context.closePath();
+    this._line = 1 - this._line;
+  },
+  point: function(x2, y2) {
+    x2 = +x2, y2 = +y2;
+    switch (this._point) {
+      case 0:
+        this._point = 1;
+        this._line ? this._context.lineTo(x2, y2) : this._context.moveTo(x2, y2);
+        break;
+      case 1:
+        this._point = 2;
+        this._x1 = x2, this._y1 = y2;
+        break;
+      case 2:
+        this._point = 3;
+      // falls through
+      default:
+        point$2(this, x2, y2);
+        break;
+    }
+    this._x0 = this._x1, this._x1 = this._x2, this._x2 = x2;
+    this._y0 = this._y1, this._y1 = this._y2, this._y2 = y2;
+  }
+};
+(function custom2(tension) {
+  function cardinal(context) {
+    return new Cardinal(context, tension);
+  }
+  cardinal.tension = function(tension2) {
+    return custom2(+tension2);
+  };
+  return cardinal;
+})(0);
+function CardinalClosed(context, tension) {
+  this._context = context;
+  this._k = (1 - tension) / 6;
+}
+CardinalClosed.prototype = {
+  areaStart: noop,
+  areaEnd: noop,
+  lineStart: function() {
+    this._x0 = this._x1 = this._x2 = this._x3 = this._x4 = this._x5 = this._y0 = this._y1 = this._y2 = this._y3 = this._y4 = this._y5 = NaN;
+    this._point = 0;
+  },
+  lineEnd: function() {
+    switch (this._point) {
+      case 1: {
+        this._context.moveTo(this._x3, this._y3);
+        this._context.closePath();
+        break;
+      }
+      case 2: {
+        this._context.lineTo(this._x3, this._y3);
+        this._context.closePath();
+        break;
+      }
+      case 3: {
+        this.point(this._x3, this._y3);
+        this.point(this._x4, this._y4);
+        this.point(this._x5, this._y5);
+        break;
+      }
+    }
+  },
+  point: function(x2, y2) {
+    x2 = +x2, y2 = +y2;
+    switch (this._point) {
+      case 0:
+        this._point = 1;
+        this._x3 = x2, this._y3 = y2;
+        break;
+      case 1:
+        this._point = 2;
+        this._context.moveTo(this._x4 = x2, this._y4 = y2);
+        break;
+      case 2:
+        this._point = 3;
+        this._x5 = x2, this._y5 = y2;
+        break;
+      default:
+        point$2(this, x2, y2);
+        break;
+    }
+    this._x0 = this._x1, this._x1 = this._x2, this._x2 = x2;
+    this._y0 = this._y1, this._y1 = this._y2, this._y2 = y2;
+  }
+};
+(function custom3(tension) {
+  function cardinal(context) {
+    return new CardinalClosed(context, tension);
+  }
+  cardinal.tension = function(tension2) {
+    return custom3(+tension2);
+  };
+  return cardinal;
+})(0);
+function CardinalOpen(context, tension) {
+  this._context = context;
+  this._k = (1 - tension) / 6;
+}
+CardinalOpen.prototype = {
+  areaStart: function() {
+    this._line = 0;
+  },
+  areaEnd: function() {
+    this._line = NaN;
+  },
+  lineStart: function() {
+    this._x0 = this._x1 = this._x2 = this._y0 = this._y1 = this._y2 = NaN;
+    this._point = 0;
+  },
+  lineEnd: function() {
+    if (this._line || this._line !== 0 && this._point === 3) this._context.closePath();
+    this._line = 1 - this._line;
+  },
+  point: function(x2, y2) {
+    x2 = +x2, y2 = +y2;
+    switch (this._point) {
+      case 0:
+        this._point = 1;
+        break;
+      case 1:
+        this._point = 2;
+        break;
+      case 2:
+        this._point = 3;
+        this._line ? this._context.lineTo(this._x2, this._y2) : this._context.moveTo(this._x2, this._y2);
+        break;
+      case 3:
+        this._point = 4;
+      // falls through
+      default:
+        point$2(this, x2, y2);
+        break;
+    }
+    this._x0 = this._x1, this._x1 = this._x2, this._x2 = x2;
+    this._y0 = this._y1, this._y1 = this._y2, this._y2 = y2;
+  }
+};
+(function custom4(tension) {
+  function cardinal(context) {
+    return new CardinalOpen(context, tension);
+  }
+  cardinal.tension = function(tension2) {
+    return custom4(+tension2);
+  };
+  return cardinal;
+})(0);
+function point$1(that, x2, y2) {
+  var x1 = that._x1, y1 = that._y1, x22 = that._x2, y22 = that._y2;
+  if (that._l01_a > epsilon) {
+    var a2 = 2 * that._l01_2a + 3 * that._l01_a * that._l12_a + that._l12_2a, n = 3 * that._l01_a * (that._l01_a + that._l12_a);
+    x1 = (x1 * a2 - that._x0 * that._l12_2a + that._x2 * that._l01_2a) / n;
+    y1 = (y1 * a2 - that._y0 * that._l12_2a + that._y2 * that._l01_2a) / n;
+  }
+  if (that._l23_a > epsilon) {
+    var b = 2 * that._l23_2a + 3 * that._l23_a * that._l12_a + that._l12_2a, m = 3 * that._l23_a * (that._l23_a + that._l12_a);
+    x22 = (x22 * b + that._x1 * that._l23_2a - x2 * that._l12_2a) / m;
+    y22 = (y22 * b + that._y1 * that._l23_2a - y2 * that._l12_2a) / m;
+  }
+  that._context.bezierCurveTo(x1, y1, x22, y22, that._x2, that._y2);
+}
+function CatmullRom(context, alpha) {
+  this._context = context;
+  this._alpha = alpha;
+}
+CatmullRom.prototype = {
+  areaStart: function() {
+    this._line = 0;
+  },
+  areaEnd: function() {
+    this._line = NaN;
+  },
+  lineStart: function() {
+    this._x0 = this._x1 = this._x2 = this._y0 = this._y1 = this._y2 = NaN;
+    this._l01_a = this._l12_a = this._l23_a = this._l01_2a = this._l12_2a = this._l23_2a = this._point = 0;
+  },
+  lineEnd: function() {
+    switch (this._point) {
+      case 2:
+        this._context.lineTo(this._x2, this._y2);
+        break;
+      case 3:
+        this.point(this._x2, this._y2);
+        break;
+    }
+    if (this._line || this._line !== 0 && this._point === 1) this._context.closePath();
+    this._line = 1 - this._line;
+  },
+  point: function(x2, y2) {
+    x2 = +x2, y2 = +y2;
+    if (this._point) {
+      var x23 = this._x2 - x2, y23 = this._y2 - y2;
+      this._l23_a = Math.sqrt(this._l23_2a = Math.pow(x23 * x23 + y23 * y23, this._alpha));
+    }
+    switch (this._point) {
+      case 0:
+        this._point = 1;
+        this._line ? this._context.lineTo(x2, y2) : this._context.moveTo(x2, y2);
+        break;
+      case 1:
+        this._point = 2;
+        break;
+      case 2:
+        this._point = 3;
+      // falls through
+      default:
+        point$1(this, x2, y2);
+        break;
+    }
+    this._l01_a = this._l12_a, this._l12_a = this._l23_a;
+    this._l01_2a = this._l12_2a, this._l12_2a = this._l23_2a;
+    this._x0 = this._x1, this._x1 = this._x2, this._x2 = x2;
+    this._y0 = this._y1, this._y1 = this._y2, this._y2 = y2;
+  }
+};
+(function custom5(alpha) {
+  function catmullRom(context) {
+    return alpha ? new CatmullRom(context, alpha) : new Cardinal(context, 0);
+  }
+  catmullRom.alpha = function(alpha2) {
+    return custom5(+alpha2);
+  };
+  return catmullRom;
+})(0.5);
+function CatmullRomClosed(context, alpha) {
+  this._context = context;
+  this._alpha = alpha;
+}
+CatmullRomClosed.prototype = {
+  areaStart: noop,
+  areaEnd: noop,
+  lineStart: function() {
+    this._x0 = this._x1 = this._x2 = this._x3 = this._x4 = this._x5 = this._y0 = this._y1 = this._y2 = this._y3 = this._y4 = this._y5 = NaN;
+    this._l01_a = this._l12_a = this._l23_a = this._l01_2a = this._l12_2a = this._l23_2a = this._point = 0;
+  },
+  lineEnd: function() {
+    switch (this._point) {
+      case 1: {
+        this._context.moveTo(this._x3, this._y3);
+        this._context.closePath();
+        break;
+      }
+      case 2: {
+        this._context.lineTo(this._x3, this._y3);
+        this._context.closePath();
+        break;
+      }
+      case 3: {
+        this.point(this._x3, this._y3);
+        this.point(this._x4, this._y4);
+        this.point(this._x5, this._y5);
+        break;
+      }
+    }
+  },
+  point: function(x2, y2) {
+    x2 = +x2, y2 = +y2;
+    if (this._point) {
+      var x23 = this._x2 - x2, y23 = this._y2 - y2;
+      this._l23_a = Math.sqrt(this._l23_2a = Math.pow(x23 * x23 + y23 * y23, this._alpha));
+    }
+    switch (this._point) {
+      case 0:
+        this._point = 1;
+        this._x3 = x2, this._y3 = y2;
+        break;
+      case 1:
+        this._point = 2;
+        this._context.moveTo(this._x4 = x2, this._y4 = y2);
+        break;
+      case 2:
+        this._point = 3;
+        this._x5 = x2, this._y5 = y2;
+        break;
+      default:
+        point$1(this, x2, y2);
+        break;
+    }
+    this._l01_a = this._l12_a, this._l12_a = this._l23_a;
+    this._l01_2a = this._l12_2a, this._l12_2a = this._l23_2a;
+    this._x0 = this._x1, this._x1 = this._x2, this._x2 = x2;
+    this._y0 = this._y1, this._y1 = this._y2, this._y2 = y2;
+  }
+};
+(function custom6(alpha) {
+  function catmullRom(context) {
+    return alpha ? new CatmullRomClosed(context, alpha) : new CardinalClosed(context, 0);
+  }
+  catmullRom.alpha = function(alpha2) {
+    return custom6(+alpha2);
+  };
+  return catmullRom;
+})(0.5);
+function CatmullRomOpen(context, alpha) {
+  this._context = context;
+  this._alpha = alpha;
+}
+CatmullRomOpen.prototype = {
+  areaStart: function() {
+    this._line = 0;
+  },
+  areaEnd: function() {
+    this._line = NaN;
+  },
+  lineStart: function() {
+    this._x0 = this._x1 = this._x2 = this._y0 = this._y1 = this._y2 = NaN;
+    this._l01_a = this._l12_a = this._l23_a = this._l01_2a = this._l12_2a = this._l23_2a = this._point = 0;
+  },
+  lineEnd: function() {
+    if (this._line || this._line !== 0 && this._point === 3) this._context.closePath();
+    this._line = 1 - this._line;
+  },
+  point: function(x2, y2) {
+    x2 = +x2, y2 = +y2;
+    if (this._point) {
+      var x23 = this._x2 - x2, y23 = this._y2 - y2;
+      this._l23_a = Math.sqrt(this._l23_2a = Math.pow(x23 * x23 + y23 * y23, this._alpha));
+    }
+    switch (this._point) {
+      case 0:
+        this._point = 1;
+        break;
+      case 1:
+        this._point = 2;
+        break;
+      case 2:
+        this._point = 3;
+        this._line ? this._context.lineTo(this._x2, this._y2) : this._context.moveTo(this._x2, this._y2);
+        break;
+      case 3:
+        this._point = 4;
+      // falls through
+      default:
+        point$1(this, x2, y2);
+        break;
+    }
+    this._l01_a = this._l12_a, this._l12_a = this._l23_a;
+    this._l01_2a = this._l12_2a, this._l12_2a = this._l23_2a;
+    this._x0 = this._x1, this._x1 = this._x2, this._x2 = x2;
+    this._y0 = this._y1, this._y1 = this._y2, this._y2 = y2;
+  }
+};
+(function custom7(alpha) {
+  function catmullRom(context) {
+    return alpha ? new CatmullRomOpen(context, alpha) : new CardinalOpen(context, 0);
+  }
+  catmullRom.alpha = function(alpha2) {
+    return custom7(+alpha2);
+  };
+  return catmullRom;
+})(0.5);
+function sign(x2) {
+  return x2 < 0 ? -1 : 1;
+}
+function slope3(that, x2, y2) {
+  var h0 = that._x1 - that._x0, h1 = x2 - that._x1, s0 = (that._y1 - that._y0) / (h0 || h1 < 0 && -0), s1 = (y2 - that._y1) / (h1 || h0 < 0 && -0), p = (s0 * h1 + s1 * h0) / (h0 + h1);
+  return (sign(s0) + sign(s1)) * Math.min(Math.abs(s0), Math.abs(s1), 0.5 * Math.abs(p)) || 0;
+}
+function slope2(that, t) {
+  var h = that._x1 - that._x0;
+  return h ? (3 * (that._y1 - that._y0) / h - t) / 2 : t;
+}
+function point(that, t02, t12) {
+  var x0 = that._x0, y0 = that._y0, x1 = that._x1, y1 = that._y1, dx = (x1 - x0) / 3;
+  that._context.bezierCurveTo(x0 + dx, y0 + dx * t02, x1 - dx, y1 - dx * t12, x1, y1);
+}
+function MonotoneX(context) {
+  this._context = context;
+}
+MonotoneX.prototype = {
+  areaStart: function() {
+    this._line = 0;
+  },
+  areaEnd: function() {
+    this._line = NaN;
+  },
+  lineStart: function() {
+    this._x0 = this._x1 = this._y0 = this._y1 = this._t0 = NaN;
+    this._point = 0;
+  },
+  lineEnd: function() {
+    switch (this._point) {
+      case 2:
+        this._context.lineTo(this._x1, this._y1);
+        break;
+      case 3:
+        point(this, this._t0, slope2(this, this._t0));
+        break;
+    }
+    if (this._line || this._line !== 0 && this._point === 1) this._context.closePath();
+    this._line = 1 - this._line;
+  },
+  point: function(x2, y2) {
+    var t12 = NaN;
+    x2 = +x2, y2 = +y2;
+    if (x2 === this._x1 && y2 === this._y1) return;
+    switch (this._point) {
+      case 0:
+        this._point = 1;
+        this._line ? this._context.lineTo(x2, y2) : this._context.moveTo(x2, y2);
+        break;
+      case 1:
+        this._point = 2;
+        break;
+      case 2:
+        this._point = 3;
+        point(this, slope2(this, t12 = slope3(this, x2, y2)), t12);
+        break;
+      default:
+        point(this, this._t0, t12 = slope3(this, x2, y2));
+        break;
+    }
+    this._x0 = this._x1, this._x1 = x2;
+    this._y0 = this._y1, this._y1 = y2;
+    this._t0 = t12;
+  }
+};
+Object.create(MonotoneX.prototype).point = function(x2, y2) {
+  MonotoneX.prototype.point.call(this, y2, x2);
+};
+class Color {
+  constructor(r, g, b, a2 = 255) {
+    this.rgba = [Color.clampByte(r), Color.clampByte(g), Color.clampByte(b), Color.clampByte(a2)];
+  }
+  get r() {
+    return this.rgba[0];
+  }
+  get g() {
+    return this.rgba[1];
+  }
+  get b() {
+    return this.rgba[2];
+  }
+  get a() {
+    return this.rgba[3];
+  }
+  static clampByte(value) {
+    return Math.min(255, Math.max(0, Math.round(value)));
+  }
+  /**
+   * Parse a Color, HEX string (#rgb, #rgba, #rrggbb, #rrggbbaa), CSS color name, or RGB/RGBA tuple.
+   */
+  static from(value) {
+    if (value instanceof Color) {
+      return value;
+    }
+    if (Array.isArray(value)) {
+      if (value.length === 3) {
+        return new Color(value[0], value[1], value[2], 255);
+      }
+      if (value.length === 4) {
+        return new Color(value[0], value[1], value[2], value[3]);
+      }
+      throw new Error(`Invalid color tuple length: expected 3 or 4, got ${value.length}`);
+    }
+    if (typeof value === "string") {
+      const clean = value.trim();
+      if (clean.startsWith("#")) {
+        return Color.fromHex(clean);
+      }
+      const parsed = color(clean);
+      if (parsed) {
+        const rgb2 = parsed.rgb();
+        return new Color(rgb2.r, rgb2.g, rgb2.b, Math.round(rgb2.opacity * 255));
+      }
+      throw new Error(`Invalid color string: "${value}"`);
+    }
+    throw new Error(`Unsupported color specification: ${String(value)}`);
+  }
+  /**
+   * Parse a HEX string (#rgb, #rgba, #rrggbb, #rrggbbaa) into a Color instance.
+   */
+  static fromHex(hex2) {
+    const clean = hex2.trim().replace(/^#/, "");
+    if (clean.length === 3 || clean.length === 4) {
+      const r = parseInt(clean[0] + clean[0], 16);
+      const g = parseInt(clean[1] + clean[1], 16);
+      const b = parseInt(clean[2] + clean[2], 16);
+      const a2 = clean.length === 4 ? parseInt(clean[3] + clean[3], 16) : 255;
+      return new Color(r, g, b, a2);
+    }
+    if (clean.length === 6 || clean.length === 8) {
+      const r = parseInt(clean.slice(0, 2), 16);
+      const g = parseInt(clean.slice(2, 4), 16);
+      const b = parseInt(clean.slice(4, 6), 16);
+      const a2 = clean.length === 8 ? parseInt(clean.slice(6, 8), 16) : 255;
+      return new Color(r, g, b, a2);
+    }
+    throw new Error(`Invalid HEX color: "${hex2}"`);
+  }
+  /**
+   * Serialize to HEX string (#rrggbb if opaque, #rrggbbaa otherwise).
+   */
+  toHex() {
+    const hexByte = (n) => n.toString(16).padStart(2, "0");
+    const rgbHex = `#${hexByte(this.r)}${hexByte(this.g)}${hexByte(this.b)}`;
+    return this.a === 255 ? rgbHex : `${rgbHex}${hexByte(this.a)}`;
+  }
+  /**
+   * Serialize directly to HEX string when JSON.stringify is called.
+   */
+  toJSON() {
+    return this.toHex();
+  }
+  /**
+   * Return the color as a 32-bit unsigned integer in ABGR format (Little-Endian).
+   * This is directly compatible with a Uint32Array in ImageData.
+   */
+  toUint32() {
+    return (this.a << 24 | this.b << 16 | this.g << 8 | this.r) >>> 0;
+  }
+  toString() {
+    return this.toHex();
+  }
+  assignAt(i, imgDataArray) {
+    imgDataArray[i] = this.r;
+    imgDataArray[i + 1] = this.g;
+    imgDataArray[i + 2] = this.b;
+    imgDataArray[i + 3] = this.a;
+  }
+}
+class DiscreteColorScale {
+  constructor(palette = [], mapping = []) {
+    this.palette = Array.from(palette, (c2) => Color.from(c2));
+    this.mapping = new Map(Array.from(mapping, ([k2, c2]) => [k2, Color.from(c2)]));
+    this.ordinalScale = ordinal().range(this.palette);
+  }
+  /**
+   * Deserialize from the JSON payload produced by Pydantic: [palette, entries].
+   */
+  static fromJSON(data) {
+    const parsed = typeof data === "string" ? JSON.parse(data) : data;
+    if (!Array.isArray(parsed) || parsed.length !== 2) {
+      throw new Error("Invalid DiscreteColorScale JSON format: expected [palette, entries].");
+    }
+    const [palette, entries] = parsed;
+    return new DiscreteColorScale(palette, entries);
+  }
+  /**
+   * Serialize to the JSON tuple format expected by Pydantic: [palette, entries].
+   */
+  toJSON() {
+    return [this.palette.map((c2) => c2.toHex()), Array.from(this.mapping.entries(), ([k2, c2]) => [k2, c2.toHex()])];
+  }
+  /**
+   * Return the Color mapped to key, or assign and cache the next Color from the palette via d3.scaleOrdinal.
+   */
+  get(key) {
+    const explicit = this.mapping.get(key);
+    if (explicit !== void 0) {
+      return explicit;
+    }
+    if (this.palette.length === 0) {
+      throw new Error(`Key "${String(key)}" not found in mapping and fallback palette is empty.`);
+    }
+    return this.ordinalScale(key);
+  }
+  /**
+   * Set or update an explicit mapping entry.
+   */
+  set(key, color2) {
+    this.mapping.set(key, Color.from(color2));
+    return this;
+  }
+  toLUT32(length) {
+    const lut = new Uint32Array(length);
+    for (let i = 0; i < length; i++) lut[i] = this.get(i).toUint32();
+    return lut;
+  }
+}
+function fieldRect(defaultValue = () => new Rect(new Point(0, 0), new Point(0, 0))) {
+  return field(defaultValue, {
+    serialize: (rect) => rect?.toTuple() || null,
+    deserialize: (tuple) => {
+      if (tuple == null) return typeof defaultValue === "function" ? defaultValue() : defaultValue;
+      return new Rect(new Point(tuple[0][0], tuple[0][1]), new Point(tuple[1][0], tuple[1][1]));
+    }
+  });
+}
+function fieldRectOrNull(defaultValue = null) {
+  return field(defaultValue, {
+    serialize: (rect) => rect?.toTuple() || null,
+    deserialize: (tuple) => tuple ? new Rect(new Point(tuple[0][0], tuple[0][1]), new Point(tuple[1][0], tuple[1][1])) : null
+  });
+}
+function fieldTransformMatrix(defaultValue = TransformMatrix.identity) {
+  return field(defaultValue, {
+    serialize: (matrix) => matrix.toArray(),
+    deserialize: (matrix) => asTransformMatrix(matrix)
+  });
+}
+function fieldDiscreteColorScale(defaultValue) {
+  return field(defaultValue || (() => new DiscreteColorScale()), {
+    serialize: (scale) => scale.toJSON(),
+    deserialize: (json) => DiscreteColorScale.fromJSON(json)
+  });
+}
 function parseImageString(imageString) {
-  if (typeof imageString === "object" && "height" in imageString && "width" in imageString && "data" in imageString) {
+  if (typeof imageString === "object" && "height" in imageString && "width" in imageString && "data" in imageString)
     return imageString;
-  } else if (imageString instanceof DataView) {
-    const decoder = new TextDecoder();
-    imageString = decoder.decode(imageString);
-  } else if (typeof imageString !== "string") {
+  else if (imageString instanceof DataView) imageString = new TextDecoder().decode(imageString);
+  else if (typeof imageString !== "string") {
     console.error("Invalid imageString type:", typeof imageString, imageString);
     throw new Error("Invalid imageString type. Expected string or DataView.");
   }
   const headerIndex = imageString.indexOf("|");
   const header = imageString.slice(0, headerIndex);
-  const [height, width, ext] = header.split(",").map((s) => isNaN(Number(s)) ? s : Number(s));
+  const [height, width, ext] = header.split(",").map((s2) => isNaN(Number(s2)) ? s2 : Number(s2));
   const data = `data:image/${ext};base64,` + imageString.slice(headerIndex + 1);
   return { height, width, data };
 }
-function imageField() {
-  return field({ width: 0, height: 0, data: "" }, { deserialize: (bytes) => parseImageString(bytes) });
-}
-({
-  ...BaseLayer2DSchema,
-  image: imageField()
-});
-function ColorMapLayer({ model }) {
-  const model_ = model;
-  return /* @__PURE__ */ jsxRuntimeExports.jsx("image", { href: model_.image.data, width: model_.image.height, height: model_.image.width });
+class LabelMap {
+  constructor(maxLabel = 0, width = 0, height = 0, data = "") {
+    this.maxLabel = maxLabel;
+    this.width = width;
+    this.height = height;
+    this.data = data;
+  }
+  static parse(labelMapStr) {
+    if (labelMapStr instanceof LabelMap) return labelMapStr;
+    if (labelMapStr instanceof DataView) labelMapStr = new TextDecoder().decode(labelMapStr);
+    if (typeof labelMapStr !== "string" || !labelMapStr.includes("|")) return new LabelMap();
+    const maxLabelIndex = labelMapStr.indexOf("|");
+    const maxLabel = Number(labelMapStr.slice(0, maxLabelIndex));
+    const { height, width, data } = parseImageString(labelMapStr.slice(maxLabelIndex + 1));
+    return new LabelMap(maxLabel, width, height, data);
+  }
+  async colorize(colorScale) {
+    if (!this.data || this.width === 0 || this.height === 0) return "";
+    const img = new Image();
+    img.src = this.data;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = this.width;
+    canvas.height = this.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Could not get 2D rendering context");
+    ctx.drawImage(img, 0, 0);
+    const imageData = ctx.getImageData(0, 0, this.width, this.height);
+    const lut32 = colorScale.toLUT32(this.maxLabel);
+    const pixels32 = new Uint32Array(imageData.data.buffer);
+    const max = this.maxLabel;
+    for (let i = 0; i < pixels32.length; i++) {
+      const v = (pixels32[i] ^ 4278190080) >>> 0;
+      if (v === 0) pixels32[i] = 0;
+      else pixels32[i] = v <= max ? lut32[v - 1] : 0;
+    }
+    ctx.putImageData(imageData, 0, 0);
+    const resultUrl = canvas.toDataURL("image/png");
+    canvas.width = 0;
+    canvas.height = 0;
+    return resultUrl;
+  }
 }
 const BaseLayer2DSchema = {
   layer_type: field(""),
   blend_mode: field("normal"),
   opacity: field(1),
+  bbox: fieldRect(),
   transform: fieldTransformMatrix(),
   transform_origin: field([0, 0, "absolute"]),
   visibility: field(true),
   z_index: field(0)
 };
-function renderLayer(model) {
-  const renderLayer2 = {
-    ColorMap: () => /* @__PURE__ */ jsxRuntimeExports.jsx(ColorMapLayer, { model })
-  }[model.layer_type];
-  if (!renderLayer2) throw new Error(`Unknown layer type: ${model.layer_type}`);
+const BASE_LAYER_KEYS = new Set(Object.keys(BaseLayer2DSchema));
+function memoLayer(Component, options) {
+  const { name, rerenderOnPixelSizeChange = () => true } = options || {};
+  if (name) {
+    Object.defineProperty(Component, "name", { value: name });
+  }
+  const Memoized = reactExports.memo(
+    Component,
+    (prevProps, nextProps) => {
+      if (prevProps.pixelSize !== nextProps.pixelSize && rerenderOnPixelSizeChange(prevProps.pixelSize, nextProps.pixelSize))
+        return false;
+      if (prevProps.model === nextProps.model) return true;
+      const prevModel = prevProps.model;
+      const nextModel = nextProps.model;
+      const allKeys = /* @__PURE__ */ new Set([...Object.keys(prevModel), ...Object.keys(nextModel)]);
+      for (const key of allKeys) {
+        if (BASE_LAYER_KEYS.has(key)) continue;
+        if (prevModel[key] !== nextModel[key]) return false;
+      }
+      return true;
+    }
+  );
+  if (name) {
+    Memoized.displayName = name;
+  }
+  return Memoized;
+}
+function useAsyncValue(factory, deps, initialValue) {
+  const [state, setState] = reactExports.useState({
+    data: initialValue,
+    isLoading: true,
+    error: null
+  });
+  reactExports.useEffect(() => {
+    let isCancelled = false;
+    setState((prev) => ({
+      data: prev.data,
+      // Conserve la donnée précédente pour éviter le clignotement
+      isLoading: true,
+      error: null
+    }));
+    factory().then((result) => {
+      if (!isCancelled) {
+        setState({ data: result, isLoading: false, error: null });
+      }
+    }).catch((err) => {
+      if (!isCancelled) {
+        const error = err instanceof Error ? err : new Error(String(err));
+        setState((prev) => ({ data: prev.data, isLoading: false, error }));
+      }
+    });
+    return () => {
+      isCancelled = true;
+    };
+  }, deps);
+  return state;
+}
+function imageField() {
+  return field(() => ({ width: 0, height: 0, data: "" }), {
+    deserialize: (bytes) => parseImageString(bytes)
+  });
+}
+function labelMapField() {
+  return field(() => new LabelMap(), {
+    deserialize: (bytes) => LabelMap.parse(bytes)
+  });
+}
+const PIXELISE_THRESHOLD = 7;
+const pixeliseChanged = (prev, next) => prev < PIXELISE_THRESHOLD !== next < PIXELISE_THRESHOLD;
+const ColorMapSchema = {
+  ...BaseLayer2DSchema,
+  image: imageField()
+};
+const ColorMapLayer = memoLayer(
+  ({ model, pixelSize }) => /* @__PURE__ */ jsxRuntimeExports.jsx(
+    "image",
+    {
+      href: model.image.data,
+      x: -0.5,
+      y: -0.5,
+      width: model.image.height,
+      height: model.image.width,
+      style: { imageRendering: pixelSize < PIXELISE_THRESHOLD ? "auto" : "pixelated" }
+    }
+  ),
+  {
+    name: "ColorMapLayer",
+    rerenderOnPixelSizeChange: pixeliseChanged
+  }
+);
+const LabelMapSchema = {
+  ...BaseLayer2DSchema,
+  map: labelMapField(),
+  colors: fieldDiscreteColorScale()
+};
+const LabelMapLayer = memoLayer(
+  ({ model, pixelSize }) => {
+    const { data: href } = useAsyncValue(
+      () => model.map.data ? model.map.colorize(model.colors) : Promise.resolve(""),
+      [model.map, model.colors],
+      ""
+    );
+    if (!href) return null;
+    return /* @__PURE__ */ jsxRuntimeExports.jsx(
+      "image",
+      {
+        href,
+        x: -0.5,
+        y: -0.5,
+        width: model.map.height,
+        height: model.map.width,
+        style: { imageRendering: pixelSize < PIXELISE_THRESHOLD ? "auto" : "pixelated" }
+      }
+    );
+  },
+  { name: "LabelMapLayer", rerenderOnPixelSizeChange: pixeliseChanged }
+);
+const D3_SYMBOL_MAP = {
+  asterisk,
+  circle,
+  cross,
+  diamond,
+  diamond2,
+  plus,
+  square,
+  square2,
+  star,
+  triangle,
+  triangle2,
+  wye,
+  times
+};
+function deserializeEdgePaths(raw) {
+  if (!raw) return null;
+  return raw.map((item) => {
+    if (!Array.isArray(item) || item.length === 0) return [];
+    if (Array.isArray(item[0]) && item[0].length === 2 && typeof item[0][1] === "string") {
+      return item.map(([bspline, dash]) => ({
+        bspline,
+        dasharray: dash === "none" ? void 0 : dash
+      }));
+    }
+    return [{ bspline: item }];
+  });
+}
+const GraphSchema = {
+  ...BaseLayer2DSchema,
+  node_pos: field([]),
+  edge_list: field([]),
+  edge_curves: field(null),
+  edge_paths: field(null, {
+    deserialize: deserializeEdgePaths
+  }),
+  // Paramètres visuels
+  node_symbol: field("circle"),
+  node_fill_color: fieldDiscreteColorScale(() => new DiscreteColorScale(["white"])),
+  node_color: fieldDiscreteColorScale(() => new DiscreteColorScale(["black"])),
+  node_size: field(5),
+  node_stroke_width: field(1),
+  edge_mode: field("line"),
+  edge_color: fieldDiscreteColorScale(() => new DiscreteColorScale(["white"])),
+  edge_width: field(1.5)
+  // Optionnel, utile pour contrôler l'épaisseur des arcs
+};
+const d3LineGenerator = line().x((d) => d[1]).y((d) => d[0]);
+const GraphLayer = memoLayer(
+  ({ model }) => {
+    const renderedEdges = reactExports.useMemo(() => {
+      const edgePaths = [];
+      const edgeCount = model.edge_list.length;
+      for (let i = 0; i < edgeCount; i++) {
+        const strokeColor = model.edge_color.get(i).toHex();
+        const style = {
+          stroke: strokeColor,
+          style: {
+            strokeWidth: `calc(${model.edge_width}px / var(--pixelSize))`
+          }
+        };
+        if (model.edge_mode === "bspline" && model.edge_paths?.[i]) {
+          model.edge_paths[i].forEach((seg, segIdx) => {
+            const d = bsplineToSvgPath(seg.bspline);
+            if (!d) return;
+            edgePaths.push(
+              /* @__PURE__ */ jsxRuntimeExports.jsx("path", { d, fill: "none", strokeDasharray: seg.dasharray, ...style }, `e-${i}-${segIdx}`)
+            );
+          });
+        } else if (model.edge_mode === "curves" && model.edge_curves?.[i]) {
+          const d = d3LineGenerator(model.edge_curves[i]);
+          if (!d) continue;
+          edgePaths.push(/* @__PURE__ */ jsxRuntimeExports.jsx("path", { d, fill: "none", ...style }, `e-${i}`));
+        } else if (model.edge_list[i]) {
+          const [uIdx, vIdx] = model.edge_list[i];
+          const p0 = model.node_pos[uIdx];
+          const p1 = model.node_pos[vIdx];
+          if (!p0 || !p1) continue;
+          edgePaths.push(/* @__PURE__ */ jsxRuntimeExports.jsx("line", { x1: p0[1], y1: p0[0], x2: p1[1], y2: p1[0], ...style }, `e-${i}`));
+        }
+      }
+      return edgePaths;
+    }, [
+      model.edge_mode,
+      model.edge_list,
+      model.edge_curves,
+      model.edge_paths,
+      model.node_pos,
+      model.edge_color,
+      model.edge_width
+    ]);
+    const symbolPathCache = reactExports.useMemo(() => {
+      const cache = /* @__PURE__ */ new Map();
+      const generator = Symbol$1().size(1);
+      for (const [name, symType] of Object.entries(D3_SYMBOL_MAP)) {
+        cache.set(name, generator.type(symType)() ?? "");
+      }
+      return cache;
+    }, []);
+    const renderedNodes = reactExports.useMemo(() => {
+      const isSymbolArray = Array.isArray(model.node_symbol);
+      const scaleFactor = model.node_size;
+      return model.node_pos.map((pos, i) => {
+        const [y2, x2] = pos;
+        const symName = isSymbolArray ? model.node_symbol[i] ?? "circle" : model.node_symbol;
+        const pathData = symbolPathCache.get(symName) ?? symbolPathCache.get("circle");
+        const fillColor = model.node_fill_color.get(i).toHex();
+        const strokeColor = model.node_color.get(i).toHex();
+        return /* @__PURE__ */ jsxRuntimeExports.jsx(
+          "path",
+          {
+            d: pathData,
+            fill: fillColor,
+            stroke: strokeColor,
+            style: {
+              // Place le nœud en (x, y) dans l'espace image, puis applique une taille constante en pixels écran
+              transform: `translate(${x2}px, ${y2}px) scale(calc(${scaleFactor} / var(--pixelSize)))`,
+              // Compense le scale() du nœud pour que node_stroke_width reste exactement en pixels écran
+              strokeWidth: `calc(${model.node_stroke_width}px / ${scaleFactor})`
+            }
+          },
+          `n-${i}`
+        );
+      });
+    }, [
+      model.node_pos,
+      model.node_symbol,
+      model.node_fill_color,
+      model.node_color,
+      model.node_size,
+      model.node_stroke_width,
+      symbolPathCache
+    ]);
+    return /* @__PURE__ */ jsxRuntimeExports.jsxs("g", { className: "graph-layer", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("g", { className: "graph-edges", children: renderedEdges }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("g", { className: "graph-nodes", children: renderedNodes })
+    ] });
+  },
+  {
+    name: "GraphLayer",
+    rerenderOnPixelSizeChange: () => false
+    // pixelSize is updated via CSS only
+  }
+);
+const LayerSchemas = {
+  ColorMap: ColorMapSchema,
+  LabelMap: LabelMapSchema,
+  Graph: GraphSchema
+  // IntensityMap: IntensityMapSchema,
+};
+const LAYER_COMPONENTS = {
+  ColorMap: ColorMapLayer,
+  LabelMap: LabelMapLayer,
+  Graph: GraphLayer
+};
+function LayersRenderer({ layers, sceneDomain, pixelSize }) {
+  const sortedNames = React.useMemo(
+    () => Object.keys(layers).sort((a2, b) => layers[a2].z_index - layers[b].z_index),
+    [layers]
+  );
+  return /* @__PURE__ */ jsxRuntimeExports.jsx(
+    "svg",
+    {
+      className: "layers-2d-renderer",
+      style: {
+        position: "absolute",
+        top: 0,
+        left: 0,
+        width: "100%",
+        height: "100%",
+        "--pixelSize": pixelSize
+      },
+      viewBox: `${sceneDomain.left - 0.5} ${sceneDomain.top - 0.5} ${sceneDomain.width + 0.5} ${sceneDomain.height + 0.5}`,
+      preserveAspectRatio: "none",
+      children: sortedNames.map((name) => /* @__PURE__ */ jsxRuntimeExports.jsx(LayerItem, { name, model: layers[name], pixelSize }, name))
+    }
+  );
+}
+const LayerItem = React.memo(function LayerItem2({
+  name,
+  model,
+  pixelSize
+}) {
+  const LayerComponent = LAYER_COMPONENTS[model.layer_type];
+  if (!LayerComponent) throw new Error(`Unknown layer type: ${model.layer_type}`);
+  console.log(`Rendering layer: ${name}, type=${model.layer_type}, z_index=${model.z_index}, pixelSize=${pixelSize}`);
   return /* @__PURE__ */ jsxRuntimeExports.jsx(
     "g",
     {
-      transform: model.transform,
+      transform: model.transform.toCSSMatrix(),
       style: { mixBlendMode: model.blend_mode },
       opacity: model.opacity,
       visibility: model.visibility ? "visible" : "hidden",
-      children: renderLayer2()
+      children: /* @__PURE__ */ jsxRuntimeExports.jsx(LayerComponent, { model, pixelSize })
     }
   );
-}
-function LayersRenderer({ layers }) {
-  const sortedNames = Object.keys(layers).sort((a, b) => layers[a].z_index - layers[b].z_index);
-  return /* @__PURE__ */ jsxRuntimeExports.jsx(jsxRuntimeExports.Fragment, { children: sortedNames.map((name) => /* @__PURE__ */ jsxRuntimeExports.jsx(React.Fragment, { children: renderLayer(layers[name]) }, name)) });
-}
-function fieldTransformMatrix() {
-  function to_string(matrix) {
-    return `matrix(${matrix.flat().join(", ")})`;
-  }
-  return field(
-    to_string([
-      [1, 0, 0],
-      [0, 1, 0]
-    ]),
-    {
-      deserialize: (matrix) => to_string(matrix),
-      serialize: (str) => {
-        const [a, b, c, d, e, f] = str.match(/matrix\(([^)]+)\)/)?.[1].split(",").map(Number) || [1, 0, 0, 1, 0, 0];
-        return [
-          [a, b, c],
-          [d, e, f]
-        ];
-      }
-    }
-  );
-}
-function fieldRect(defaultValue = new Rect(new Point(0, 0))) {
-  return field(defaultValue, {
-    serialize: (rect) => rect.toTuple(),
-    deserialize: (tuple) => Rect.fromTuple(tuple)
-  });
-}
+});
 const Model = {
-  layers: recordOf(BaseLayer2DSchema),
-  domain: fieldRect(),
+  layers: recordOfDiscriminated("layer_type", LayerSchemas),
+  domain: fieldRectOrNull(),
   leftRuler: field(true),
-  topRuler: field(true),
-  syncCursor: field(0)
+  topRuler: field(true)
 };
 const [createView2DStore, useView2DModel] = createNeoscopeStore()(Model);
 const useCursorStore = createInstanciatedStore("ImageViewer.cursor", (set) => ({
@@ -16671,11 +18931,16 @@ const useCursorStore = createInstanciatedStore("ImageViewer.cursor", (set) => ({
   setCursorPos: (pos) => set({ cursorPos: pos })
 }));
 const View2D = () => {
-  const onClick = useView2DModel((state) => state.onClick);
-  const domain = useView2DModel((state) => state.domain);
-  const leftRuler = useView2DModel((state) => state.leftRuler);
-  const topRuler = useView2DModel((state) => state.topRuler);
-  const syncCursor = useView2DModel((state) => state.syncCursor);
+  const syncCursor = 0;
+  const { onClick, leftRuler, topRuler, layers } = useView2DModel();
+  let domain = asRectOrNull(useView2DModel((state) => state.domain));
+  if (!domain)
+    domain = Object.values(layers).reduce(
+      (acc, layer) => layer.bbox ? acc.union(layer.transform.apply(layer.bbox)) : acc,
+      Rect.EMPTY
+    );
+  if (domain.isEmpty()) domain = new Rect(new Point(0, 0), new Point(1, 1));
+  console.log(`RENDER View2D: domain=${domain.toString()}, layers=[${Object.keys(layers).join(", ")}]`);
   const [zoomState, zoomController, ref] = useZoomTransform(domain, 50);
   useSceneMouseEventListener(
     zoomController,
@@ -16692,6 +18957,7 @@ const View2D = () => {
     left: `${viewTopLeft.x}px`,
     top: `${viewTopLeft.y}px`
   };
+  const pixelSize = zoomState.scale * domain.width / zoomState.sceneDomain.width;
   const rulerProps = {
     thickness: 15,
     zoomController,
@@ -16707,8 +18973,8 @@ const View2D = () => {
         gridTemplateRows: topRuler ? `${rulerProps.thickness}px 1fr` : "1fr"
       },
       children: [
-        topRuler && /* @__PURE__ */ jsxRuntimeExports.jsx(VerticalRuler, { style: { gridRow: topRuler ? 2 : 1, gridColumn: 1 }, ...rulerProps }),
-        leftRuler && /* @__PURE__ */ jsxRuntimeExports.jsx(HorizontalRuler, { style: { gridRow: 1, gridColumn: leftRuler ? 2 : 1 }, ...rulerProps }),
+        leftRuler && /* @__PURE__ */ jsxRuntimeExports.jsx(VerticalRuler, { style: { gridRow: topRuler ? 2 : 1, gridColumn: 1 }, ...rulerProps }),
+        topRuler && /* @__PURE__ */ jsxRuntimeExports.jsx(HorizontalRuler, { style: { gridRow: 1, gridColumn: leftRuler ? 2 : 1 }, ...rulerProps }),
         /* @__PURE__ */ jsxRuntimeExports.jsxs(
           "div",
           {
@@ -16716,7 +18982,7 @@ const View2D = () => {
             className: "ImageViewportContainer",
             style: { gridRow: topRuler ? 2 : 1, gridColumn: leftRuler ? 2 : 1, cursor: "crosshair" },
             children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "ImageViewport", children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: sceneTransform, children: /* @__PURE__ */ jsxRuntimeExports.jsx(LayersRenderer, { layers: useView2DModel((state) => state.layers) }) }) }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "ImageViewport", children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: sceneTransform, children: /* @__PURE__ */ jsxRuntimeExports.jsx(LayersRenderer, { layers, sceneDomain: zoomState.sceneDomain, pixelSize }) }) }),
               /* @__PURE__ */ jsxRuntimeExports.jsx(
                 CursorOverlay,
                 {
@@ -16742,9 +19008,9 @@ function HorizontalRuler({ thickness, zoomController, cursorInstance, style }) {
     {
       orientation: "horizontal",
       center: () => zoomController.state.center.x,
-      cursorPos: () => useCursorStore(cursorInstance, (state) => state.cursorPos?.x || null),
+      cursorPos: () => useCursorStore(cursorInstance, (state) => state.cursorPos ? Math.round(state.cursorPos.x) : null),
       onPanCenter: (delta) => zoomController.panHorizontallyBy(delta),
-      onSetCenter: (x) => zoomController.setCenterX(x),
+      onSetCenter: (x2) => zoomController.setCenterX(x2),
       axisInterval: { start: zoomController.state.sceneDomain.left, end: zoomController.state.sceneDomain.right },
       style,
       thickness,
@@ -16758,9 +19024,9 @@ function VerticalRuler({ thickness, zoomController, cursorInstance, style }) {
     {
       orientation: "vertical",
       center: () => zoomController.state.center.y,
-      cursorPos: () => useCursorStore(cursorInstance, (state) => state.cursorPos?.y || null),
+      cursorPos: () => useCursorStore(cursorInstance, (state) => state.cursorPos ? Math.round(state.cursorPos.y) : null),
       onPanCenter: (delta) => zoomController.panVerticallyBy(delta),
-      onSetCenter: (y) => zoomController.setCenterY(y),
+      onSetCenter: (y2) => zoomController.setCenterY(y2),
       axisInterval: { start: zoomController.state.sceneDomain.top, end: zoomController.state.sceneDomain.bottom },
       style,
       thickness,

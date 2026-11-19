@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from pydantic import Field
 
+from glakit.geometry import IntRect
+
 from .base import BaseWidgetModel, event
-from .layers2d.layer2d_base import BaseLayer2D
+from .layers2d.layer2d_base import Layer2D
 
 
 class View2D(BaseWidgetModel, widget="View2D"):
@@ -12,8 +14,17 @@ class View2D(BaseWidgetModel, widget="View2D"):
     Layers can be accessed, added and removed using the dictionary-like interface of the model.
     """
 
-    layers: dict[str, BaseLayer2D] = Field(default_factory=dict)
+    layers: dict[str, Layer2D] = Field(default_factory=dict)
     """ A dictionary of layers to be displayed in the image viewer. The keys are the layer names, and the values are the layer objects. Each layer can be of a different type, such as ColorMap, IntensityMap, LabelMap, or InstanceMap. The layers will be rendered according to their z_index. """
+
+    domain: IntRect | None = None
+    """ The domain of the image viewer, defined by a rectangle. This is the default visible area of the viewer (even though the user may pan and zoom outside if the layers bounding box is larger). If not set, the domain will be automatically determined based on the layers added to the viewer. """
+
+    leftRuler: bool = True
+    """ Whether to display the left ruler. """
+
+    topRuler: bool = True
+    """ Whether to display the top ruler. """
 
     @event("click")
     def on_click(self, y: int, x: int) -> None:
@@ -25,12 +36,12 @@ class View2D(BaseWidgetModel, widget="View2D"):
         """
         pass
 
-    def add_layer(self, name: str, layer: BaseLayer2D) -> None:
+    def add_layer(self, name: str, layer: Layer2D) -> None:
         """Add a layer to the image viewer.
 
         Args:
             name (str): The name of the layer.
-            layer (BaseLayer2D): The layer object to be added.
+            layer (Layer2D): The layer object to be added.
         """
         if layer.z_index is None:
             if self.layers:
@@ -39,10 +50,10 @@ class View2D(BaseWidgetModel, widget="View2D"):
                 layer.z_index = 0
         self.layers[name] = layer
 
-    def __setitem__(self, key, value: BaseLayer2D) -> None:
+    def __setitem__(self, key, value: Layer2D) -> None:
         self.add_layer(key, value)
 
-    def __getitem__(self, key) -> BaseLayer2D:
+    def __getitem__(self, key) -> Layer2D:
         return self.layers[key]
 
     def __delitem__(self, key) -> None:

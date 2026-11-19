@@ -2,26 +2,25 @@ import * as React from "react";
 import { createNeoscopeRenderer, createNeoscopeStore, field } from "./framework-glue/base";
 import { useZoomTransform, ZoomAreaController } from "./utils/zoom-area-controller";
 import { useSceneMouseEventListener } from "./utils/zoom-area-events";
-import { PointLike } from "./utils/geometry";
+import { asRectOrNull, Point, PointLike, Rect } from "./utils/geometry";
 import RulerAxis from "./components/RulerAxis";
 
 import "./css/ImageViewer.css";
 import CursorOverlay from "./components/CursorOverlay";
 import { createInstanciatedStore } from "./utils/zustand";
-import { ModelSchema, recordOf } from "./framework-glue/neoscopeStore";
-import { BaseLayer2DSchema, LayersRenderer } from "./layers-2d/base-layer";
-import { fieldRect } from "./framework-glue/basic-fields";
+import { ModelSchema, recordOfDiscriminated } from "./framework-glue/neoscopeStore";
+import { fieldRectOrNull } from "./framework-glue/basic-fields";
+import { LayerSchemas, LayersRenderer } from "./layers-2d/layers-renderer";
 
 /*************************************************************************
  *  === View2D MODEL ===
  *************************************************************************/
-const Model: ModelSchema = {
-  layers: recordOf(BaseLayer2DSchema),
-  domain: fieldRect(),
+const Model = {
+  layers: recordOfDiscriminated("layer_type", LayerSchemas),
+  domain: fieldRectOrNull(),
   leftRuler: field(true),
   topRuler: field(true),
-  syncCursor: field(0),
-};
+} satisfies ModelSchema;
 
 interface Events {
   onClick: (y: number, x: number) => void;
@@ -44,12 +43,17 @@ const useCursorStore = createInstanciatedStore<CursorStore>("ImageViewer.cursor"
 
 const View2D = () => {
   // === UNPACK STATE ===
-  const onClick = useView2DModel((state) => state.onClick);
-  const domain = useView2DModel((state) => state.domain);
-  const leftRuler = useView2DModel((state) => state.leftRuler);
-  const topRuler = useView2DModel((state) => state.topRuler);
-  const syncCursor = useView2DModel((state) => state.syncCursor);
+  const syncCursor = 0;
+  const { onClick, leftRuler, topRuler, layers } = useView2DModel();
+  let domain = asRectOrNull(useView2DModel((state) => state.domain));
+  if (!domain)
+    domain = Object.values(layers).reduce(
+      (acc, layer) => (layer.bbox ? acc.union(layer.transform.apply(layer.bbox)) : acc),
+      Rect.EMPTY,
+    );
+  if (domain.isEmpty()) domain = new Rect(new Point(0, 0), new Point(1, 1));
 
+  console.log(`RENDER View2D: domain=${domain.toString()}, layers=[${Object.keys(layers).join(", ")}]`);
   // === USE ZOOM CONTROLLER ===
   const [zoomState, zoomController, ref] = useZoomTransform(domain, 50);
   useSceneMouseEventListener(
@@ -70,7 +74,7 @@ const View2D = () => {
     left: `${viewTopLeft.x}px`,
     top: `${viewTopLeft.y}px`,
   };
-  // const pixelSize = (zoomState.scale * domain.width) / zoomState.sceneDomain.width;
+  const pixelSize = (zoomState.scale * domain.width) / zoomState.sceneDomain.width;
 
   // === RENDER ===
   const rulerProps: RulerProps = {
@@ -88,8 +92,8 @@ const View2D = () => {
         gridTemplateRows: topRuler ? `${rulerProps.thickness}px 1fr` : "1fr",
       }}
     >
-      {topRuler && <VerticalRuler style={{ gridRow: topRuler ? 2 : 1, gridColumn: 1 }} {...rulerProps} />}
-      {leftRuler && <HorizontalRuler style={{ gridRow: 1, gridColumn: leftRuler ? 2 : 1 }} {...rulerProps} />}
+      {leftRuler && <VerticalRuler style={{ gridRow: topRuler ? 2 : 1, gridColumn: 1 }} {...rulerProps} />}
+      {topRuler && <HorizontalRuler style={{ gridRow: 1, gridColumn: leftRuler ? 2 : 1 }} {...rulerProps} />}
 
       <div
         ref={ref}
@@ -98,7 +102,7 @@ const View2D = () => {
       >
         <div className={"ImageViewport"}>
           <div style={sceneTransform}>
-            <LayersRenderer layers={useView2DModel((state) => state.layers)} />
+            <LayersRenderer layers={layers} sceneDomain={zoomState.sceneDomain} pixelSize={pixelSize} />
           </div>
         </div>
 
@@ -131,7 +135,9 @@ function HorizontalRuler({ thickness, zoomController, cursorInstance, style }: R
     <RulerAxis
       orientation={"horizontal"}
       center={() => zoomController.state.center.x}
-      cursorPos={() => useCursorStore(cursorInstance, (state) => state.cursorPos?.x || null)}
+      cursorPos={() =>
+        useCursorStore(cursorInstance, (state) => (state.cursorPos ? Math.round(state.cursorPos.x) : null))
+      }
       onPanCenter={(delta) => zoomController.panHorizontallyBy(delta)}
       onSetCenter={(x) => zoomController.setCenterX(x)}
       axisInterval={{ start: zoomController.state.sceneDomain.left, end: zoomController.state.sceneDomain.right }}
@@ -146,7 +152,9 @@ function VerticalRuler({ thickness, zoomController, cursorInstance, style }: Rul
     <RulerAxis
       orientation={"vertical"}
       center={() => zoomController.state.center.y}
-      cursorPos={() => useCursorStore(cursorInstance, (state) => state.cursorPos?.y || null)}
+      cursorPos={() =>
+        useCursorStore(cursorInstance, (state) => (state.cursorPos ? Math.round(state.cursorPos.y) : null))
+      }
       onPanCenter={(delta) => zoomController.panVerticallyBy(delta)}
       onSetCenter={(y) => zoomController.setCenterY(y)}
       axisInterval={{ start: zoomController.state.sceneDomain.top, end: zoomController.state.sceneDomain.bottom }}

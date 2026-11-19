@@ -22,7 +22,7 @@ export function useZoomTransform(
   const controller = controllerRef.current;
 
   // === SETUP AREA  ===
-  controller.setAreaProperties(sceneDomain, maxScale, sceneOuterRect);
+  controller.setAreaProperties(sceneDomain, maxScale, sceneOuterRect, false);
   const areaRefCallback = useCallback(
     (node: HTMLElement | null) => {
       if (controller.areaNode !== node) controller.setAreaNode(node);

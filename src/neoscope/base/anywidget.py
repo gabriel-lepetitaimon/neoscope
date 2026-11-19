@@ -27,7 +27,7 @@ class NeoscopeAnyWidget[MODEL: BaseWidgetModel](anywidget.AnyWidget):
         super().__init__()
         self._model = weakref.ref(model)
         self._version = 0
-        setattr(self, _FRONTEND_DATA_KEY, model.dump_flat_json() | {"__version__": self._version})
+        setattr(self, _FRONTEND_DATA_KEY, model.model_dump(mode="json") | {"__version__": self._version})
         self.on_msg(self.on_msg_received)
         model.on_change(self.on_python_model_change, silenceable=True)
 
