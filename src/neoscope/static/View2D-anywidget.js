@@ -14632,7 +14632,7 @@ class GlobalResourceCache {
       entry = {
         status: "idle",
         progress: 0,
-        receivedBytes: 0,
+        receivedChunks: /* @__PURE__ */ new Set(),
         refCount: 0,
         listeners: /* @__PURE__ */ new Set()
       };
@@ -14664,7 +14664,6 @@ class GlobalResourceCache {
       }, this.gracePeriodMs);
     }
   }
-  /** Trigger an asynchronous fetch if the resource is not already cached or in-flight. */
   ensureFetched(cacheKey, fetcher) {
     const { key, schema } = cacheKey;
     if (!key) return;
@@ -14675,10 +14674,10 @@ class GlobalResourceCache {
         entry.data = entry.deserialize(entry.data);
       }
     }
-    if (entry.status === "loading" || entry.status === "ready") return;
+    if (entry.status !== "idle") return;
     entry.status = "loading";
     entry.progress = 0;
-    entry.receivedBytes = 0;
+    entry.receivedChunks.clear();
     this.notify(entry);
     if (fetcher) {
       fetcher(key);
@@ -14689,10 +14688,11 @@ class GlobalResourceCache {
   /** Assemble incoming binary chunks (either on-demand via fetchRsc or pushed via preload). */
   onChunkReceived(meta, binaryChunk) {
     const entry = this.getOrCreate(meta.key);
+    if (entry.status === "ready") return;
     if (entry.status === "idle") {
       entry.status = "loading";
       entry.progress = 0;
-      entry.receivedBytes = 0;
+      entry.receivedChunks.clear();
       if (entry.refCount === 0 && !entry.evictTimer) {
         entry.evictTimer = setTimeout(() => {
           if (entry.refCount === 0) {
@@ -14706,13 +14706,14 @@ class GlobalResourceCache {
     }
     const chunkBytes = new Uint8Array(binaryChunk.buffer, binaryChunk.byteOffset, binaryChunk.byteLength);
     entry.buffer.set(chunkBytes, meta.offset);
-    entry.receivedBytes += chunkBytes.byteLength;
-    entry.progress = meta.totalBytes === 0 ? 100 : Math.round(entry.receivedBytes / meta.totalBytes * 100);
-    if (entry.receivedBytes >= meta.totalBytes) {
+    entry.receivedChunks.add(meta.index);
+    entry.progress = meta.totalChunks === 0 ? 1 : Math.round(entry.receivedChunks.size / meta.totalChunks * 100) / 100;
+    if (entry.receivedChunks.size >= meta.totalChunks) {
       entry.data = entry.deserialize ? entry.deserialize(entry.buffer) : entry.buffer;
       entry.status = "ready";
-      entry.progress = 100;
+      entry.progress = 1;
       delete entry.buffer;
+      entry.receivedChunks.clear();
     }
     this.notify(entry);
   }
@@ -14740,7 +14741,9 @@ class GlobalResourceCache {
     entry.listeners.forEach((cb) => cb());
   }
 }
-const resourceCache = new GlobalResourceCache();
+const GLOBAL_CACHE_KEY = /* @__PURE__ */ Symbol.for("neoscope.global_resource_cache");
+const globalObj = globalThis;
+const resourceCache = globalObj[GLOBAL_CACHE_KEY] ?? (globalObj[GLOBAL_CACHE_KEY] = new GlobalResourceCache());
 function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
   const renderHook = ({ model, el }) => {
     function sendEvent(eventName, args) {
@@ -16930,12 +16933,12 @@ function CursorOverlay(props) {
   return /* @__PURE__ */ jsxRuntimeExports.jsx(jsxRuntimeExports.Fragment, { children: /* @__PURE__ */ jsxRuntimeExports.jsx("svg", { style: svgStyle, children: cursor }) });
 }
 function createInstanciatedStore(storeName, initializer) {
-  const globalObj = globalThis;
+  const globalObj2 = globalThis;
   const STORE_KEY = /* @__PURE__ */ Symbol.for("neoscope.shared_stores." + storeName);
-  if (!globalObj[STORE_KEY]) {
-    globalObj[STORE_KEY] = {};
+  if (!globalObj2[STORE_KEY]) {
+    globalObj2[STORE_KEY] = {};
   }
-  const stores = globalObj[STORE_KEY];
+  const stores = globalObj2[STORE_KEY];
   const getVanillaStore = (instance) => {
     let store = stores[instance];
     if (!store) {
@@ -19077,7 +19080,6 @@ const View2D = () => {
       Rect.EMPTY
     );
   if (domain.isEmpty()) domain = new Rect(new Point(0, 0), new Point(1, 1));
-  console.log(`RENDER View2D: domain=${domain.toString()}, layers=[${Object.keys(layers).join(", ")}]`);
   const [zoomState, zoomController, ref] = useZoomTransform(domain, 50);
   useSceneMouseEventListener(
     zoomController,

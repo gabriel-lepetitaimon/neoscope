@@ -27,7 +27,8 @@ class NeoscopeAnyWidget[MODEL: BaseWidgetModel](anywidget.AnyWidget):
         super().__init__()
         self._model = weakref.ref(model)
         self._version = 0
-        self._active_transfers: set[asyncio.Task[Any]] = set()
+        # Maps resource key -> active streaming task to prevent duplicate concurrent transfers
+        self._active_transfers: dict[str, asyncio.Task[Any]] = {}
         setattr(self, _FRONTEND_DATA_KEY, model.model_dump(mode="json") | {"__version__": self._version})
         self.on_msg(self.on_msg_received)
         model.on_change(self.on_python_model_change, silenceable=True)
@@ -39,9 +40,12 @@ class NeoscopeAnyWidget[MODEL: BaseWidgetModel](anywidget.AnyWidget):
         )
 
     def _schedule_stream(self, key: str) -> None:
+        """Schedule an asynchronous chunked binary transfer for `key` if not already in flight."""
+        if key in self._active_transfers:
+            return
         task = asyncio.create_task(self._stream_resource(key))
-        self._active_transfers.add(task)
-        task.add_done_callback(self._active_transfers.discard)
+        self._active_transfers[key] = task
+        task.add_done_callback(lambda _t, k=key: self._active_transfers.pop(k, None))
 
     def on_python_model_change(self, field: str, value: Any) -> None:
         model = self._model()

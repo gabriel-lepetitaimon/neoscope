@@ -22,7 +22,7 @@ interface CacheEntry {
   progress: number;
   data?: any;
   buffer?: Uint8Array;
-  receivedBytes: number;
+  receivedChunks: Set<number>;
   deserialize?: ResourceDeserializer<any>;
   refCount: number;
   evictTimer?: ReturnType<typeof setTimeout>;
@@ -40,7 +40,7 @@ class GlobalResourceCache {
       entry = {
         status: "idle",
         progress: 0,
-        receivedBytes: 0,
+        receivedChunks: new Set(),
         refCount: 0,
         listeners: new Set(),
       };
@@ -76,7 +76,6 @@ class GlobalResourceCache {
     }
   }
 
-  /** Trigger an asynchronous fetch if the resource is not already cached or in-flight. */
   ensureFetched(cacheKey: CacheKey, fetcher?: ResourceFetcher): void {
     const { key, schema } = cacheKey;
     if (!key) return;
@@ -84,17 +83,17 @@ class GlobalResourceCache {
     const entry = this.getOrCreate(key);
     if (schema.deserialize && !entry.deserialize) {
       entry.deserialize = schema.deserialize;
-      // Deserialize immediately if the buffer finished preloading before useCache was called
       if (entry.status === "ready" && entry.data instanceof Uint8Array) {
         entry.data = entry.deserialize(entry.data);
       }
     }
 
-    if (entry.status === "loading" || entry.status === "ready") return;
+    // Strict deduplication: if already loading or ready, do not send another fetchRsc
+    if (entry.status !== "idle") return;
 
     entry.status = "loading";
     entry.progress = 0;
-    entry.receivedBytes = 0;
+    entry.receivedChunks.clear();
     this.notify(entry);
 
     if (fetcher) {
@@ -111,11 +110,13 @@ class GlobalResourceCache {
   ): void {
     const entry = this.getOrCreate(meta.key);
 
-    // Handle chunks pushed via preload before any component called ensureFetched
+    // Ignore duplicate chunks if the resource is already complete
+    if (entry.status === "ready") return;
+
     if (entry.status === "idle") {
       entry.status = "loading";
       entry.progress = 0;
-      entry.receivedBytes = 0;
+      entry.receivedChunks.clear();
       if (entry.refCount === 0 && !entry.evictTimer) {
         entry.evictTimer = setTimeout(() => {
           if (entry.refCount === 0) {
@@ -131,14 +132,16 @@ class GlobalResourceCache {
 
     const chunkBytes = new Uint8Array(binaryChunk.buffer, binaryChunk.byteOffset, binaryChunk.byteLength);
     entry.buffer.set(chunkBytes, meta.offset);
-    entry.receivedBytes += chunkBytes.byteLength;
-    entry.progress = meta.totalBytes === 0 ? 100 : Math.round((entry.receivedBytes / meta.totalBytes) * 100);
+    entry.receivedChunks.add(meta.index);
+    entry.progress =
+      meta.totalChunks === 0 ? 1 : Math.round((entry.receivedChunks.size / meta.totalChunks) * 100) / 100;
 
-    if (entry.receivedBytes >= meta.totalBytes) {
+    if (entry.receivedChunks.size >= meta.totalChunks) {
       entry.data = entry.deserialize ? entry.deserialize(entry.buffer) : entry.buffer;
       entry.status = "ready";
-      entry.progress = 100;
+      entry.progress = 1;
       delete entry.buffer;
+      entry.receivedChunks.clear();
     }
 
     this.notify(entry);
@@ -171,4 +174,9 @@ class GlobalResourceCache {
   }
 }
 
-export const resourceCache = new GlobalResourceCache();
+const GLOBAL_CACHE_KEY = Symbol.for("neoscope.global_resource_cache");
+const globalObj = globalThis as Record<PropertyKey, unknown>;
+
+export const resourceCache: GlobalResourceCache =
+  (globalObj[GLOBAL_CACHE_KEY] as GlobalResourceCache | undefined) ??
+  (globalObj[GLOBAL_CACHE_KEY] = new GlobalResourceCache());

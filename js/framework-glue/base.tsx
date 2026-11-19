@@ -55,7 +55,7 @@ export function useCache<S extends CachedFieldDef<any>>(
   }, [key, cacheKey, ctx?.transport.fetchResource]);
 
   // 2. Subscribe to chunk progress and completion updates
-  const snapshotValue = React.useSyncExternalStore(
+  React.useSyncExternalStore(
     React.useCallback((onStoreChange) => resourceCache.subscribe(key, onStoreChange), [key]),
     () => {
       const s = resourceCache.getSnapshot(key);
@@ -64,15 +64,12 @@ export function useCache<S extends CachedFieldDef<any>>(
   );
 
   const entry = resourceCache.getSnapshot(key);
-  if (entry.status === "ready") {
-    return [entry.data, 1];
-  }
+  if (entry.status === "ready") return [entry.data, 1];
 
-  console.log("useCache: entry not ready, returning default value", key, entry);
   const defaultVal =
     typeof cacheKey.schema.default === "function" ? (cacheKey.schema.default as () => any)() : cacheKey.schema.default;
 
-  return [defaultVal, typeof snapshotValue === "number" ? snapshotValue : 0];
+  return [defaultVal, entry.progress];
 }
 
 export function createNeoscopeRenderer<Model extends Record<string, any>>(

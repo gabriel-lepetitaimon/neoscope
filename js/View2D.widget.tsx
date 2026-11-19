@@ -53,7 +53,6 @@ const View2D = () => {
     );
   if (domain.isEmpty()) domain = new Rect(new Point(0, 0), new Point(1, 1));
 
-  console.log(`RENDER View2D: domain=${domain.toString()}, layers=[${Object.keys(layers).join(", ")}]`);
   // === USE ZOOM CONTROLLER ===
   const [zoomState, zoomController, ref] = useZoomTransform(domain, 50);
   useSceneMouseEventListener(

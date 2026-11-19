@@ -14292,8 +14292,9 @@ function createNeoscopeStore() {
       return store;
     };
     const useScopedStore = (selector) => {
-      const store = reactExports.useContext(NeoscopeStoreContext);
-      if (!store) throw new Error("This hook must be used within a NeoscopeStoreContext provider.");
+      const ctx = reactExports.useContext(NeoscopeStoreContext);
+      if (!ctx) throw new Error("This hook must be used within a NeoscopeStoreContext provider.");
+      const { store } = ctx;
       const createStateProxy = (targetState) => new Proxy(targetState, {
         get(target, prop, receiver) {
           if (Reflect.has(target, prop)) return Reflect.get(target, prop, receiver);
@@ -14312,6 +14313,9 @@ function createNeoscopeStore() {
 const NeoscopeStoreContext = reactExports.createContext(null);
 function field(defaultValue, opts) {
   return { __kind: "field", default: defaultValue, ...opts };
+}
+function cachedField(defaultValue, opts) {
+  return { __kind: "cached_field", default: defaultValue, ...opts };
 }
 function resolveSchemaNode(schema, path, currentState, incomingValue) {
   let current = { __kind: "submodel", schema };
@@ -14358,7 +14362,9 @@ function buildInitialState(schema) {
   const state = {};
   for (const [key, node] of Object.entries(schema)) {
     if (node.__kind === "field") {
-      state[key] = structuredClone(node.default);
+      state[key] = typeof node.default === "function" ? node.default() : structuredClone(node.default);
+    } else if (node.__kind === "cached_field") {
+      state[key] = { __isCacheKey: true, key: "", schema: node };
     } else if (node.__kind === "submodel") {
       state[key] = buildInitialState(node.schema);
     } else if (node.__kind === "submodel_discriminated") {
@@ -14375,9 +14381,14 @@ function buildInitialState(schema) {
 }
 function deserializeNode(node, rawValue) {
   switch (node.__kind) {
-    // ----------
     case "field":
       return node.deserialize ? node.deserialize(rawValue) : rawValue;
+    case "cached_field":
+      return {
+        __isCacheKey: true,
+        key: typeof rawValue === "string" ? rawValue : "",
+        schema: node
+      };
     case "submodel":
       const base = buildInitialState(node.schema);
       if (rawValue && typeof rawValue === "object") {
@@ -14388,7 +14399,6 @@ function deserializeNode(node, rawValue) {
         }
       }
       return base;
-    // ----------
     case "submodel_discriminated":
       if (rawValue && typeof rawValue === "object") {
         const typeTag = rawValue[node.discriminatorKey] ?? node.defaultSchemaKey;
@@ -14398,7 +14408,6 @@ function deserializeNode(node, rawValue) {
         }
       }
       return rawValue;
-    // ----------
     case "record":
       const out = {};
       if (rawValue && typeof rawValue === "object") {
@@ -14408,7 +14417,6 @@ function deserializeNode(node, rawValue) {
         }
       }
       return out;
-    // ----------
     case "record_discriminated":
       const outDiscriminated = {};
       if (rawValue && typeof rawValue === "object") {
@@ -14424,17 +14432,16 @@ function deserializeNode(node, rawValue) {
         }
       }
       return outDiscriminated;
-    // ----------
     default:
       return rawValue;
   }
 }
 function serializeNode(node, value) {
   switch (node.__kind) {
-    // ----------
     case "field":
       return node.serialize ? node.serialize(value) : value;
-    // ----------
+    case "cached_field":
+      return value?.key ?? "";
     case "submodel":
       const out = {};
       for (const [k, childNode] of Object.entries(node.schema)) {
@@ -14443,7 +14450,6 @@ function serializeNode(node, value) {
         }
       }
       return out;
-    // ----------
     case "submodel_discriminated":
       const typeTag = value?.[node.discriminatorKey] ?? node.defaultSchemaKey;
       const targetSchema = typeTag ? node.schemas[typeTag] : void 0;
@@ -14451,7 +14457,6 @@ function serializeNode(node, value) {
         return serializeNode({ __kind: "submodel", schema: targetSchema }, value);
       }
       return value;
-    // ----------
     case "record":
       const outRecord = {};
       const itemNode = { __kind: "submodel", schema: node.itemSchema };
@@ -14459,7 +14464,6 @@ function serializeNode(node, value) {
         outRecord[dictKey] = serializeNode(itemNode, dictVal);
       }
       return outRecord;
-    // ----------
     case "record_discriminated":
       const outRecordDiscriminated = {};
       for (const [dictKey, dictVal] of Object.entries(value)) {
@@ -14484,7 +14488,6 @@ function serializeNode(node, value) {
 function applyUpdates(schema, currentState, updates) {
   let nextState = { ...currentState };
   let hasChanges = false;
-  console.log("Applying updates:", updates, "to current state:", currentState, "with schema:", schema);
   for (const [flatKey, rawValue] of Object.entries(updates)) {
     if (flatKey === "__version__") continue;
     const parts = flatKey.split(".");
@@ -14517,7 +14520,8 @@ function applyUpdates(schema, currentState, updates) {
       currNew = currNew[p];
       currOld = currOld?.[p];
     }
-    if (currOld?.[targetKey] !== deserializedValue) {
+    const isSameCacheKey = targetNode.__kind === "cached_field" && currOld?.[targetKey]?.key === deserializedValue?.key;
+    if (!isSameCacheKey && currOld?.[targetKey] !== deserializedValue) {
       currNew[targetKey] = deserializedValue;
       hasChanges = true;
     }
@@ -14534,7 +14538,9 @@ function computeStateDiff(schema, prevState, nextState, prefix = "", diff = {}) 
     const prevVal = prevState?.[key];
     const nextVal = nextState?.[key];
     if (prevVal === nextVal) continue;
-    if (node.__kind === "field") {
+    if (node.__kind === "cached_field") {
+      continue;
+    } else if (node.__kind === "field") {
       diff[path] = serializeNode(node, nextVal);
     } else if (node.__kind === "submodel") {
       if (!prevVal || !nextVal) {
@@ -14608,11 +14614,139 @@ function computeStateDiff(schema, prevState, nextState, prefix = "", diff = {}) 
   }
   return diff;
 }
+class GlobalResourceCache {
+  constructor() {
+    this.entries = /* @__PURE__ */ new Map();
+    this.gracePeriodMs = 5e3;
+    this.preloadGracePeriodMs = 6e5;
+  }
+  // 10 minutes
+  getOrCreate(key) {
+    let entry = this.entries.get(key);
+    if (!entry) {
+      entry = {
+        status: "idle",
+        progress: 0,
+        receivedChunks: /* @__PURE__ */ new Set(),
+        refCount: 0,
+        listeners: /* @__PURE__ */ new Set()
+      };
+      this.entries.set(key, entry);
+    }
+    return entry;
+  }
+  /** Increment reference count when a component mounts or subscribes to a resource key. */
+  retain(key) {
+    if (!key) return;
+    const entry = this.getOrCreate(key);
+    if (entry.evictTimer) {
+      clearTimeout(entry.evictTimer);
+      entry.evictTimer = void 0;
+    }
+    entry.refCount += 1;
+  }
+  /** Decrement reference count and schedule eviction after a short grace period. */
+  release(key) {
+    if (!key) return;
+    const entry = this.entries.get(key);
+    if (!entry) return;
+    entry.refCount = Math.max(0, entry.refCount - 1);
+    if (entry.refCount === 0 && !entry.evictTimer) {
+      entry.evictTimer = setTimeout(() => {
+        if (entry.refCount === 0) {
+          this.entries.delete(key);
+        }
+      }, this.gracePeriodMs);
+    }
+  }
+  ensureFetched(cacheKey, fetcher) {
+    const { key, schema } = cacheKey;
+    if (!key) return;
+    const entry = this.getOrCreate(key);
+    if (schema.deserialize && !entry.deserialize) {
+      entry.deserialize = schema.deserialize;
+      if (entry.status === "ready" && entry.data instanceof Uint8Array) {
+        entry.data = entry.deserialize(entry.data);
+      }
+    }
+    if (entry.status !== "idle") return;
+    entry.status = "loading";
+    entry.progress = 0;
+    entry.receivedChunks.clear();
+    this.notify(entry);
+    if (fetcher) {
+      fetcher(key);
+    } else {
+      console.warn(`[Neoscope] No resource fetcher attached in transport context for "${key}".`);
+    }
+  }
+  /** Assemble incoming binary chunks (either on-demand via fetchRsc or pushed via preload). */
+  onChunkReceived(meta, binaryChunk) {
+    const entry = this.getOrCreate(meta.key);
+    if (entry.status === "ready") return;
+    if (entry.status === "idle") {
+      entry.status = "loading";
+      entry.progress = 0;
+      entry.receivedChunks.clear();
+      if (entry.refCount === 0 && !entry.evictTimer) {
+        entry.evictTimer = setTimeout(() => {
+          if (entry.refCount === 0) {
+            this.entries.delete(meta.key);
+          }
+        }, this.preloadGracePeriodMs);
+      }
+    }
+    if (!entry.buffer) {
+      entry.buffer = new Uint8Array(meta.totalBytes);
+    }
+    const chunkBytes = new Uint8Array(binaryChunk.buffer, binaryChunk.byteOffset, binaryChunk.byteLength);
+    entry.buffer.set(chunkBytes, meta.offset);
+    entry.receivedChunks.add(meta.index);
+    entry.progress = meta.totalChunks === 0 ? 1 : Math.round(entry.receivedChunks.size / meta.totalChunks * 100) / 100;
+    if (entry.receivedChunks.size >= meta.totalChunks) {
+      entry.data = entry.deserialize ? entry.deserialize(entry.buffer) : entry.buffer;
+      entry.status = "ready";
+      entry.progress = 1;
+      delete entry.buffer;
+      entry.receivedChunks.clear();
+    }
+    this.notify(entry);
+  }
+  /** Mark a resource transfer as failed. */
+  onError(key) {
+    const entry = this.entries.get(key);
+    if (!entry) return;
+    entry.status = "error";
+    delete entry.buffer;
+    this.notify(entry);
+  }
+  subscribe(key, listener) {
+    if (!key) return () => {
+    };
+    const entry = this.getOrCreate(key);
+    entry.listeners.add(listener);
+    return () => entry.listeners.delete(listener);
+  }
+  getSnapshot(key) {
+    const entry = this.entries.get(key);
+    if (!entry) return { status: "idle", progress: 0, data: void 0 };
+    return { status: entry.status, progress: entry.progress, data: entry.data };
+  }
+  notify(entry) {
+    entry.listeners.forEach((cb) => cb());
+  }
+}
+const GLOBAL_CACHE_KEY = /* @__PURE__ */ Symbol.for("neoscope.global_resource_cache");
+const globalObj = globalThis;
+const resourceCache = globalObj[GLOBAL_CACHE_KEY] ?? (globalObj[GLOBAL_CACHE_KEY] = new GlobalResourceCache());
 function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
   const renderHook = ({ model, el }) => {
     function sendEvent(eventName, args) {
       model.send({ event: { type: eventName, args } });
     }
+    const transport = {
+      fetchResource: (key) => model.send({ fetchRsc: key })
+    };
     const store = createStore2((eventName, eventArgs) => sendEvent(eventName, eventArgs));
     const root = clientExports.createRoot(el);
     el.classList.add("neoscope-widget-root");
@@ -14654,8 +14788,17 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
         }, debounceMs);
       }
     });
-    function onCustomMessage(msg) {
-      if (!msg || typeof msg !== "object" || !msg.patch) return;
+    function onCustomMessage(msg, buffers) {
+      if (!msg || typeof msg !== "object") return;
+      if (msg.rscChunk && buffers && buffers.length > 0) {
+        resourceCache.onChunkReceived(msg.rscChunk, buffers[0]);
+        return;
+      }
+      if (msg.rscError) {
+        resourceCache.onError(msg.rscError);
+        return;
+      }
+      if (!msg.patch) return;
       const incomingVersion = msg.__version__ ?? 0;
       if (incomingVersion <= currentVersion) return;
       currentVersion = incomingVersion;
@@ -14667,14 +14810,14 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
       }
     }
     model.on("msg:custom", onCustomMessage);
-    root.render(render(store));
+    root.render(render(store, transport));
     return () => {
       if (sendTimeout) {
         clearTimeout(sendTimeout);
         sendPendingPatch();
       }
       unsubscribeStore();
-      model.off("change:_frontend_data", onCustomMessage);
+      model.off("msg:custom", onCustomMessage);
       root.unmount();
     };
   };
@@ -14811,14 +14954,35 @@ const ResizeHeightHandle = ({ defaultHeight, onHeightChange, minHeight, maxHeigh
     }
   );
 };
+function useCache(cacheKey) {
+  const ctx = React.useContext(NeoscopeStoreContext);
+  const key = cacheKey.key;
+  React.useEffect(() => {
+    if (!key) return;
+    resourceCache.retain(key);
+    resourceCache.ensureFetched(cacheKey, ctx?.transport.fetchResource);
+    return () => resourceCache.release(key);
+  }, [key, cacheKey, ctx?.transport.fetchResource]);
+  React.useSyncExternalStore(
+    React.useCallback((onStoreChange) => resourceCache.subscribe(key, onStoreChange), [key]),
+    () => {
+      const s = resourceCache.getSnapshot(key);
+      return s.status === "ready" ? s.data : s.progress;
+    }
+  );
+  const entry = resourceCache.getSnapshot(key);
+  if (entry.status === "ready") return [entry.data, 1];
+  const defaultVal = typeof cacheKey.schema.default === "function" ? cacheKey.schema.default() : cacheKey.schema.default;
+  return [defaultVal, entry.progress];
+}
 function createNeoscopeRenderer(render, createStore2, opts) {
-  const renderWithStore = (store) => /* @__PURE__ */ jsxRuntimeExports.jsx(NeoscopeWidgetContainer, { store, opts, children: render() });
+  const renderWithStore = (store, transport = {}) => /* @__PURE__ */ jsxRuntimeExports.jsx(NeoscopeWidgetContainer, { store, transport, opts, children: render() });
   return {
     anywidget: () => createAnywidgetRenderer(renderWithStore, createStore2),
     streamlit: () => createStreamlitRenderer(renderWithStore, createStore2)
   }["streamlit"]();
 }
-function NeoscopeWidgetContainer({ store, opts, children }) {
+function NeoscopeWidgetContainer({ store, transport, opts, children }) {
   let style = {};
   let className = "neoscope-widget";
   if (opts?.maximizableHeight) className += " maximizable-height";
@@ -14836,7 +15000,7 @@ function NeoscopeWidgetContainer({ store, opts, children }) {
     );
     style["--widget-height"] = `${height}px`;
   }
-  return /* @__PURE__ */ jsxRuntimeExports.jsx(NeoscopeStoreContext.Provider, { value: store, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className, style, children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsx(NeoscopeStoreContext.Provider, { value: { store, transport }, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className, style, children: [
     children,
     resizeHandle
   ] }) });
@@ -15031,7 +15195,7 @@ const _Rect = class _Rect {
     return this.width >= 0 && this.height >= 0;
   }
   isEmpty() {
-    return this.width <= 0 || this.height <= 0 || isNaN(this.width) || isNaN(this.height);
+    return this.width < 0 || this.height < 0 || isNaN(this.width) || isNaN(this.height);
   }
   translate(f) {
     return new _Rect(this.topLeft.add(f), this.bottomRight.add(f));
@@ -16016,14 +16180,14 @@ function useSceneMouseEventListener(zoomController, userEvents, onCursorChange) 
       onMouseMove: (ev, ctrls) => {
         if (ctrls.panning && ctrls.lastEvent) ctrls.pan(ev.movementView.neg(), false, "view");
         else {
-          onCursorChange?.(ev.cursor.floor());
+          onCursorChange?.(ev.cursor);
           userEvents?.onMouseMove?.(ev, ctrls);
         }
       },
       onMouseUp: (ev, ctrls) => {
         if (ctrls.panning && ev.button === ctrls.initialEvent?.button) {
           ctrls.endPan();
-          onCursorChange?.(ev.cursor.floor());
+          onCursorChange?.(ev.cursor);
         } else userEvents?.onMouseUp?.(ev, ctrls);
       },
       onClick: (ev, ctrls) => {
@@ -16033,7 +16197,7 @@ function useSceneMouseEventListener(zoomController, userEvents, onCursorChange) 
       },
       onMouseEnter: (ev, ctrls) => {
         userEvents?.onMouseEnter?.(ev, ctrls);
-        onCursorChange?.(ev.cursor.floor());
+        onCursorChange?.(ev.cursor);
       },
       onMouseLeave: (ev, ctrls) => {
         if (ctrls.panning) ctrls.endPan();
@@ -16203,14 +16367,12 @@ function createSceneWheelEvent(ev, zoomAreaState) {
   };
 }
 function parseImageString(imageString) {
-  if (typeof imageString === "object" && "height" in imageString && "width" in imageString && "data" in imageString) {
+  if (typeof imageString === "object" && "height" in imageString && "width" in imageString && "data" in imageString)
     return imageString;
-  } else if (imageString instanceof DataView) {
-    const decoder = new TextDecoder();
-    imageString = decoder.decode(imageString);
-  } else if (typeof imageString !== "string") {
+  else if (imageString instanceof Uint8Array) imageString = new TextDecoder().decode(imageString);
+  else if (typeof imageString !== "string") {
     console.error("Invalid imageString type:", typeof imageString, imageString);
-    throw new Error("Invalid imageString type. Expected string or DataView.");
+    throw new Error("Invalid imageString type. Expected string or Uint8Array.");
   }
   const headerIndex = imageString.indexOf("|");
   const header = imageString.slice(0, headerIndex);
@@ -16731,12 +16893,12 @@ function CursorOverlay(props) {
   return /* @__PURE__ */ jsxRuntimeExports.jsx(jsxRuntimeExports.Fragment, { children: /* @__PURE__ */ jsxRuntimeExports.jsx("svg", { style: svgStyle, children: cursor }) });
 }
 function createInstanciatedStore(storeName, initializer) {
-  const globalObj = globalThis;
+  const globalObj2 = globalThis;
   const STORE_KEY = /* @__PURE__ */ Symbol.for("neoscope.shared_stores." + storeName);
-  if (!globalObj[STORE_KEY]) {
-    globalObj[STORE_KEY] = {};
+  if (!globalObj2[STORE_KEY]) {
+    globalObj2[STORE_KEY] = {};
   }
-  const stores = globalObj[STORE_KEY];
+  const stores = globalObj2[STORE_KEY];
   const getVanillaStore = (instance) => {
     let store = stores[instance];
     if (!store) {
@@ -16753,8 +16915,18 @@ function createInstanciatedStore(storeName, initializer) {
   useInstanciatedStore.getState = (instance) => getVanillaStore(instance).getState();
   return useInstanciatedStore;
 }
+function fieldRect(defaultValue = () => new Rect(new Point(0, 0), new Point(0, 0))) {
+  return field(defaultValue, {
+    serialize: (rect) => rect?.toTuple() || null,
+    deserialize: (tuple) => {
+      if (tuple == null) return typeof defaultValue === "function" ? defaultValue() : defaultValue;
+      return new Rect(new Point(tuple[0][0], tuple[0][1]), new Point(tuple[1][0], tuple[1][1]));
+    }
+  });
+}
 const Model = {
-  image: field({ width: 0, height: 0, data: "" }, { deserialize: (bytes) => parseImageString(bytes) })
+  image: cachedField({ width: 0, height: 0, data: "" }, { deserialize: (bytes) => parseImageString(bytes) }),
+  domain: fieldRect(() => new Rect(new Point(0, 0), new Point(1, 1)))
 };
 const [createImageViewerStore, useImageViewerStore] = createNeoscopeStore()(Model);
 const useCursorStore = createInstanciatedStore("ImageViewer.cursor", (set) => ({
@@ -16762,9 +16934,8 @@ const useCursorStore = createInstanciatedStore("ImageViewer.cursor", (set) => ({
   setCursorPos: (pos) => set({ cursorPos: pos })
 }));
 const ImageViewer = () => {
-  const { image, onClick } = useImageViewerStore();
-  const { height, width, data } = image;
-  const domain = new Rect(new Point(height, width));
+  const { image, onClick, domain } = useImageViewerStore();
+  const [{ data }, loading] = useCache(image);
   const cursorInstance = 0;
   const [zoomState, zoomController, ref] = useZoomTransform(domain, 50);
   useSceneMouseEventListener(
@@ -16807,13 +16978,17 @@ const ImageViewer = () => {
             className: "ImageViewportContainer",
             style: { gridRow: 2, gridColumn: 2, cursor: "crosshair" },
             children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "ImageViewport", children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: sceneTransform, children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "ImageViewport", children: /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: sceneTransform, children: loading >= 1 ? /* @__PURE__ */ jsxRuntimeExports.jsx(
                 "img",
                 {
                   src: data,
                   style: { width: "100%", height: "100%", imageRendering: pixelSize < 7 ? "auto" : "pixelated" }
                 }
-              ) }) }),
+              ) : /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "ImageLoadingOverlay", children: [
+                "Loading ",
+                loading * 100,
+                "%..."
+              ] }) }) }),
               /* @__PURE__ */ jsxRuntimeExports.jsx(
                 CursorOverlay,
                 {
@@ -16839,7 +17014,7 @@ function HorizontalRuler({ thickness, zoomController, cursorInstance, style }) {
     {
       orientation: "horizontal",
       center: () => zoomController.state.center.x,
-      cursorPos: () => useCursorStore(cursorInstance, (state) => state.cursorPos?.x || null),
+      cursorPos: () => useCursorStore(cursorInstance, (state) => state.cursorPos ? Math.round(state.cursorPos.x) : null),
       onPanCenter: (delta) => zoomController.panHorizontallyBy(delta),
       onSetCenter: (x) => zoomController.setCenterX(x),
       axisInterval: { start: zoomController.state.sceneDomain.left, end: zoomController.state.sceneDomain.right },
@@ -16855,7 +17030,7 @@ function VerticalRuler({ thickness, zoomController, cursorInstance, style }) {
     {
       orientation: "vertical",
       center: () => zoomController.state.center.y,
-      cursorPos: () => useCursorStore(cursorInstance, (state) => state.cursorPos?.y || null),
+      cursorPos: () => useCursorStore(cursorInstance, (state) => state.cursorPos ? Math.round(state.cursorPos.y) : null),
       onPanCenter: (delta) => zoomController.panVerticallyBy(delta),
       onSetCenter: (y) => zoomController.setCenterY(y),
       axisInterval: { start: zoomController.state.sceneDomain.top, end: zoomController.state.sceneDomain.bottom },
