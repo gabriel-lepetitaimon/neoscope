@@ -31,7 +31,8 @@ interface CacheEntry {
 
 class GlobalResourceCache {
   private entries = new Map<string, CacheEntry>();
-  private gracePeriodMs = 5000;
+  private gracePeriodMs = 5_000;
+  private preloadGracePeriodMs = 600_000; // 10 minutes
 
   private getOrCreate(key: string): CacheEntry {
     let entry = this.entries.get(key);
@@ -83,6 +84,10 @@ class GlobalResourceCache {
     const entry = this.getOrCreate(key);
     if (schema.deserialize && !entry.deserialize) {
       entry.deserialize = schema.deserialize;
+      // Deserialize immediately if the buffer finished preloading before useCache was called
+      if (entry.status === "ready" && entry.data instanceof Uint8Array) {
+        entry.data = entry.deserialize(entry.data);
+      }
     }
 
     if (entry.status === "loading" || entry.status === "ready") return;
@@ -99,13 +104,26 @@ class GlobalResourceCache {
     }
   }
 
-  /** Assemble incoming binary chunks and deserialize once complete. */
+  /** Assemble incoming binary chunks (either on-demand via fetchRsc or pushed via preload). */
   onChunkReceived(
     meta: { key: string; index: number; totalChunks: number; totalBytes: number; offset: number },
     binaryChunk: DataView,
   ): void {
-    const entry = this.entries.get(meta.key);
-    if (!entry) return;
+    const entry = this.getOrCreate(meta.key);
+
+    // Handle chunks pushed via preload before any component called ensureFetched
+    if (entry.status === "idle") {
+      entry.status = "loading";
+      entry.progress = 0;
+      entry.receivedBytes = 0;
+      if (entry.refCount === 0 && !entry.evictTimer) {
+        entry.evictTimer = setTimeout(() => {
+          if (entry.refCount === 0) {
+            this.entries.delete(meta.key);
+          }
+        }, this.preloadGracePeriodMs);
+      }
+    }
 
     if (!entry.buffer) {
       entry.buffer = new Uint8Array(meta.totalBytes);
@@ -114,12 +132,12 @@ class GlobalResourceCache {
     const chunkBytes = new Uint8Array(binaryChunk.buffer, binaryChunk.byteOffset, binaryChunk.byteLength);
     entry.buffer.set(chunkBytes, meta.offset);
     entry.receivedBytes += chunkBytes.byteLength;
-    entry.progress = meta.totalBytes === 0 ? 1 : Math.round(entry.receivedBytes / meta.totalBytes);
+    entry.progress = meta.totalBytes === 0 ? 100 : Math.round((entry.receivedBytes / meta.totalBytes) * 100);
 
     if (entry.receivedBytes >= meta.totalBytes) {
       entry.data = entry.deserialize ? entry.deserialize(entry.buffer) : entry.buffer;
       entry.status = "ready";
-      entry.progress = 1;
+      entry.progress = 100;
       delete entry.buffer;
     }
 

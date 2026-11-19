@@ -68,6 +68,7 @@ export function useCache<S extends CachedFieldDef<any>>(
     return [entry.data, 1];
   }
 
+  console.log("useCache: entry not ready, returning default value", key, entry);
   const defaultVal =
     typeof cacheKey.schema.default === "function" ? (cacheKey.schema.default as () => any)() : cacheKey.schema.default;
 

@@ -1,17 +1,17 @@
 from __future__ import annotations
 
+import types
 import uuid
 import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Annotated, Any, TypeVar
+from typing import Annotated, Any, TypeAliasType, Union, get_args, get_origin
 
 import pydantic
 from pydantic import GetCoreSchemaHandler
-from pydantic_core import CoreSchema, SchemaSerializer, core_schema
+from pydantic_core import CoreSchema, core_schema
 
 RSC_PREFIX = "rsc::"
-# T = TypeVar("T")
 
 
 @dataclass(frozen=True)
@@ -21,7 +21,9 @@ class ResourceEntry:
 
 
 class ResourceManager:
-    """Application-wide singleton managing heavy binary resources with identity deduplication and ref-counting."""
+    """Application-wide singleton managing heavy binary resources with identity deduplication,
+    reference counting, and preload dispatch.
+    """
 
     _instance: ResourceManager | None = None
 
@@ -30,6 +32,8 @@ class ResourceManager:
         self._ref_counts: dict[str, int] = {}
         # Maps id(obj) -> (weakref_to_obj, resource_key) for O(1) identity deduplication
         self._obj_index: dict[int, tuple[weakref.ref[Any], str]] = {}
+        # Preload subscribers: list of (weakref_to_root_model, callback(key))
+        self._preload_listeners: list[tuple[weakref.ref[Any], Callable[[str], None]]] = []
 
     @classmethod
     def get(cls) -> ResourceManager:
@@ -37,8 +41,26 @@ class ResourceManager:
             cls._instance = cls()
         return cls._instance
 
-    def register[T](self, obj: T, serializer: Callable[[T], bytes]) -> ResourceHandle:
-        """Register an object in the cache, deduplicating by object identity (`is`)."""
+    def on_preload(self, model: Any, callback: Callable[[str], None]) -> None:
+        """Subscribe a widget callback to preload events triggered on `model` or any of its descendants."""
+        model_ref = weakref.ref(model, lambda _r: self._cleanup_dead_listeners())
+        self._preload_listeners.append((model_ref, callback))
+
+    def _cleanup_dead_listeners(self) -> None:
+        self._preload_listeners = [(ref, cb) for ref, cb in self._preload_listeners if ref() is not None]
+
+    def _dispatch_preload(self, owner: Any, key: str) -> None:
+        """Notify widgets bound to the root model of `owner` to start streaming `key`."""
+        root = owner.root_parent() if hasattr(owner, "root_parent") else owner
+        self._cleanup_dead_listeners()
+        for model_ref, cb in self._preload_listeners:
+            target = model_ref()
+            if target is root:
+                cb(key)
+                break  # Only notify the first matching root model
+
+    def _get_or_create[U](self, obj: U, serializer: Callable[[U], bytes]) -> tuple[ResourceHandle, bool]:
+        """Internal helper returning `(handle, is_new)` with object identity (`is`) deduplication."""
         obj_id = id(obj)
         indexed = self._obj_index.get(obj_id)
 
@@ -46,7 +68,7 @@ class ResourceManager:
             ref, existing_key = indexed
             if ref() is obj and existing_key in self._store:
                 self._ref_counts[existing_key] = self._ref_counts.get(existing_key, 0) + 1
-                return ResourceHandle(key=existing_key, manager=self)
+                return ResourceHandle(key=existing_key, manager=self), False
 
         key = f"{RSC_PREFIX}{uuid.uuid4().hex}"
         raw_bytes = serializer(obj)
@@ -61,7 +83,19 @@ class ResourceManager:
         except TypeError:
             pass
 
-        return ResourceHandle(key=key, manager=self)
+        return ResourceHandle(key=key, manager=self), True
+
+    def register[U](self, obj: U, serializer: Callable[[U], bytes]) -> ResourceHandle:
+        """Register an object in the cache, deduplicating by object identity (`is`)."""
+        handle, _ = self._get_or_create(obj, serializer)
+        return handle
+
+    def preload[U](self, obj: U, owner: Any, serializer: Callable[[U], bytes]) -> ResourceHandle:
+        """Register an object for preloading and notify bound widgets only if it is newly added."""
+        handle, is_new = self._get_or_create(obj, serializer)
+        if is_new and owner is not None:
+            self._dispatch_preload(owner, handle.key)
+        return handle
 
     def acquire(self, key: str) -> ResourceHandle | None:
         """Increment reference count for an existing key (e.g., during an async transfer)."""
@@ -116,18 +150,21 @@ class _CachedResourceMarker:
         inner_schema = handler(source_type)
         inner_adapter: pydantic.TypeAdapter[Any] | None = None
 
-        def _to_bytes(typed_val: Any) -> bytes:
+        def _get_adapter() -> pydantic.TypeAdapter[Any]:
             nonlocal inner_adapter
             if inner_adapter is None:
                 # Built lazily after model construction so all TypeAliasType definitions are resolved
                 inner_adapter = pydantic.TypeAdapter(source_type)
+            return inner_adapter
 
-            serialized = inner_adapter.dump_python(typed_val)
+        def _to_bytes(typed_val: Any) -> bytes:
+            adapter = _get_adapter()
+            serialized = adapter.dump_python(typed_val)
             if isinstance(serialized, bytes):
                 return serialized
             if isinstance(serialized, str):
                 return serialized.encode("utf-8")
-            return inner_adapter.dump_json(typed_val)
+            return adapter.dump_json(typed_val)
 
         def _validate(val: Any, validator: core_schema.ValidatorFunctionWrapHandler) -> _CachedValue | None:
             if val is None:
@@ -143,6 +180,17 @@ class _CachedResourceMarker:
                 return None
             return wrapper.key
 
+        def _preload(raw_val: Any, owner: Any) -> _CachedValue | None:
+            if raw_val is None:
+                return None
+            if isinstance(raw_val, _CachedValue):
+                return raw_val
+            typed_val = _get_adapter().validate_python(raw_val)
+            handle = ResourceManager.get().preload(typed_val, owner, _to_bytes)
+            return _CachedValue(typed_val, handle)
+
+        self._preload = _preload
+
         return core_schema.no_info_wrap_validator_function(
             _validate,
             inner_schema,
@@ -154,7 +202,38 @@ class _CachedResourceMarker:
         )
 
 
-# Native PEP 695 generic type alias:
-# - Pylance / mypy / Pyright treat `CachedResource[T]` strictly as `T` (full autocomplete on `self.image.shape`)
-# - Pydantic v2 inspects `_CachedResourceMarker` at schema generation time
 type CachedResource[T] = Annotated[T, _CachedResourceMarker()]
+
+
+def to_cached_annotation(field_info: pydantic.fields.FieldInfo) -> _CachedResourceMarker | None:
+    """Extract the _CachedResourceMarker from a Pydantic FieldInfo, unwrapping TypeAliasType, Annotated, and Union."""
+    marker = next((m for m in field_info.metadata if isinstance(m, _CachedResourceMarker)), None)
+    if marker is not None:
+        return marker
+
+    def _find_in_type(tp: Any) -> _CachedResourceMarker | None:
+        if isinstance(tp, _CachedResourceMarker):
+            return tp
+        if isinstance(tp, TypeAliasType):
+            return _find_in_type(tp.__value__)
+
+        origin = get_origin(tp)
+        # Parameterized PEP 695 generic alias (e.g., CachedResource[ImageField]) has a TypeAliasType as origin
+        if isinstance(origin, TypeAliasType):
+            res = _find_in_type(origin.__value__)
+            if res is not None:
+                return res
+            return next((res for arg in get_args(tp) if (res := _find_in_type(arg)) is not None), None)
+
+        if origin is Annotated:
+            for meta in get_args(tp)[1:]:
+                if isinstance(meta, _CachedResourceMarker):
+                    return meta
+            return _find_in_type(get_args(tp)[0])
+
+        if origin in (Union, types.UnionType):
+            return next((res for arg in get_args(tp) if (res := _find_in_type(arg)) is not None), None)
+
+        return None
+
+    return _find_in_type(field_info.annotation)

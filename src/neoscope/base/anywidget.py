@@ -32,6 +32,17 @@ class NeoscopeAnyWidget[MODEL: BaseWidgetModel](anywidget.AnyWidget):
         self.on_msg(self.on_msg_received)
         model.on_change(self.on_python_model_change, silenceable=True)
 
+        weak_self = weakref.ref(self)
+        ResourceManager.get().on_preload(
+            model,
+            lambda key: self._schedule_stream(key) if (self := weak_self()) is not None else None,
+        )
+
+    def _schedule_stream(self, key: str) -> None:
+        task = asyncio.create_task(self._stream_resource(key))
+        self._active_transfers.add(task)
+        task.add_done_callback(self._active_transfers.discard)
+
     def on_python_model_change(self, field: str, value: Any) -> None:
         model = self._model()
         if model is None or model._silence_change_notifications:
@@ -51,9 +62,7 @@ class NeoscopeAnyWidget[MODEL: BaseWidgetModel](anywidget.AnyWidget):
 
         # 0. Asynchronous heavy resource fetch request
         if (fetch_key := msg.get("fetchRsc")) is not None and isinstance(fetch_key, str):
-            task = asyncio.create_task(self._stream_resource(fetch_key))
-            self._active_transfers.add(task)
-            task.add_done_callback(self._active_transfers.discard)
+            self._schedule_stream(fetch_key)
             return
 
         # 1. UI Event messages (e.g., click)

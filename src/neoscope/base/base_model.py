@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import functools
 import types
+import weakref
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from typing import Annotated, Any, Union, get_args, get_origin
@@ -9,7 +10,7 @@ from typing import Annotated, Any, Union, get_args, get_origin
 import pydantic
 
 from ..utils import ContextFlag
-from .resources import _CachedValue
+from .resources import ResourceHandle, _CachedValue, to_cached_annotation
 
 _DELETED = {"__deleted__": True}
 
@@ -26,9 +27,19 @@ class BaseModel(pydantic.BaseModel):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self._watchers: list[tuple[str, bool, Any]] = []
+        self._parent_ref: weakref.ref[BaseModel] | None = None
+        self._preloaded_handles: dict[str, list[ResourceHandle]] = {}
         self._silence_change_notifications = ContextFlag()
         for field_name in self.model_all_fields():
             self._bind_field_watcher(field_name, getattr(self, field_name))
+
+    def _set_parent(self, parent: BaseModel) -> None:
+        self._parent_ref = weakref.ref(parent)
+
+    def root_parent(self) -> BaseModel:
+        """Recursively resolve and return the top-level root model."""
+        parent = self._parent_ref() if self._parent_ref is not None else None
+        return parent.root_parent() if parent is not None else self
 
     def __getattribute__(self, name: str) -> Any:
         val = super().__getattribute__(name)
@@ -42,7 +53,7 @@ class BaseModel(pydantic.BaseModel):
         """Check if a type (potentially Annotated or Union) inherits from BaseModel."""
         origin = get_origin(tp)
         if origin is Annotated:
-            return cls._is_subclass(get_args(tp)[0])
+            return cls._is_subclass(get_args(tp))
         if origin in (Union, types.UnionType):
             return any(cls._is_subclass(arg) for arg in get_args(tp))
         return isinstance(tp, type) and issubclass(tp, BaseModel)
@@ -73,10 +84,10 @@ class BaseModel(pydantic.BaseModel):
     def _bind_field_watcher(self, field_name: str, value: Any) -> None:
         """Bind a watcher to a field if the value is a BaseModel or a dict of BaseModels."""
         if isinstance(value, BaseModel):
+            value._set_parent(self)
             value.on_change(self._notify_watchers, prefix=f"{field_name}.", silenceable=False)
         elif isinstance(value, dict) and not isinstance(value, _WatchedDict):
             adapter = type(self)._get_watched_dict_adapter(field_name)
-            # Only dictionaries whose value type inherits from BaseModel are wrapped
             if adapter is not None:
                 watched = _WatchedDict(
                     value,
@@ -85,9 +96,28 @@ class BaseModel(pydantic.BaseModel):
                     ),
                     on_delete=lambda sub_key, f=field_name: self._notify_watchers(f"{f}.{sub_key}", _DELETED),
                     value_adapter=adapter,
+                    parent_model=self,
                 )
-                # Store the watched dict directly in __dict__ to bypass Pydantic's validate_assignment
                 self.__dict__[field_name] = watched  # type: ignore
+
+    def preload(self, field_name: str, obj: Any) -> str | None:
+        if obj is None:
+            return None
+
+        field_info = type(self).model_fields.get(field_name)
+        if field_info is None:
+            raise AttributeError(f"'{type(self).__name__}' has no field '{field_name}'")
+
+        cached_ann = to_cached_annotation(field_info)
+        if cached_ann is None or not hasattr(cached_ann, "_preload"):
+            raise TypeError(f"Field '{field_name}' is not annotated with CachedResource")
+
+        cached_val: _CachedValue | None = cached_ann._preload(obj, owner=self)
+        if cached_val is None:
+            return None
+
+        self._preloaded_handles.setdefault(field_name, []).append(cached_val.handle)
+        return cached_val.key
 
     def on_change(self, callback: Callable[[str, Any], None], prefix: str = "", silenceable: bool = False) -> None:
         """Add a watcher callback that will be called when the model changes."""
@@ -115,6 +145,9 @@ class BaseModel(pydantic.BaseModel):
             old_value = getattr(self, name, None)
             super().__setattr__(name, value)
             new_value = getattr(self, name)
+
+            # Release any previously preloaded handles for this field now that a value has been assigned
+            self._preloaded_handles.pop(name, None)
 
             self._bind_field_watcher(name, new_value)
             if old_value is not new_value:
@@ -186,11 +219,13 @@ class _WatchedDict(dict):
         on_mutate: Callable[[str, Any], None],
         on_delete: Callable[[str], None],
         value_adapter: pydantic.TypeAdapter[Any] | None = None,
+        parent_model: BaseModel | None = None,
     ):
         super().__init__()
         self._on_mutate = on_mutate
         self._on_delete = on_delete
         self._value_adapter = value_adapter
+        self._parent_ref = weakref.ref(parent_model) if parent_model is not None else None
         for k, v in initial.items():
             super().__setitem__(k, self._wrap_item(k, v))
 
@@ -201,6 +236,8 @@ class _WatchedDict(dict):
 
     def _wrap_item(self, key: str, value: Any) -> Any:
         if isinstance(value, BaseModel):
+            if self._parent_ref is not None and (parent := self._parent_ref()) is not None:
+                value._set_parent(parent)
             value.on_change(self._on_mutate, prefix=f"{key}.", silenceable=False)
         return value
 

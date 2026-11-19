@@ -14618,7 +14618,9 @@ class GlobalResourceCache {
   constructor() {
     this.entries = /* @__PURE__ */ new Map();
     this.gracePeriodMs = 5e3;
+    this.preloadGracePeriodMs = 6e5;
   }
+  // 10 minutes
   getOrCreate(key) {
     let entry = this.entries.get(key);
     if (!entry) {
@@ -14664,6 +14666,9 @@ class GlobalResourceCache {
     const entry = this.getOrCreate(key);
     if (schema.deserialize && !entry.deserialize) {
       entry.deserialize = schema.deserialize;
+      if (entry.status === "ready" && entry.data instanceof Uint8Array) {
+        entry.data = entry.deserialize(entry.data);
+      }
     }
     if (entry.status === "loading" || entry.status === "ready") return;
     entry.status = "loading";
@@ -14676,21 +14681,32 @@ class GlobalResourceCache {
       console.warn(`[Neoscope] No resource fetcher attached in transport context for "${key}".`);
     }
   }
-  /** Assemble incoming binary chunks and deserialize once complete. */
+  /** Assemble incoming binary chunks (either on-demand via fetchRsc or pushed via preload). */
   onChunkReceived(meta, binaryChunk) {
-    const entry = this.entries.get(meta.key);
-    if (!entry) return;
+    const entry = this.getOrCreate(meta.key);
+    if (entry.status === "idle") {
+      entry.status = "loading";
+      entry.progress = 0;
+      entry.receivedBytes = 0;
+      if (entry.refCount === 0 && !entry.evictTimer) {
+        entry.evictTimer = setTimeout(() => {
+          if (entry.refCount === 0) {
+            this.entries.delete(meta.key);
+          }
+        }, this.preloadGracePeriodMs);
+      }
+    }
     if (!entry.buffer) {
       entry.buffer = new Uint8Array(meta.totalBytes);
     }
     const chunkBytes = new Uint8Array(binaryChunk.buffer, binaryChunk.byteOffset, binaryChunk.byteLength);
     entry.buffer.set(chunkBytes, meta.offset);
     entry.receivedBytes += chunkBytes.byteLength;
-    entry.progress = meta.totalBytes === 0 ? 1 : Math.round(entry.receivedBytes / meta.totalBytes);
+    entry.progress = meta.totalBytes === 0 ? 100 : Math.round(entry.receivedBytes / meta.totalBytes * 100);
     if (entry.receivedBytes >= meta.totalBytes) {
       entry.data = entry.deserialize ? entry.deserialize(entry.buffer) : entry.buffer;
       entry.status = "ready";
-      entry.progress = 1;
+      entry.progress = 100;
       delete entry.buffer;
     }
     this.notify(entry);
@@ -14955,6 +14971,7 @@ function useCache(cacheKey) {
   if (entry.status === "ready") {
     return [entry.data, 1];
   }
+  console.log("useCache: entry not ready, returning default value", key, entry);
   const defaultVal = typeof cacheKey.schema.default === "function" ? cacheKey.schema.default() : cacheKey.schema.default;
   return [defaultVal, typeof snapshotValue === "number" ? snapshotValue : 0];
 }
