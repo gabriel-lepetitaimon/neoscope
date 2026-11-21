@@ -249,13 +249,13 @@ function requireReact_production() {
   }
   var reportGlobalError = "function" === typeof reportError ? reportError : function(error) {
     if ("object" === typeof window && "function" === typeof window.ErrorEvent) {
-      var event = new window.ErrorEvent("error", {
+      var event2 = new window.ErrorEvent("error", {
         bubbles: true,
         cancelable: true,
         message: "object" === typeof error && null !== error && "string" === typeof error.message ? String(error.message) : String(error),
         error
       });
-      if (!window.dispatchEvent(event)) return;
+      if (!window.dispatchEvent(event2)) return;
     } else if ("object" === typeof process && "function" === typeof process.emit) {
       process.emit("uncaughtException", error);
       return;
@@ -2259,12 +2259,12 @@ function requireReactDomClient_production() {
     assign(SyntheticBaseEvent.prototype, {
       preventDefault: function() {
         this.defaultPrevented = true;
-        var event = this.nativeEvent;
-        event && (event.preventDefault ? event.preventDefault() : "unknown" !== typeof event.returnValue && (event.returnValue = false), this.isDefaultPrevented = functionThatReturnsTrue);
+        var event2 = this.nativeEvent;
+        event2 && (event2.preventDefault ? event2.preventDefault() : "unknown" !== typeof event2.returnValue && (event2.returnValue = false), this.isDefaultPrevented = functionThatReturnsTrue);
       },
       stopPropagation: function() {
-        var event = this.nativeEvent;
-        event && (event.stopPropagation ? event.stopPropagation() : "unknown" !== typeof event.cancelBubble && (event.cancelBubble = true), this.isPropagationStopped = functionThatReturnsTrue);
+        var event2 = this.nativeEvent;
+        event2 && (event2.stopPropagation ? event2.stopPropagation() : "unknown" !== typeof event2.cancelBubble && (event2.cancelBubble = true), this.isPropagationStopped = functionThatReturnsTrue);
       },
       persist: function() {
       },
@@ -2276,8 +2276,8 @@ function requireReactDomClient_production() {
     eventPhase: 0,
     bubbles: 0,
     cancelable: 0,
-    timeStamp: function(event) {
-      return event.timeStamp || Date.now();
+    timeStamp: function(event2) {
+      return event2.timeStamp || Date.now();
     },
     defaultPrevented: 0,
     isTrusted: 0
@@ -2295,24 +2295,24 @@ function requireReactDomClient_production() {
     getModifierState: getEventModifierState,
     button: 0,
     buttons: 0,
-    relatedTarget: function(event) {
-      return void 0 === event.relatedTarget ? event.fromElement === event.srcElement ? event.toElement : event.fromElement : event.relatedTarget;
+    relatedTarget: function(event2) {
+      return void 0 === event2.relatedTarget ? event2.fromElement === event2.srcElement ? event2.toElement : event2.fromElement : event2.relatedTarget;
     },
-    movementX: function(event) {
-      if ("movementX" in event) return event.movementX;
-      event !== lastMouseEvent && (lastMouseEvent && "mousemove" === event.type ? (lastMovementX = event.screenX - lastMouseEvent.screenX, lastMovementY = event.screenY - lastMouseEvent.screenY) : lastMovementY = lastMovementX = 0, lastMouseEvent = event);
+    movementX: function(event2) {
+      if ("movementX" in event2) return event2.movementX;
+      event2 !== lastMouseEvent && (lastMouseEvent && "mousemove" === event2.type ? (lastMovementX = event2.screenX - lastMouseEvent.screenX, lastMovementY = event2.screenY - lastMouseEvent.screenY) : lastMovementY = lastMovementX = 0, lastMouseEvent = event2);
       return lastMovementX;
     },
-    movementY: function(event) {
-      return "movementY" in event ? event.movementY : lastMovementY;
+    movementY: function(event2) {
+      return "movementY" in event2 ? event2.movementY : lastMovementY;
     }
   }), SyntheticMouseEvent = createSyntheticEvent(MouseEventInterface), DragEventInterface = assign({}, MouseEventInterface, { dataTransfer: 0 }), SyntheticDragEvent = createSyntheticEvent(DragEventInterface), FocusEventInterface = assign({}, UIEventInterface, { relatedTarget: 0 }), SyntheticFocusEvent = createSyntheticEvent(FocusEventInterface), AnimationEventInterface = assign({}, EventInterface, {
     animationName: 0,
     elapsedTime: 0,
     pseudoElement: 0
   }), SyntheticAnimationEvent = createSyntheticEvent(AnimationEventInterface), ClipboardEventInterface = assign({}, EventInterface, {
-    clipboardData: function(event) {
-      return "clipboardData" in event ? event.clipboardData : window.clipboardData;
+    clipboardData: function(event2) {
+      return "clipboardData" in event2 ? event2.clipboardData : window.clipboardData;
     }
   }), SyntheticClipboardEvent = createSyntheticEvent(ClipboardEventInterface), CompositionEventInterface = assign({}, EventInterface, { data: 0 }), SyntheticCompositionEvent = createSyntheticEvent(CompositionEventInterface), normalizeKey = {
     Esc: "Escape",
@@ -2394,14 +2394,14 @@ function requireReactDomClient_production() {
     repeat: 0,
     locale: 0,
     getModifierState: getEventModifierState,
-    charCode: function(event) {
-      return "keypress" === event.type ? getEventCharCode(event) : 0;
+    charCode: function(event2) {
+      return "keypress" === event2.type ? getEventCharCode(event2) : 0;
     },
-    keyCode: function(event) {
-      return "keydown" === event.type || "keyup" === event.type ? event.keyCode : 0;
+    keyCode: function(event2) {
+      return "keydown" === event2.type || "keyup" === event2.type ? event2.keyCode : 0;
     },
-    which: function(event) {
-      return "keypress" === event.type ? getEventCharCode(event) : "keydown" === event.type || "keyup" === event.type ? event.keyCode : 0;
+    which: function(event2) {
+      return "keypress" === event2.type ? getEventCharCode(event2) : "keydown" === event2.type || "keyup" === event2.type ? event2.keyCode : 0;
     }
   }), SyntheticKeyboardEvent = createSyntheticEvent(KeyboardEventInterface), PointerEventInterface = assign({}, MouseEventInterface, {
     pointerId: 0,
@@ -2428,11 +2428,11 @@ function requireReactDomClient_production() {
     elapsedTime: 0,
     pseudoElement: 0
   }), SyntheticTransitionEvent = createSyntheticEvent(TransitionEventInterface), WheelEventInterface = assign({}, MouseEventInterface, {
-    deltaX: function(event) {
-      return "deltaX" in event ? event.deltaX : "wheelDeltaX" in event ? -event.wheelDeltaX : 0;
+    deltaX: function(event2) {
+      return "deltaX" in event2 ? event2.deltaX : "wheelDeltaX" in event2 ? -event2.wheelDeltaX : 0;
     },
-    deltaY: function(event) {
-      return "deltaY" in event ? event.deltaY : "wheelDeltaY" in event ? -event.wheelDeltaY : "wheelDelta" in event ? -event.wheelDelta : 0;
+    deltaY: function(event2) {
+      return "deltaY" in event2 ? event2.deltaY : "wheelDeltaY" in event2 ? -event2.wheelDeltaY : "wheelDelta" in event2 ? -event2.wheelDelta : 0;
     },
     deltaZ: 0,
     deltaMode: 0
@@ -2735,13 +2735,13 @@ function requireReactDomClient_production() {
   }
   var reportGlobalError = "function" === typeof reportError ? reportError : function(error) {
     if ("object" === typeof window && "function" === typeof window.ErrorEvent) {
-      var event = new window.ErrorEvent("error", {
+      var event2 = new window.ErrorEvent("error", {
         bubbles: true,
         cancelable: true,
         message: "object" === typeof error && null !== error && "string" === typeof error.message ? String(error.message) : String(error),
         error
       });
-      if (!window.dispatchEvent(event)) return;
+      if (!window.dispatchEvent(event2)) return;
     } else if ("object" === typeof process && "function" === typeof process.emit) {
       process.emit("uncaughtException", error);
       return;
@@ -10619,7 +10619,7 @@ function requireReactDomClient_production() {
         (nativeEventTarget[internalPropsKey] || null).action
       ), submitter = nativeEvent.submitter;
       submitter && (domEventName = (domEventName = submitter[internalPropsKey] || null) ? coerceFormActionProp(domEventName.formAction) : submitter.getAttribute("formAction"), null !== domEventName && (action = domEventName, submitter = null));
-      var event = new SyntheticEvent(
+      var event2 = new SyntheticEvent(
         "action",
         "action",
         null,
@@ -10627,7 +10627,7 @@ function requireReactDomClient_production() {
         nativeEventTarget
       );
       dispatchQueue.push({
-        event,
+        event: event2,
         listeners: [
           {
             instance: null,
@@ -10648,7 +10648,7 @@ function requireReactDomClient_production() {
                   );
                 }
               } else
-                "function" === typeof action && (event.preventDefault(), formData = new FormData(nativeEventTarget, submitter), startHostTransition(
+                "function" === typeof action && (event2.preventDefault(), formData = new FormData(nativeEventTarget, submitter), startHostTransition(
                   maybeTargetInst,
                   {
                     pending: true,
@@ -10723,7 +10723,7 @@ function requireReactDomClient_production() {
   function processDispatchQueue(dispatchQueue, eventSystemFlags) {
     eventSystemFlags = 0 !== (eventSystemFlags & 4);
     for (var i = 0; i < dispatchQueue.length; i++) {
-      var _dispatchQueue$i = dispatchQueue[i], event = _dispatchQueue$i.event;
+      var _dispatchQueue$i = dispatchQueue[i], event2 = _dispatchQueue$i.event;
       _dispatchQueue$i = _dispatchQueue$i.listeners;
       a: {
         var previousInstance = void 0;
@@ -10731,16 +10731,16 @@ function requireReactDomClient_production() {
           for (var i$jscomp$0 = _dispatchQueue$i.length - 1; 0 <= i$jscomp$0; i$jscomp$0--) {
             var _dispatchListeners$i = _dispatchQueue$i[i$jscomp$0], instance = _dispatchListeners$i.instance, currentTarget = _dispatchListeners$i.currentTarget;
             _dispatchListeners$i = _dispatchListeners$i.listener;
-            if (instance !== previousInstance && event.isPropagationStopped())
+            if (instance !== previousInstance && event2.isPropagationStopped())
               break a;
             previousInstance = _dispatchListeners$i;
-            event.currentTarget = currentTarget;
+            event2.currentTarget = currentTarget;
             try {
-              previousInstance(event);
+              previousInstance(event2);
             } catch (error) {
               reportGlobalError(error);
             }
-            event.currentTarget = null;
+            event2.currentTarget = null;
             previousInstance = instance;
           }
         else
@@ -10749,16 +10749,16 @@ function requireReactDomClient_production() {
             instance = _dispatchListeners$i.instance;
             currentTarget = _dispatchListeners$i.currentTarget;
             _dispatchListeners$i = _dispatchListeners$i.listener;
-            if (instance !== previousInstance && event.isPropagationStopped())
+            if (instance !== previousInstance && event2.isPropagationStopped())
               break a;
             previousInstance = _dispatchListeners$i;
-            event.currentTarget = currentTarget;
+            event2.currentTarget = currentTarget;
             try {
-              previousInstance(event);
+              previousInstance(event2);
             } catch (error) {
               reportGlobalError(error);
             }
-            event.currentTarget = null;
+            event2.currentTarget = null;
             previousInstance = instance;
           }
       }
@@ -11142,8 +11142,8 @@ function requireReactDomClient_production() {
     while (inst && 5 !== inst.tag && 27 !== inst.tag);
     return inst ? inst : null;
   }
-  function accumulateEnterLeaveListenersForEvent(dispatchQueue, event, target, common, inCapturePhase) {
-    for (var registrationName = event._reactName, listeners = []; null !== target && target !== common; ) {
+  function accumulateEnterLeaveListenersForEvent(dispatchQueue, event2, target, common, inCapturePhase) {
+    for (var registrationName = event2._reactName, listeners = []; null !== target && target !== common; ) {
       var _instance3 = target, alternate = _instance3.alternate, stateNode = _instance3.stateNode;
       _instance3 = _instance3.tag;
       if (null !== alternate && alternate === common) break;
@@ -11154,7 +11154,7 @@ function requireReactDomClient_production() {
       )));
       target = target.return;
     }
-    0 !== listeners.length && dispatchQueue.push({ event, listeners });
+    0 !== listeners.length && dispatchQueue.push({ event: event2, listeners });
   }
   var NORMALIZE_NEWLINES_REGEX = /\r\n?/g, NORMALIZE_NULL_AND_REPLACEMENT_REGEX = /\u0000|\uFFFD/g;
   function normalizeMarkupForTextOrAttribute(markup) {
@@ -12029,10 +12029,10 @@ function requireReactDomClient_production() {
   }
   var currentPopstateTransitionEvent = null;
   function shouldAttemptEagerTransition() {
-    var event = window.event;
-    if (event && "popstate" === event.type) {
-      if (event === currentPopstateTransitionEvent) return false;
-      currentPopstateTransitionEvent = event;
+    var event2 = window.event;
+    if (event2 && "popstate" === event2.type) {
+      if (event2 === currentPopstateTransitionEvent) return false;
+      currentPopstateTransitionEvent = event2;
       return true;
     }
     currentPopstateTransitionEvent = null;
@@ -12289,13 +12289,13 @@ function requireReactDomClient_production() {
     var listeners = this._eventListeners;
     if (-1 === indexOfEventListener(listeners, type, listener, optionsOrUseCapture)) {
       var fragmentInstance = this, attachedListener = listener;
-      null != optionsOrUseCapture && "boolean" !== typeof optionsOrUseCapture && true === optionsOrUseCapture.once && (attachedListener = function(event) {
+      null != optionsOrUseCapture && "boolean" !== typeof optionsOrUseCapture && true === optionsOrUseCapture.once && (attachedListener = function(event2) {
         fragmentInstance.removeEventListener(
           type,
           listener,
           optionsOrUseCapture
         );
-        "function" === typeof listener ? listener.call(this, event) : listener.handleEvent(event);
+        "function" === typeof listener ? listener.call(this, event2) : listener.handleEvent(event2);
       });
       null !== signal && (cleanup = fragmentInstance.removeEventListener.bind(
         fragmentInstance,
@@ -12378,14 +12378,14 @@ function requireReactDomClient_production() {
     }
     return -1;
   }
-  FragmentInstance.prototype.dispatchEvent = function(event) {
+  FragmentInstance.prototype.dispatchEvent = function(event2) {
     var parentHostFiber = getFragmentParentInstanceOrContainerFiber(
       this._fragmentFiber
     );
     if (null === parentHostFiber) return true;
     parentHostFiber = getInstanceFromHostFiber(parentHostFiber);
     var eventListeners = this._eventListeners;
-    if (null !== eventListeners && 0 < eventListeners.length || !event.bubbles) {
+    if (null !== eventListeners && 0 < eventListeners.length || !event2.bubbles) {
       var temp = 9 === parentHostFiber.nodeType ? parentHostFiber.createComment("") : document.createTextNode("");
       if (eventListeners)
         for (var i = 0; i < eventListeners.length; i++) {
@@ -12397,7 +12397,7 @@ function requireReactDomClient_production() {
           );
         }
       parentHostFiber.appendChild(temp);
-      event = temp.dispatchEvent(event);
+      event2 = temp.dispatchEvent(event2);
       if (eventListeners)
         for (i = 0; i < eventListeners.length; i++)
           _eventListeners$i = eventListeners[i], temp.removeEventListener(
@@ -12406,9 +12406,9 @@ function requireReactDomClient_production() {
             getAttachOptions(_eventListeners$i.optionsOrUseCapture)
           );
       parentHostFiber.removeChild(temp);
-      return event;
+      return event2;
     }
-    return parentHostFiber.dispatchEvent(event);
+    return parentHostFiber.dispatchEvent(event2);
   };
   FragmentInstance.prototype.focus = function(focusOptions) {
     traverseVisibleInstancesAndTextInstances(
@@ -14047,8 +14047,8 @@ function requireReactDomClient_production() {
       }
   }
   function defaultOnDefaultTransitionIndicator() {
-    function handleNavigate(event) {
-      event.canIntercept && "react-transition" === event.info && event.intercept({
+    function handleNavigate(event2) {
+      event2.canIntercept && "react-transition" === event2.info && event2.intercept({
         handler: function() {
           return new Promise(function(resolve) {
             return pendingResolve = resolve;
@@ -14277,7 +14277,7 @@ const createImpl = (createState) => {
 const create = ((createState) => createState ? createImpl(createState) : createImpl);
 function createNeoscopeStore(schema, options) {
   const createStoreInstance = (emitEvent) => {
-    const actions = (() => ({}));
+    const actions = options?.actions ?? (() => ({}));
     const initialState = buildInitialState(schema);
     const commandHandlers = /* @__PURE__ */ new Map();
     const commandHooks = /* @__PURE__ */ new Map();
@@ -14373,6 +14373,12 @@ function createScopedProxy(node, targetObj, prefix, store) {
 const NeoscopeStoreContext = reactExports.createContext(null);
 function field(defaultValue, opts) {
   return { __kind: "field", default: defaultValue, ...opts };
+}
+function event() {
+  return { __kind: "event" };
+}
+function command() {
+  return { __kind: "command" };
 }
 function resolveSchemaNode(schema, path, currentState, incomingValue) {
   let current = { __kind: "submodel", schema };
@@ -14964,45 +14970,204 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
   return { render: renderHook };
 }
 const instances = /* @__PURE__ */ new WeakMap();
-function createStreamlitRenderer(render, createStore2) {
+function resolveResourceUrl(key) {
+  const path = `_neoscope/resources/${encodeURIComponent(key)}`;
+  try {
+    if (window.location.origin && window.location.origin !== "null") {
+      return new URL(path, window.location.href).toString();
+    }
+    if (window.parent?.location?.origin && window.parent.location.origin !== "null") {
+      return new URL(path, window.parent.location.href).toString();
+    }
+  } catch {
+  }
+  return `/${path}`;
+}
+async function streamResourceFromHttp(key, onFallback) {
+  try {
+    const response = await fetch(resolveResourceUrl(key));
+    if (response.status === 404) {
+      onFallback();
+      return;
+    }
+    if (!response.ok || !response.body) {
+      resourceCache.onError(key);
+      return;
+    }
+    const totalBytes = Number(response.headers.get("Content-Length") ?? 0);
+    const reader = response.body.getReader();
+    if (totalBytes > 0) {
+      let offset = 0;
+      let chunkIndex = 0;
+      const estimatedChunks = Math.max(1, Math.ceil(totalBytes / 65536));
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        const isLast = offset + value.byteLength >= totalBytes;
+        const totalChunks = isLast ? chunkIndex + 1 : Math.max(estimatedChunks, chunkIndex + 2);
+        resourceCache.onChunkReceived(
+          { key, index: chunkIndex, totalChunks, totalBytes, offset },
+          new DataView(value.buffer, value.byteOffset, value.byteLength)
+        );
+        offset += value.byteLength;
+        chunkIndex += 1;
+      }
+      if (offset === 0) {
+        resourceCache.onChunkReceived(
+          { key, index: 0, totalChunks: 1, totalBytes: 0, offset: 0 },
+          new DataView(new ArrayBuffer(0))
+        );
+      }
+    } else {
+      const chunks = [];
+      let received = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          chunks.push(value);
+          received += value.byteLength;
+        }
+      }
+      const fullBuffer = new Uint8Array(received);
+      let pos = 0;
+      for (const c of chunks) {
+        fullBuffer.set(c, pos);
+        pos += c.byteLength;
+      }
+      resourceCache.onChunkReceived(
+        { key, index: 0, totalChunks: 1, totalBytes: received, offset: 0 },
+        new DataView(fullBuffer.buffer, fullBuffer.byteOffset, fullBuffer.byteLength)
+      );
+    }
+  } catch {
+    resourceCache.onError(key);
+  }
+}
+function createStreamlitRenderer(render, createStore2, debounceMs = 50) {
   const renderHook = (args) => {
     const { data, parentElement, setStateValue, setTriggerValue } = args;
     const rootElement = parentElement.querySelector(".react-root");
     if (!rootElement) {
       throw new Error("Unexpected: React root element not found");
     }
+    if (data?._resources && Object.keys(data._resources).length > 0) {
+      resourceCache.hydrate(data._resources);
+    }
     let instance = instances.get(parentElement);
     if (!instance) {
-      const newInstance = {
-        root: clientExports.createRoot(rootElement),
-        setTriggerValue,
-        store: createStore2((eventName, eventArgs) => {
-          newInstance.setTriggerValue("event", { type: eventName, args: eventArgs });
-        })
+      const transport2 = {
+        fetchResource: (key) => {
+          const triggerFallback = () => instance?.setTriggerValue("fetchRsc", { key, seq: Date.now() });
+          if (instance?.httpEnabled) {
+            void streamResourceFromHttp(key, () => {
+              if (instance) instance.httpEnabled = false;
+              triggerFallback();
+            });
+          } else {
+            triggerFallback();
+          }
+        }
       };
-      instance = newInstance;
+      const store2 = createStore2((eventName, eventArgs) => {
+        if (!instance) return;
+        instance.eventSeq += 1;
+        instance.setTriggerValue("event", { type: eventName, args: eventArgs, seq: instance.eventSeq });
+      });
+      instance = {
+        root: clientExports.createRoot(rootElement),
+        store: store2,
+        transport: transport2,
+        httpEnabled: Boolean(data?._http_rsc_enabled),
+        hasFullSync: Boolean(data?._is_full_sync),
+        lastAppliedVersion: -1,
+        eventSeq: 0,
+        setStateValue,
+        setTriggerValue,
+        lastSyncedState: store2.getState(),
+        executedCommandIds: /* @__PURE__ */ new Set()
+      };
       instances.set(parentElement, instance);
     } else {
+      instance.setStateValue = setStateValue;
       instance.setTriggerValue = setTriggerValue;
+      if (typeof data?._http_rsc_enabled === "boolean") {
+        instance.httpEnabled = data._http_rsc_enabled;
+      }
+      if (data?._is_full_sync) {
+        instance.hasFullSync = true;
+      }
     }
-    if (instance.unsubscribe) instance.unsubscribe();
-    const { root, store } = instance;
-    const modelKeys = Object.keys(store.initialState());
+    if (instance.unsubscribe) {
+      instance.unsubscribe();
+    }
+    const { root, store, transport } = instance;
+    if (!instance.hasFullSync) {
+      instance.hasFullSync = true;
+      setTriggerValue("syncFull", Date.now());
+      root.render(render(store, transport));
+      return () => {
+        const currentInstance = instances.get(parentElement);
+        if (currentInstance) {
+          currentInstance.unsubscribe?.();
+          currentInstance.root.unmount();
+          instances.delete(parentElement);
+        }
+      };
+    }
+    let sendTimeout = null;
+    let pendingPatch = {};
+    const flushPendingPatch = () => {
+      if (Object.keys(pendingPatch).length === 0) return;
+      instance.setStateValue("patch", pendingPatch);
+      pendingPatch = {};
+    };
     instance.unsubscribe = store.subscribe((state) => {
-      modelKeys.forEach((key) => {
-        if (JSON.stringify(state[key]) !== JSON.stringify(data[key])) setStateValue(key, state[key]);
-      });
+      const diff = computeStateDiff(store.schema, instance.lastSyncedState, state);
+      instance.lastSyncedState = state;
+      if (Object.keys(diff).length === 0) return;
+      Object.assign(pendingPatch, diff);
+      if (!sendTimeout) {
+        flushPendingPatch();
+        sendTimeout = setTimeout(() => {
+          flushPendingPatch();
+          sendTimeout = null;
+        }, debounceMs);
+      }
     });
-    const new_state = {};
-    for (const key of Object.keys(data)) {
-      if (!(key in store.initialState())) continue;
-      let key_data = data[key];
-      if (store.deserializers[key]) key_data = store.deserializers[key](key_data);
-      new_state[key] = key_data;
+    const incomingVersion = data?._version ?? 0;
+    if (data?._patch && incomingVersion > instance.lastAppliedVersion) {
+      instance.lastAppliedVersion = incomingVersion;
+      const modelPatch = {};
+      for (const [k, v] of Object.entries(data._patch)) {
+        if (!k.startsWith("__rsc__")) {
+          modelPatch[k] = v;
+        }
+      }
+      if (Object.keys(modelPatch).length > 0) {
+        const { nextState, hasChanges } = applyUpdates(store.schema, store.getState(), modelPatch);
+        if (hasChanges) {
+          instance.lastSyncedState = nextState;
+          store.setState(nextState);
+        }
+      }
     }
-    store.setState(new_state);
-    root.render(render(store));
+    root.render(render(store, transport));
+    if (Array.isArray(data?._commands) && data._commands.length > 0) {
+      queueMicrotask(() => {
+        for (const cmd of data._commands) {
+          if (!cmd?.id || instance.executedCommandIds.has(cmd.id)) continue;
+          instance.executedCommandIds.add(cmd.id);
+          store.dispatchCommand(cmd.type, cmd.args ?? []);
+        }
+      });
+    }
     return () => {
+      if (sendTimeout) {
+        clearTimeout(sendTimeout);
+        flushPendingPatch();
+      }
       const currentInstance = instances.get(parentElement);
       if (currentInstance) {
         currentInstance.unsubscribe?.();
@@ -15125,21 +15290,24 @@ function NeoscopeWidgetContainer({ store, transport, opts, children }) {
   ] }) });
 }
 const Model = {
-  value: field(0)
+  value: field(0),
+  click: event(),
+  onIncrement: command()
 };
-const [createHelloStore, useHelloStore] = createNeoscopeStore()(Model, {
+const [createHelloStore, useHelloStore] = createNeoscopeStore(Model, {
   actions: (set) => ({
-    inc() {
-      set((state) => ({ value: state.value + 1 }));
+    inc(amount = 1) {
+      set((state) => ({ value: state.value + amount }));
     }
   })
 });
 const HelloButton = () => {
-  const { value, inc, click } = useHelloStore();
+  const { value, inc, click, onIncrement } = useHelloStore();
   function handleClick() {
     inc();
     click(value + 1);
   }
+  onIncrement((amount) => inc(amount));
   return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "neoscope", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("button", { onClick: handleClick, children: [
     "count is ",
     value

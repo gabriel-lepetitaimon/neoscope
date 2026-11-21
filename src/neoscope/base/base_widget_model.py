@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, Self
 
@@ -24,6 +25,7 @@ class BaseWidgetModel(BaseModel):
         super().__init__(**kwargs)
         self._change_watchers: list[tuple[bool, Callable[[str, Any], None]]] = []
         self._command_watchers: list[Callable[[str, list[Any]], None]] = []
+        self._pending_commands: list[dict[str, Any]] = []
 
     @classmethod
     def widget_name(cls) -> str:
@@ -49,8 +51,18 @@ class BaseWidgetModel(BaseModel):
                 watcher(field, value)
 
     def _notify_command(self, cmd_name: str, args: list[Any]) -> None:
-        for watcher in self._command_watchers:
-            watcher(cmd_name, args)
+        if self._command_watchers:
+            for watcher in self._command_watchers:
+                watcher(cmd_name, args)
+        else:
+            # Queue command when no live socket watcher is attached (Streamlit)
+            self._pending_commands.append({"id": uuid.uuid4().hex, "type": cmd_name, "args": args})
+
+    def drain_pending_commands(self) -> list[dict[str, Any]]:
+        """Consume and clear queued imperative commands (used by Streamlit renderer)."""
+        cmds = list(self._pending_commands)
+        self._pending_commands.clear()
+        return cmds
 
     ### STATE SYNCHRONIZATION ###
     def on_frontend_change(self, keys: str | Sequence[str], value: Any) -> bool:
@@ -103,8 +115,3 @@ class BaseWidgetModel(BaseModel):
         if not hasattr(cls, "_streamlit_component"):
             cls._streamlit_component = streamlit_component(cls.widget_name())
         return cls._streamlit_component
-
-    def streamlit(self, key: Any = None) -> Any:
-        from .streamlit import render_streamlit
-
-        return render_streamlit(self, key=key)

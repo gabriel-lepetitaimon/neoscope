@@ -1,9 +1,8 @@
+###################################################
+# Define package-level metadata and asset directory
+###################################################
 import pathlib
 import tomllib
-from functools import reduce
-
-from IPython.display import display
-from ipywidgets import HTML
 
 from .utils import recursive_get
 
@@ -21,7 +20,24 @@ else:
     __asset_dir__ = _ROOT / _asset_dir
 
 
+###################################################
+# Package-level imports for convenience
+###################################################
+from .base import HelloButton
+from .base.streamlit import neoscope_routes, render_streamlit
+from .image_viewer import ImageViewer
+from .view2d import View2D
+
+
+###################################################
+# Define vscode_theme()
+###################################################
 def vscode_theme():
+    from functools import reduce
+
+    from IPython.display import display
+    from ipywidgets import HTML
+
     # Redefine root variables colors to match VSCode theme
     root_vars = {}
     root_vars["jp-widgets-color"] = "neoscope-foreground-color"

@@ -268,6 +268,23 @@ class BaseModel(pydantic.BaseModel):
 
         return EventSubscription(_remove)
 
+    def _clear_event_handlers(self) -> None:
+        """Clear all user event callbacks on this model and nested submodels."""
+        self._event_listeners.clear()
+
+        for field_name in type(self).model_fields:
+            val = getattr(self, field_name, None)
+            if isinstance(val, BaseModel):
+                val._clear_event_handlers()
+            elif isinstance(val, dict):
+                for item in val.values():
+                    if isinstance(item, BaseModel):
+                        item._clear_event_handlers()
+            elif isinstance(val, list):
+                for item in val:
+                    if isinstance(item, BaseModel):
+                        item._clear_event_handlers()
+
     def _dispatch_event(self, event_path: str, args: Sequence[Any] = (), kwargs: dict[str, Any] | None = None) -> None:
         """Route a dotted event path (e.g. 'camera.pan' or 'layers.l1.select') to the target submodel."""
         kwargs = kwargs or {}
