@@ -13,6 +13,7 @@ import { resourceCache } from "./resourceCache";
 
 interface NeoscopeAnyWidgetModel {
   _frontend_data: Record<string, any>;
+  _cached_resources?: Record<string, string>;
 }
 
 export function createAnywidgetRenderer<Model extends Record<string, any>>(
@@ -24,6 +25,15 @@ export function createAnywidgetRenderer<Model extends Record<string, any>>(
     function sendEvent(eventName: string, args: any[]) {
       model.send({ event: { type: eventName, args } });
     }
+
+    // 0. Hydrate global cache from saved notebook state before initializing the store
+    resourceCache.hydrate(model.get("_cached_resources"));
+
+    // Register as master persistence candidate for notebook state saving
+    const syncMasterCache = (snapshot: Record<string, string>) => {
+      model.set("_cached_resources", snapshot);
+    };
+    resourceCache.registerMaster(syncMasterCache);
 
     // Transport callbacks bound to this specific AnyWidget instance
     const transport: NeoscopeTransport = {
@@ -121,6 +131,7 @@ export function createAnywidgetRenderer<Model extends Record<string, any>>(
     root.render(render(store, transport));
 
     return () => {
+      resourceCache.unregisterMaster(syncMasterCache);
       if (sendTimeout) {
         clearTimeout(sendTimeout);
         sendPendingPatch();

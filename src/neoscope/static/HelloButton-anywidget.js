@@ -14611,13 +14611,76 @@ function computeStateDiff(schema, prevState, nextState, prefix = "", diff = {}) 
   }
   return diff;
 }
+function uint8ToBase64(bytes) {
+  let binary = "";
+  const chunkSize = 32768;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+function base64ToUint8(b64) {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
 class GlobalResourceCache {
   constructor() {
     this.entries = /* @__PURE__ */ new Map();
     this.gracePeriodMs = 5e3;
     this.preloadGracePeriodMs = 6e5;
+    this.masterQueue = [];
   }
-  // 10 minutes
+  /** Register a widget as a persistence candidate; the first in queue acts as master. */
+  registerMaster(callback) {
+    if (!this.masterQueue.includes(callback)) {
+      this.masterQueue.push(callback);
+    }
+    if (this.masterQueue[0] === callback) {
+      this.syncMaster();
+    }
+  }
+  /** Unregister a widget on unmount and promote the next active widget if it was master. */
+  unregisterMaster(callback) {
+    const wasMaster = this.masterQueue[0] === callback;
+    this.masterQueue = this.masterQueue.filter((cb) => cb !== callback);
+    callback({});
+    if (wasMaster && this.masterQueue.length > 0) {
+      this.syncMaster();
+    }
+  }
+  syncMaster() {
+    const master = this.masterQueue[0];
+    if (!master) return;
+    const snapshot = {};
+    for (const [key, entry] of this.entries.entries()) {
+      if (entry.status === "ready" && entry.refCount >= 1 && entry.rawBytes) {
+        if (!entry.base64) {
+          entry.base64 = uint8ToBase64(entry.rawBytes);
+        }
+        snapshot[key] = entry.base64;
+      }
+    }
+    master(snapshot);
+  }
+  /** Hydrate cache from base64-encoded notebook state before initial render. */
+  hydrate(persisted) {
+    if (!persisted || typeof persisted !== "object") return;
+    for (const [key, b64] of Object.entries(persisted)) {
+      if (!key || typeof b64 !== "string") continue;
+      const entry = this.getOrCreate(key);
+      if (entry.status === "ready" || entry.status === "loading") continue;
+      const bytes = base64ToUint8(b64);
+      entry.rawBytes = bytes;
+      entry.base64 = b64;
+      entry.data = entry.deserialize ? entry.deserialize(bytes) : bytes;
+      entry.status = "ready";
+      entry.progress = 1;
+    }
+  }
   getOrCreate(key) {
     let entry = this.entries.get(key);
     if (!entry) {
@@ -14640,7 +14703,11 @@ class GlobalResourceCache {
       clearTimeout(entry.evictTimer);
       entry.evictTimer = void 0;
     }
+    const prevRef = entry.refCount;
     entry.refCount += 1;
+    if (prevRef === 0 && entry.status === "ready") {
+      this.syncMaster();
+    }
   }
   /** Decrement reference count and schedule eviction after a short grace period. */
   release(key) {
@@ -14648,14 +14715,18 @@ class GlobalResourceCache {
     const entry = this.entries.get(key);
     if (!entry) return;
     entry.refCount = Math.max(0, entry.refCount - 1);
-    if (entry.refCount === 0 && !entry.evictTimer) {
-      entry.evictTimer = setTimeout(() => {
-        if (entry.refCount === 0) {
-          this.entries.delete(key);
-        }
-      }, this.gracePeriodMs);
+    if (entry.refCount === 0) {
+      this.syncMaster();
+      if (!entry.evictTimer) {
+        entry.evictTimer = setTimeout(() => {
+          if (entry.refCount === 0) {
+            this.entries.delete(key);
+          }
+        }, this.gracePeriodMs);
+      }
     }
   }
+  /** Trigger an asynchronous fetch if the resource is not already cached or in-flight. */
   ensureFetched(cacheKey, fetcher) {
     const { key, schema } = cacheKey;
     if (!key) return;
@@ -14699,13 +14770,17 @@ class GlobalResourceCache {
     const chunkBytes = new Uint8Array(binaryChunk.buffer, binaryChunk.byteOffset, binaryChunk.byteLength);
     entry.buffer.set(chunkBytes, meta.offset);
     entry.receivedChunks.add(meta.index);
-    entry.progress = meta.totalChunks === 0 ? 1 : Math.round(entry.receivedChunks.size / meta.totalChunks * 100) / 100;
+    entry.progress = meta.totalChunks === 0 ? 1 : entry.receivedChunks.size / meta.totalChunks;
     if (entry.receivedChunks.size >= meta.totalChunks) {
+      entry.rawBytes = entry.buffer;
       entry.data = entry.deserialize ? entry.deserialize(entry.buffer) : entry.buffer;
       entry.status = "ready";
       entry.progress = 1;
       delete entry.buffer;
       entry.receivedChunks.clear();
+      if (entry.refCount >= 1) {
+        this.syncMaster();
+      }
     }
     this.notify(entry);
   }
@@ -14715,6 +14790,7 @@ class GlobalResourceCache {
     if (!entry) return;
     entry.status = "error";
     delete entry.buffer;
+    entry.receivedChunks.clear();
     this.notify(entry);
   }
   subscribe(key, listener) {
@@ -14741,6 +14817,11 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
     function sendEvent(eventName, args) {
       model.send({ event: { type: eventName, args } });
     }
+    resourceCache.hydrate(model.get("_cached_resources"));
+    const syncMasterCache = (snapshot) => {
+      model.set("_cached_resources", snapshot);
+    };
+    resourceCache.registerMaster(syncMasterCache);
     const transport = {
       fetchResource: (key) => model.send({ fetchRsc: key })
     };
@@ -14809,6 +14890,7 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
     model.on("msg:custom", onCustomMessage);
     root.render(render(store, transport));
     return () => {
+      resourceCache.unregisterMaster(syncMasterCache);
       if (sendTimeout) {
         clearTimeout(sendTimeout);
         sendPendingPatch();

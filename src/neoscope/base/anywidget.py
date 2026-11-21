@@ -22,6 +22,7 @@ class NeoscopeAnyWidget[MODEL: BaseWidgetModel](anywidget.AnyWidget):
     """Base class for all widgets in the neoscope package."""
 
     _frontend_data = traitlets.Dict().tag(sync=True)
+    _cached_resources = traitlets.Dict().tag(sync=True)
 
     def __init__(self, model: MODEL):
         super().__init__()
