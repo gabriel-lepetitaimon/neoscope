@@ -40,7 +40,7 @@ class BaseLayer2D(BaseModel):
     transform: TransformMatrix = Field(default=((1, 0, 0), (0, 1, 0)))
     transform_origin: tuple[float, float, Literal["absolute", "relative"]] = Field(default=(0, 0, "absolute"))
     visibility: bool = True
-    z_index: int | None = 0
+    z_index: int | None = None
 
 
 # Layer Parameters:

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import functools
+import inspect
 import types
 import weakref
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
-from typing import Annotated, Any, Union, get_args, get_origin
+from typing import Annotated, Any, Concatenate, Self, Union, get_args, get_origin, get_type_hints
 
 import pydantic
 
@@ -14,27 +15,152 @@ from .resources import ResourceHandle, _CachedValue, to_cached_annotation
 
 _DELETED = {"__deleted__": True}
 
+_COMMAND_ATTR = "__neoscope_command__"
+_EVENT_CALLBACK_ATTR = "_callback_on_event"
+
 
 def is_deleted(value: Any) -> bool:
     return value is _DELETED or (isinstance(value, dict) and value.get("__deleted__") is True)
 
 
+class EventSubscription:
+    """Handle returned when subscribing to an event, allowing to unsubscribe."""
+
+    def __init__(self, unsubscribe_fn: Callable[[], None]):
+        self._unsubscribe_fn = unsubscribe_fn
+        self._active = True
+
+    def unsubscribe(self) -> None:
+        if self._active:
+            self._unsubscribe_fn()
+            self._active = False
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.unsubscribe()
+
+
+class BoundEventSubscriber[**P]:
+    """Object bound to a model instance, allowing to subscribe to an event with a callback."""
+
+    def __init__(self, model: BaseModel, event_name: str, doc: str | None = None):
+        self._model = model
+        self._event_name = event_name
+        self.__doc__ = doc
+
+    def __call__(self, callback: Callable[P, Any]) -> EventSubscription:
+        return self._model._add_event_listener(self._event_name, callback)
+
+
+class EventSubscribeDescriptor[**P]:
+    """Descriptor exposing the subscription method with its signature and docstring."""
+
+    def __init__(self, event_name: str, func: Callable[..., Any]):
+        self.event_name = event_name
+        self.func = func
+        functools.update_wrapper(self, func)  # type: ignore
+
+    def __get__(self, instance: BaseModel | None, owner: type[BaseModel]) -> Any:
+        if instance is None:
+            return self
+        return BoundEventSubscriber[P](instance, self.event_name, self.__doc__)
+
+
+def event(name: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """Decorator for marking an internal method as the default handler for an event."""
+
+    def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
+        setattr(func, _EVENT_CALLBACK_ATTR, name)
+        return func
+
+    return decorator
+
+
+def event_subscribe[**P](name: str) -> Callable[[Callable[P, Any]], EventSubscribeDescriptor[P]]:
+    """Decorator for exposing a typed and documented subscription method on a BaseModel."""
+
+    def decorator(func: Callable[P, Any]) -> EventSubscribeDescriptor[P]:
+        return EventSubscribeDescriptor[P](name, func)
+
+    return decorator
+
+
+def command[S: BaseModel, **P, R](
+    name: str | None = None,
+) -> Callable[[Callable[Concatenate[S, P], R]], Callable[Concatenate[S, P], R]]:
+    """Decorator marking a BaseModel method as an imperative command forwarded to the frontend."""
+
+    def decorator(func: Callable[Concatenate[S, P], R]) -> Callable[Concatenate[S, P], R]:
+        cmd_name = name or func.__name__
+        sig = inspect.signature(func)
+        adapters: dict[str, pydantic.TypeAdapter[Any]] | None = None
+
+        def _get_adapters() -> dict[str, pydantic.TypeAdapter[Any]]:
+            nonlocal adapters
+            if adapters is None:
+                hints = get_type_hints(func)
+                adapters = {
+                    param_name: pydantic.TypeAdapter(hints[param_name])
+                    for param_name in list(sig.parameters.keys())[1:]
+                    if param_name in hints
+                }
+            return adapters
+
+        @functools.wraps(func)
+        def wrapper(self: S, *args: P.args, **kwargs: P.kwargs) -> R:
+            result = func(self, *args, **kwargs)
+
+            bound = sig.bind(self, *args, **kwargs)
+            bound.apply_defaults()
+            param_adapters = _get_adapters()
+
+            serialized_args: list[Any] = []
+            for param_name, val in list(bound.arguments.items())[1:]:
+                if param_name in param_adapters:
+                    serialized_args.append(param_adapters[param_name].dump_python(val, mode="json"))
+                elif isinstance(val, pydantic.BaseModel):
+                    serialized_args.append(val.model_dump(mode="json"))
+                else:
+                    serialized_args.append(val)
+
+            self._notify_command(cmd_name, serialized_args)
+            return result
+
+        setattr(wrapper, _COMMAND_ATTR, cmd_name)
+        return wrapper
+
+    return decorator
+
+
 class BaseModel(pydantic.BaseModel):
-    """A base model that watches for changes in its fields and triggers a callback."""
+    """A base model that tracks its parent path, propagates field changes/commands upward, and handles events."""
 
-    model_config = pydantic.ConfigDict(validate_assignment=True)
+    model_config = pydantic.ConfigDict(validate_assignment=True, ignored_types=(EventSubscribeDescriptor,))
 
-    def __init__(self, **kwargs):
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        events_callback: dict[str, Callable[..., Any]] = {}
+        for base in reversed(cls.__mro__):
+            for attr_value in base.__dict__.values():
+                if callable(attr_value) and hasattr(attr_value, _EVENT_CALLBACK_ATTR):
+                    events_callback[getattr(attr_value, _EVENT_CALLBACK_ATTR)] = attr_value
+        cls._events_callback = events_callback
+
+    def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self._watchers: list[tuple[str, bool, Any]] = []
         self._parent_ref: weakref.ref[BaseModel] | None = None
+        self._name: str = ""
         self._preloaded_handles: dict[str, list[ResourceHandle]] = {}
+        self._event_listeners: dict[str, list[Callable[..., Any]]] = {}
         self._silence_change_notifications = ContextFlag()
         for field_name in self.model_all_fields():
-            self._bind_field_watcher(field_name, getattr(self, field_name))
+            self._bind_child(field_name, getattr(self, field_name))
 
-    def _set_parent(self, parent: BaseModel) -> None:
+    def _set_parent(self, parent: BaseModel, name: str) -> None:
         self._parent_ref = weakref.ref(parent)
+        self._name = name
 
     def root_parent(self) -> BaseModel:
         """Recursively resolve and return the top-level root model."""
@@ -43,24 +169,21 @@ class BaseModel(pydantic.BaseModel):
 
     def __getattribute__(self, name: str) -> Any:
         val = super().__getattribute__(name)
-        # Unwrap _CachedValue transparently so Python consumers access the underlying object directly
         if isinstance(val, _CachedValue):
             return val.value
         return val
 
     @classmethod
     def _is_subclass(cls, tp: Any) -> bool:
-        """Check if a type (potentially Annotated or Union) inherits from BaseModel."""
         origin = get_origin(tp)
         if origin is Annotated:
-            return cls._is_subclass(get_args(tp))
+            return cls._is_subclass(get_args(tp)[0])
         if origin in (Union, types.UnionType):
             return any(cls._is_subclass(arg) for arg in get_args(tp))
         return isinstance(tp, type) and issubclass(tp, BaseModel)
 
     @classmethod
     def model_all_fields(cls) -> dict[str, pydantic.fields.FieldInfo | pydantic.fields.ComputedFieldInfo]:
-        """Get all fields of the model, including computed fields."""
         return {**cls.model_fields, **cls.model_computed_fields}
 
     @classmethod
@@ -78,28 +201,96 @@ class BaseModel(pydantic.BaseModel):
 
     @classmethod
     def _is_model_dict_field(cls, field_name: str) -> bool:
-        """Indicate whether the field is declared as a dictionary of BaseModel (recordOf)."""
         return cls._get_watched_dict_adapter(field_name) is not None
 
-    def _bind_field_watcher(self, field_name: str, value: Any) -> None:
-        """Bind a watcher to a field if the value is a BaseModel or a dict of BaseModels."""
+    def _bind_child(self, field_name: str, value: Any) -> None:
+        """Attach parent reference and path name to nested BaseModels or dicts of BaseModels."""
         if isinstance(value, BaseModel):
-            value._set_parent(self)
-            value.on_change(self._notify_watchers, prefix=f"{field_name}.", silenceable=False)
+            value._set_parent(self, field_name)
         elif isinstance(value, dict) and not isinstance(value, _WatchedDict):
             adapter = type(self)._get_watched_dict_adapter(field_name)
             if adapter is not None:
                 watched = _WatchedDict(
                     value,
-                    on_mutate=lambda sub_key, sub_val, f=field_name: self._notify_watchers(
-                        f"{f}.{sub_key}" if sub_key else f, sub_val
-                    ),
-                    on_delete=lambda sub_key, f=field_name: self._notify_watchers(f"{f}.{sub_key}", _DELETED),
-                    value_adapter=adapter,
                     parent_model=self,
+                    field_name=field_name,
+                    value_adapter=adapter,
                 )
                 self.__dict__[field_name] = watched  # type: ignore
 
+    ### UPWARD CHANGE & COMMAND PROPAGATION ###
+    def _notify_change(self, field: str, value: Any) -> None:
+        """Propagate a field mutation upward to the root BaseWidgetModel."""
+        if self._silence_change_notifications:
+            return
+        if self._parent_ref is not None and (parent := self._parent_ref()) is not None:
+            full_path = f"{self._name}.{field}" if self._name else field
+            parent._notify_change(full_path, value)
+
+    def _notify_command(self, cmd_name: str, args: list[Any]) -> None:
+        """Propagate an imperative command call upward to the root BaseWidgetModel."""
+        if self._parent_ref is not None and (parent := self._parent_ref()) is not None:
+            full_path = f"{self._name}.{cmd_name}" if self._name else cmd_name
+            parent._notify_command(full_path, args)
+
+    def notify_field_changed(self, field_name: str) -> None:
+        """Force sending a notification for an atomic field modified in place."""
+        if field_name in type(self).model_all_fields():
+            self._notify_change(field_name, getattr(self, field_name))
+
+    @contextmanager
+    def mutate(self, field_name: str) -> Generator[Any]:
+        """Context manager allowing to mutate an atomic field in place and notify on exit."""
+        yield getattr(self, field_name)
+        self.notify_field_changed(field_name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name in type(self).model_fields:
+            old_value = getattr(self, name, None)
+            super().__setattr__(name, value)
+            new_value = getattr(self, name)
+
+            self._preloaded_handles.pop(name, None)
+            self._bind_child(name, new_value)
+            if old_value is not new_value:
+                self._notify_change(name, new_value)
+        else:
+            super().__setattr__(name, value)
+
+    ### EVENT HANDLING (LOCAL & ROUTED) ###
+    def _add_event_listener(self, event_name: str, callback: Callable[..., Any]) -> EventSubscription:
+        listeners = self._event_listeners.setdefault(event_name, [])
+        listeners.append(callback)
+
+        def _remove() -> None:
+            if callback in listeners:
+                listeners.remove(callback)
+
+        return EventSubscription(_remove)
+
+    def _dispatch_event(self, event_path: str, args: Sequence[Any] = (), kwargs: dict[str, Any] | None = None) -> None:
+        """Route a dotted event path (e.g. 'camera.pan' or 'layers.l1.select') to the target submodel."""
+        kwargs = kwargs or {}
+        if "." in event_path:
+            head, tail = event_path.split(".", 1)
+            child = self[head] if isinstance(self, dict) else getattr(self, head, None)
+            if isinstance(child, BaseModel):
+                child._dispatch_event(tail, args=args, kwargs=kwargs)
+            elif isinstance(child, dict) and "." in tail:
+                dict_key, sub_event = tail.split(".", 1)
+                item = child.get(dict_key)
+                if isinstance(item, BaseModel):
+                    item._dispatch_event(sub_event, args=args, kwargs=kwargs)
+            return
+
+        internal_cb = type(self)._events_callback.get(event_path)
+        if internal_cb is not None:
+            internal_cb(self, *args, **kwargs)
+
+        for listener in list(self._event_listeners.get(event_path, [])):
+            listener(*args, **kwargs)
+
+    ### RESOURCE PRELOADING & SERIALIZATION ###
     def preload(self, field_name: str, obj: Any) -> str | None:
         if obj is None:
             return None
@@ -119,42 +310,6 @@ class BaseModel(pydantic.BaseModel):
         self._preloaded_handles.setdefault(field_name, []).append(cached_val.handle)
         return cached_val.key
 
-    def on_change(self, callback: Callable[[str, Any], None], prefix: str = "", silenceable: bool = False) -> None:
-        """Add a watcher callback that will be called when the model changes."""
-        self._watchers.append((prefix, silenceable, callback))
-
-    def notify_field_changed(self, field_name: str) -> None:
-        """Force sending a notification for an atomic field modified in place (e.g., list, simple dict, ndarray)."""
-        if field_name in type(self).model_all_fields():
-            self._notify_watchers(field=field_name, value=getattr(self, field_name))
-
-    @contextmanager
-    def mutate(self, field_name: str) -> Generator[Any]:
-        """Context manager allowing to mutate an atomic field in place and notify on exit."""
-        yield getattr(self, field_name)
-        self.notify_field_changed(field_name)
-
-    def _notify_watchers(self, field: str, value: Any) -> None:
-        """Notify all watchers of a change in the model."""
-        for watcher_prefix, silenceable, watcher in self._watchers:
-            if watcher is not None and (not silenceable or not self._silence_change_notifications):
-                watcher(f"{watcher_prefix}{field}", value)
-
-    def __setattr__(self, name: str, value: Any) -> None:
-        if name in type(self).model_fields:
-            old_value = getattr(self, name, None)
-            super().__setattr__(name, value)
-            new_value = getattr(self, name)
-
-            # Release any previously preloaded handles for this field now that a value has been assigned
-            self._preloaded_handles.pop(name, None)
-
-            self._bind_field_watcher(name, new_value)
-            if old_value is not new_value:
-                self._notify_watchers(field=name, value=new_value)
-        else:
-            super().__setattr__(name, value)
-
     def serialize_field(self, field_path: str | Sequence[str]) -> Any:
         if isinstance(field_path, str):
             field_path = field_path.split(".")
@@ -167,7 +322,6 @@ class BaseModel(pydantic.BaseModel):
         return curr
 
     def dump_flat_json(self, *, sep: str = ".", prefix: str = "") -> dict[str, Any]:
-        """Flatten the model for initial full state serialization."""
         flat: dict[str, Any] = {}
         serialized = self.model_dump(mode="json")
 
@@ -193,7 +347,6 @@ class BaseModel(pydantic.BaseModel):
 
 
 def _extract_model_dict_value_type(annotation: Any) -> Any | None:
-    """Return value type V if annotation is dict[str, V] where V inherits from BaseModel, else None."""
     origin = get_origin(annotation)
     if origin is Annotated:
         return _extract_model_dict_value_type(get_args(annotation)[0])
@@ -211,40 +364,37 @@ def _extract_model_dict_value_type(annotation: Any) -> Any | None:
 
 
 class _WatchedDict(dict):
-    """Observable dictionary separating mutations and deletions."""
+    """Observable dictionary assigning full dotted paths (`field_name.key`) to child BaseModels."""
 
     def __init__(
         self,
         initial: dict[str, Any],
-        on_mutate: Callable[[str, Any], None],
-        on_delete: Callable[[str], None],
+        parent_model: BaseModel,
+        field_name: str,
         value_adapter: pydantic.TypeAdapter[Any] | None = None,
-        parent_model: BaseModel | None = None,
     ):
         super().__init__()
-        self._on_mutate = on_mutate
-        self._on_delete = on_delete
+        self._parent_ref = weakref.ref(parent_model)
+        self._field_name = field_name
         self._value_adapter = value_adapter
-        self._parent_ref = weakref.ref(parent_model) if parent_model is not None else None
         for k, v in initial.items():
-            super().__setitem__(k, self._wrap_item(k, v))
+            super().__setitem__(k, self._validate_and_bind(k, v))
 
-    def _validate_and_wrap(self, key: str, value: Any) -> Any:
+    def _validate_and_bind(self, key: str, value: Any) -> Any:
         if self._value_adapter is not None:
             value = self._value_adapter.validate_python(value)
-        return self._wrap_item(key, value)
-
-    def _wrap_item(self, key: str, value: Any) -> Any:
-        if isinstance(value, BaseModel):
-            if self._parent_ref is not None and (parent := self._parent_ref()) is not None:
-                value._set_parent(parent)
-            value.on_change(self._on_mutate, prefix=f"{key}.", silenceable=False)
+        if isinstance(value, BaseModel) and (parent := self._parent_ref()) is not None:
+            value._set_parent(parent, f"{self._field_name}.{key}")
         return value
 
+    def _notify_change(self, sub_path: str, value: Any) -> None:
+        if (parent := self._parent_ref()) is not None:
+            parent._notify_change(f"{self._field_name}.{sub_path}", value)
+
     def __setitem__(self, key: str, value: Any) -> None:
-        wrapped = self._validate_and_wrap(key, value)
-        super().__setitem__(key, wrapped)
-        self._on_mutate(key, wrapped)
+        bound = self._validate_and_bind(key, value)
+        super().__setitem__(key, bound)
+        self._notify_change(key, bound)
 
     def update(self, other: Any = (), **kwargs: Any) -> None:
         items = other.items() if hasattr(other, "items") else other
@@ -255,17 +405,17 @@ class _WatchedDict(dict):
 
     def __delitem__(self, key: str) -> None:
         super().__delitem__(key)
-        self._on_delete(key)
+        self._notify_change(key, _DELETED)
 
     def pop(self, key: str, *args: Any) -> Any:
         existed = key in self
         res = super().pop(key, *args)
         if existed:
-            self._on_delete(key)
+            self._notify_change(key, _DELETED)
         return res
 
     def clear(self) -> None:
         keys = list(self.keys())
         super().clear()
         for k in keys:
-            self._on_delete(k)
+            self._notify_change(k, _DELETED)

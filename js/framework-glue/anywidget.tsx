@@ -22,10 +22,6 @@ export function createAnywidgetRenderer<Model extends Record<string, any>>(
   debounceMs: number = 50,
 ) {
   const renderHook: Render<NeoscopeAnyWidgetModel> = ({ model, el }) => {
-    function sendEvent(eventName: string, args: any[]) {
-      model.send({ event: { type: eventName, args } });
-    }
-
     // 0. Hydrate global cache from saved notebook state before initializing the store
     resourceCache.hydrate(model.get("_cached_resources"));
 
@@ -41,7 +37,7 @@ export function createAnywidgetRenderer<Model extends Record<string, any>>(
     };
 
     // Create the store and the React root for this widget instance
-    const store = createStore((eventName, eventArgs) => sendEvent(eventName, eventArgs));
+    const store = createStore((eventName, eventArgs) => model.send({ event: { type: eventName, eventArgs } }));
     const root = createRoot(el);
     el.classList.add("neoscope-widget-root");
 
@@ -100,6 +96,12 @@ export function createAnywidgetRenderer<Model extends Record<string, any>>(
     // 3. Python -> Frontend (Custom messages: binary resource chunks and state patches)
     function onCustomMessage(msg: any, buffers?: DataView[]) {
       if (!msg || typeof msg !== "object") return;
+
+      // Handle imperative commands invoked from Python
+      if (msg.command && typeof msg.command === "object" && typeof msg.command.type === "string") {
+        store.dispatchCommand(msg.command.type, msg.command.args ?? []);
+        return;
+      }
 
       // Handle binary resource chunks streamed from Python
       if (msg.rscChunk && buffers && buffers.length > 0) {

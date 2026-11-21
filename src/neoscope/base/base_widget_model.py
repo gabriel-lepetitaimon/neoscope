@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-import functools
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, Any, ParamSpec, Self
+from typing import TYPE_CHECKING, Any, Self
 
 import pydantic
 
@@ -10,49 +9,24 @@ from .base_model import _DELETED, BaseModel
 from .resources import RSC_PREFIX, _CachedValue
 
 _WIDGET_KEY = "__WIDGET__"
-P = ParamSpec("P")
 
 if TYPE_CHECKING:
     from .anywidget import NeoscopeAnyWidget
 
 
-class EventSubscribeDescriptor[**P]:
-    """Descriptor exposing the subscription method with its signature and docstring."""
-
-    def __init__(self, event_name: str, func: Callable[..., Any]):
-        self.event_name = event_name
-        self.func = func
-        functools.update_wrapper(self, func)
-
-    def __get__(self, instance: BaseWidgetModel | None, owner: type[BaseWidgetModel]) -> Any:
-        if instance is None:
-            return self
-        return BoundEventSubscriber[P](instance, self.event_name, self.__doc__)
-
-
 class BaseWidgetModel(BaseModel):
-    model_config = pydantic.ConfigDict(ignored_types=(EventSubscribeDescriptor,))
-
-    def __init_subclass__(cls, widget: str, **kwargs):
+    def __init_subclass__(cls, widget: str, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         if not hasattr(cls, _WIDGET_KEY):
             setattr(cls, _WIDGET_KEY, widget)
-        # Scan for event callbacks members and register them
-        events_callback = {}
-        for attr_value in cls.__dict__.values():
-            if callable(attr_value) and hasattr(attr_value, "_callback_on_event"):
-                event_name = attr_value._callback_on_event
-                events_callback[event_name] = attr_value
-        cls._events_callback = events_callback
 
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self._anywidget: NeoscopeAnyWidget[Self] | None = None
-        self._event_listeners: dict[str, list[Callable[..., Any]]] = {}
+        self._change_watchers: list[tuple[bool, Callable[[str, Any], None]]] = []
+        self._command_watchers: list[Callable[[str, list[Any]], None]] = []
 
     @classmethod
     def widget_name(cls) -> str:
-        """Get the widget name associated with the model."""
         if not issubclass(cls, BaseWidgetModel):
             raise TypeError(f"cls must be a subclass of BaseWidgetModel, got {cls}")
         widget_name = getattr(cls, _WIDGET_KEY, None)
@@ -62,8 +36,24 @@ class BaseWidgetModel(BaseModel):
             raise ValueError(f"Widget name not found for model {cls.__name__}")
         return widget_name
 
+    ### ROOT WATCHERS & PROPAGATION ###
+    def on_change(self, callback: Callable[[str, Any], None], silenceable: bool = False) -> None:
+        self._change_watchers.append((silenceable, callback))
+
+    def on_command(self, callback: Callable[[str, list[Any]], None]) -> None:
+        self._command_watchers.append(callback)
+
+    def _notify_change(self, field: str, value: Any) -> None:
+        for silenceable, watcher in self._change_watchers:
+            if not silenceable or not self._silence_change_notifications:
+                watcher(field, value)
+
+    def _notify_command(self, cmd_name: str, args: list[Any]) -> None:
+        for watcher in self._command_watchers:
+            watcher(cmd_name, args)
+
     ### STATE SYNCHRONIZATION ###
-    def on_frontend_change(self, keys: str | Sequence[str], value) -> bool:
+    def on_frontend_change(self, keys: str | Sequence[str], value: Any) -> bool:
         """Update the model when a state patch is received from the frontend."""
         if self._silence_change_notifications:
             return False
@@ -77,7 +67,6 @@ class BaseWidgetModel(BaseModel):
 
         last_key = keys[-1]
 
-        # Explicit deletion of a dictionary key
         if value == _DELETED:
             if isinstance(curr, dict) and last_key in curr:
                 with self._silence_change_notifications:
@@ -85,7 +74,6 @@ class BaseWidgetModel(BaseModel):
                 return True
             return False
 
-        # Block frontend -> Python updates on cached resource fields (strictly read-only from frontend)
         if isinstance(curr, BaseModel):
             raw_current = curr.__dict__.get(last_key)
             if isinstance(raw_current, _CachedValue) or (isinstance(value, str) and value.startswith(RSC_PREFIX)):
@@ -101,110 +89,22 @@ class BaseWidgetModel(BaseModel):
                 return False
         return True
 
-    ### EVENT HANDLING ###
-    def _add_event_listener(self, event_name: str, callback: Callable[..., Any]) -> EventSubscription:
-        """Add a dynamic event listener for the given event name and return an EventSubscription to manage it."""
-        listeners = self._event_listeners.setdefault(event_name, [])
-        listeners.append(callback)
-
-        def _remove() -> None:
-            if callback in listeners:
-                listeners.remove(callback)
-
-        return EventSubscription(_remove)
-
-    def _dispatch_event(self, event_name: str, args: Sequence[Any] = (), kwargs: dict[str, Any] | None = None) -> None:
-        """Call the internal event handler and all dynamic event listeners for the given event name."""
-        kwargs = kwargs or {}
-
-        internal_cb = type(self)._events_callback.get(event_name)
-        if internal_cb is not None:
-            internal_cb(self, *args, **kwargs)
-
-        for listener in list(self._event_listeners.get(event_name, [])):
-            listener(*args, **kwargs)
-
     ### ANYWIDGET INTEGRATION ###
-    def anywidget(self, single: bool = False) -> NeoscopeAnyWidget[Self]:
-        """Create a NeoscopeAnyWidget instance from the model."""
+    def anywidget(self) -> NeoscopeAnyWidget[Self]:
         from .anywidget import render_anywidget
 
-        if single:
-            return render_anywidget(self)
-
-        if self._anywidget is None:
-            self._anywidget = render_anywidget(self)
-        return self._anywidget
+        return render_anywidget(self)
 
     ### STREAMLIT INTEGRATION ###
     @classmethod
     def streamlit_component(cls) -> Callable[..., Any]:
-        """Create a Streamlit widget from the model."""
         from .streamlit import streamlit_component
 
         if not hasattr(cls, "_streamlit_component"):
             cls._streamlit_component = streamlit_component(cls.widget_name())
         return cls._streamlit_component
 
-    def streamlit(self, key=None) -> Any:
-        """Render the model as a Streamlit component."""
+    def streamlit(self, key: Any = None) -> Any:
         from .streamlit import render_streamlit
 
         return render_streamlit(self, key=key)
-
-
-################################################
-# == Event subscription management ===
-################################################
-class EventSubscription:
-    """Handle returned when subscribing to an event, allowing to unsubscribe."""
-
-    def __init__(self, unsubscribe_fn: Callable[[], None]):
-        self._unsubscribe_fn = unsubscribe_fn
-        self._active = True
-
-    def unsubscribe(self) -> None:
-        """Unsubscribe the callback from the event."""
-        if self._active:
-            self._unsubscribe_fn()
-            self._active = False
-
-    def __enter__(self) -> Self:
-        return self
-
-    def __exit__(self, *args: object) -> None:
-        self.unsubscribe()
-
-
-class BoundEventSubscriber[**P]:
-    """Object bound to a model instance, allowing to subscribe to an event with a callback."""
-
-    def __init__(self, model: BaseWidgetModel, event_name: str, doc: str | None = None):
-        self._model = model
-        self._event_name = event_name
-        self.__doc__ = doc
-
-    def __call__(self, callback: Callable[P, Any]) -> EventSubscription:
-        """Register a callback for the event and return an EventSubscription to manage it."""
-        return self._model._add_event_listener(self._event_name, callback)
-
-
-def event(name: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-    """Decorator for marking an internal method as the default handler for an event."""
-
-    def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
-        func._callback_on_event = name
-        return func
-
-    return decorator
-
-
-def event_subscribe(
-    name: str,
-) -> Callable[[Callable[P, Any]], EventSubscribeDescriptor[P]]:
-    """Decorator for exposing a typed and documented subscription method on the model."""
-
-    def decorator(func: Callable[P, Any]) -> EventSubscribeDescriptor[P]:
-        return EventSubscribeDescriptor[P](name, func)
-
-    return decorator

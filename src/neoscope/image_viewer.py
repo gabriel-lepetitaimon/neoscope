@@ -29,4 +29,3 @@ class ImageViewer(BaseWidgetModel, widget="ImageViewer"):
             y (int): The y-coordinate of the click event.
             x (int): The x-coordinate of the click event.
         """
-        pass

@@ -1,8 +1,16 @@
 import * as React from "react";
-import { cachedField, createNeoscopeRenderer, createNeoscopeStore, field, useCache } from "./framework-glue/base";
+import {
+  cachedField,
+  createNeoscopeRenderer,
+  createNeoscopeStore,
+  ModelSchema,
+  event,
+  command,
+  useCache,
+} from "./framework-glue/base";
 import { useZoomTransform, ZoomAreaController } from "./utils/zoom-area-controller";
 import { useSceneMouseEventListener } from "./utils/zoom-area-events";
-import { Point, PointLike, Rect } from "./utils/geometry";
+import { asRect, Point, PointLike, Rect, RectLike } from "./utils/geometry";
 import { ImageStr, parseImageString } from "./utils/image";
 import RulerAxis from "./components/RulerAxis";
 
@@ -17,12 +25,12 @@ import { fieldRect } from "./framework-glue/basic-fields";
 const Model = {
   image: cachedField<ImageStr>({ width: 0, height: 0, data: "" }, { deserialize: (bytes) => parseImageString(bytes) }),
   domain: fieldRect(() => new Rect(new Point(0, 0), new Point(1, 1))),
-};
-interface Events {
-  onClick: (y: number, x: number) => void;
-}
+  onClick: event<(y: number, x: number) => void>(),
+  resetView: command<() => void>(),
+  ensureVisible: command<(rect: RectLike, animate?: boolean) => void>(),
+} satisfies ModelSchema;
 
-const [createImageViewerStore, useImageViewerStore] = createNeoscopeStore<Events>()(Model);
+const [createImageViewerStore, useImageViewerStore] = createNeoscopeStore(Model);
 
 type CursorStore = {
   cursorPos: PointLike | null;
@@ -39,7 +47,7 @@ const useCursorStore = createInstanciatedStore<CursorStore>("ImageViewer.cursor"
 
 const ImageViewer = () => {
   // === UNPACK STATE ===
-  const { image, onClick, domain } = useImageViewerStore();
+  const { image, onClick, resetView, ensureVisible, domain } = useImageViewerStore();
   const [{ data }, loading] = useCache(image);
   const leftRuler = true;
   const topRuler = true;
@@ -52,6 +60,10 @@ const ImageViewer = () => {
     { onClick: (ev) => onClick(ev.cursor.y, ev.cursor.x) },
     useCursorStore.getState(cursorInstance).setCursorPos,
   );
+  resetView(() => zoomController.setZoom(0));
+  ensureVisible((rect, animate) => {
+    zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : undefined);
+  });
 
   // --- Scene Transform ---
   const t = zoomState;

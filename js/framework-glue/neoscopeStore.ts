@@ -14,73 +14,145 @@ type NeoscopeStoreOptions<
   actions?: Actions<Model, ActionsList>;
 };
 
-export function createNeoscopeStore<EventsList extends EventMap<EventsList> = {}>() {
-  return function <S extends ModelSchema, ActionsList extends Record<string, (...args: any[]) => any> = {}>(
-    schema: S,
-    options?: NeoscopeStoreOptions<InferModel<S>, ActionsList>,
-  ): [
-    NeoscopeStoreFactory<InferModel<S>, ActionsList, EventsList>,
-    UseNeoscopeBoundStore<InferModel<S> & ActionsList & EventsList>,
-  ] {
-    type Model = InferModel<S>;
+export type CommandHook<Fn extends (...args: any[]) => any> = (handler: Fn) => void;
 
-    // 1. Factory function that creates a new isolated store instance
-    const createStoreInstance = (emitEvent?: EventEmitter): NeoscopeStore<Model, ActionsList, EventsList> => {
-      const actions: Actions<Model, ActionsList> = options?.actions ?? (() => ({}) as ActionsList);
-      const initialState = buildInitialState(schema);
+export function createNeoscopeStore<
+  S extends ModelSchema,
+  ActionsList extends Record<string, (...args: any[]) => any> = {},
+>(
+  schema: S,
+  options?: NeoscopeStoreOptions<InferModel<S>, ActionsList>,
+): [NeoscopeStoreFactory<InferModel<S>, ActionsList>, UseNeoscopeBoundStore<InferModel<S> & ActionsList>] {
+  type Model = InferModel<S>;
 
-      const store = create<Model & ActionsList>((set) => ({
-        ...initialState,
-        ...actions(
-          set as (
-            partial: Model | Partial<Model> | ((state: Model) => Model | Partial<Model>),
-            replace?: false,
-          ) => void,
-        ),
-      })) as NeoscopeStore<Model, ActionsList, EventsList>;
+  // 1. Factory function that creates a new isolated store instance
+  const createStoreInstance = (emitEvent?: EventEmitter): NeoscopeStore<Model, ActionsList> => {
+    const actions: Actions<Model, ActionsList> = options?.actions ?? (() => ({}) as ActionsList);
+    const initialState = buildInitialState(schema);
+    const commandHandlers = new Map<string, (...args: any[]) => any>();
+    const commandHooks = new Map<string, CommandHook<any>>();
 
-      store.schema = schema;
-      store.initialState = () => buildInitialState(schema);
-      store.emitEvent = emitEvent;
+    const store = create<Model & ActionsList>((set) => ({
+      ...initialState,
+      ...actions(
+        set as (partial: Model | Partial<Model> | ((state: Model) => Model | Partial<Model>), replace?: false) => void,
+      ),
+    })) as NeoscopeStore<Model, ActionsList>;
 
-      return store;
+    store.schema = schema;
+    store.initialState = () => buildInitialState(schema);
+    store.emitEvent = emitEvent;
+
+    store.registerCommand = (name, handler) => {
+      commandHandlers.set(name, handler);
+      return () => {
+        if (commandHandlers.get(name) === handler) {
+          commandHandlers.delete(name);
+        }
+      };
     };
 
-    // 2. Hook that consumes the store provided by the React context
-    const useScopedStore: UseNeoscopeBoundStore<Model & ActionsList & EventsList> = <U>(
-      selector?: (state: Model & ActionsList & EventsList) => U,
-    ) => {
-      const ctx = React.useContext(NeoscopeStoreContext);
-      if (!ctx) throw new Error("This hook must be used within a NeoscopeStoreContext provider.");
-      const { store } = ctx;
-
-      // Create a proxy to intercept event calls and forward them to the store's emitEvent function
-      const createStateProxy = (targetState: any) =>
-        new Proxy(targetState, {
-          get(target, prop, receiver) {
-            if (Reflect.has(target, prop)) return Reflect.get(target, prop, receiver);
-            if (typeof prop !== "string") return undefined;
-
-            return (...args: any[]) => {
-              if (store.emitEvent) store.emitEvent(prop, args);
-              else console.warn(`[Neoscope] The event "${prop}" was called but no emitter is attached.`);
-            };
-          },
-        });
-
-      return selector ? store((state) => selector(createStateProxy(state))) : createStateProxy(store());
+    store.dispatchCommand = (name, args = [], kwargs) => {
+      const handler = commandHandlers.get(name);
+      if (!handler) {
+        console.warn(`[Neoscope] No handler registered for command "${name}".`);
+        return undefined;
+      }
+      if (kwargs && Object.keys(kwargs).length > 0) {
+        return handler(...args, kwargs);
+      }
+      return handler(...args);
     };
 
-    return [createStoreInstance, useScopedStore];
+    store._getOrCreateCommandHook = (path: string): CommandHook<any> => {
+      let hookFn = commandHooks.get(path);
+      if (!hookFn) {
+        hookFn = (handler: (...args: any[]) => any) => {
+          const handlerRef = React.useRef(handler);
+          handlerRef.current = handler;
+
+          React.useEffect(() => {
+            return store.registerCommand(path, (...args: any[]) => handlerRef.current(...args));
+          }, []);
+        };
+        commandHooks.set(path, hookFn);
+      }
+      return hookFn;
+    };
+
+    return store;
   };
+
+  // 2. Hook that consumes the store provided by the React context
+  const useScopedStore: UseNeoscopeBoundStore<Model & ActionsList> = <U>(
+    selector?: (state: Model & ActionsList) => U,
+  ) => {
+    const ctx = React.useContext(NeoscopeStoreContext);
+    if (!ctx) throw new Error("This hook must be used within a NeoscopeStoreContext provider.");
+    const { store } = ctx;
+
+    const rootNode: SubModelDef<S> = { __kind: "submodel", schema };
+    const wrapWithProxy = (state: any) => createScopedProxy(rootNode, state, "", store);
+
+    return selector ? store((state) => selector(wrapWithProxy(state))) : wrapWithProxy(store());
+  };
+
+  return [createStoreInstance, useScopedStore];
+}
+
+function createScopedProxy(node: SchemaNode, targetObj: any, prefix: string, store: NeoscopeStore<any, any>): any {
+  if (!targetObj || typeof targetObj !== "object") return targetObj;
+
+  return new Proxy(targetObj, {
+    get(target, prop, receiver) {
+      if (typeof prop !== "string") return Reflect.get(target, prop, receiver);
+      const path = prefix ? `${prefix}.${prop}` : prop;
+
+      let childNode: SchemaNode | undefined;
+      if (node.__kind === "submodel") {
+        childNode = node.schema[prop];
+      } else if (node.__kind === "submodel_discriminated") {
+        const tag = target[node.discriminatorKey] ?? node.defaultSchemaKey;
+        childNode = tag ? node.schemas[tag]?.[prop] : undefined;
+      } else if (node.__kind === "record") {
+        childNode = { __kind: "submodel", schema: node.itemSchema };
+      } else if (node.__kind === "record_discriminated") {
+        const tag = target[prop]?.[node.discriminatorKey];
+        childNode = tag ? { __kind: "submodel", schema: node.schemas[tag] } : undefined;
+      }
+
+      if (childNode?.__kind === "event") {
+        return (...args: any[]) => {
+          if (store.emitEvent) store.emitEvent(path, args);
+          else console.warn(`[Neoscope] The event "${path}" was called but no emitter is attached.`);
+        };
+      }
+
+      if (childNode?.__kind === "command") {
+        return store._getOrCreateCommandHook(path);
+      }
+
+      const rawVal = Reflect.get(target, prop, receiver);
+      if (
+        childNode &&
+        (childNode.__kind === "submodel" ||
+          childNode.__kind === "submodel_discriminated" ||
+          childNode.__kind === "record" ||
+          childNode.__kind === "record_discriminated")
+      ) {
+        return createScopedProxy(childNode, rawVal, path, store);
+      }
+
+      return rawVal;
+    },
+  });
 }
 
 // === STORE TYPE ===
 export type NeoscopeStore<
   Model extends Record<string, any>,
   ActionsList extends Record<string, (...args: any[]) => any>,
-  EventsList extends EventMap = {},
-> = UseBoundStore<StoreApi<Model & ActionsList & EventsList>> & StoreExtensions<Model>;
+> = UseBoundStore<StoreApi<Model & ActionsList>> & StoreExtensions<Model>;
 
 // --- Actions & Events ---
 export type Actions<Model extends Record<string, any>, ActionsList extends Record<string, (...args: any[]) => any>> = (
@@ -97,14 +169,16 @@ interface StoreExtensions<Model extends Record<string, any>> {
   schema: ModelSchema;
   initialState: () => Model;
   emitEvent?: EventEmitter;
+  registerCommand: (name: string, handler: (...args: any[]) => any) => () => void;
+  dispatchCommand: (name: string, args?: any[], kwargs?: Record<string, any>) => any;
+  _getOrCreateCommandHook: (path: string) => CommandHook<any>;
 }
 
 // === NeoscopeStoreFactory ===
 export type NeoscopeStoreFactory<
   Model extends Record<string, any>,
   ActionsList extends Record<string, (...args: any[]) => any>,
-  EventsList extends EventMap<EventsList> = {},
-> = (emitEvent?: EventEmitter) => NeoscopeStore<Model, ActionsList, EventsList>;
+> = (emitEvent?: EventEmitter) => NeoscopeStore<Model, ActionsList>;
 
 export interface NeoscopeContextValue {
   store: NeoscopeStore<any, any>;
@@ -163,13 +237,26 @@ export interface RecordDiscriminatedDef<
   default: Record<string, InferUnionModel<M>>;
 }
 
+export interface EventDef<Fn extends (...args: any[]) => void = (...args: any[]) => void> {
+  readonly __kind: "event";
+  readonly _signature?: Fn;
+}
+
+export interface CommandDef<Fn extends (...args: any[]) => any = (...args: any[]) => any> {
+  readonly __kind: "command";
+  readonly _signature?: Fn;
+}
+
 export type SchemaNode =
   | FieldDef<any>
   | CachedFieldDef<any>
+  | EventDef<any>
+  | CommandDef<any>
   | SubModelDef<any>
   | SubModelDiscriminatedDef<any, any>
   | RecordDef<any>
   | RecordDiscriminatedDef<any, any>;
+
 export type ModelSchema = { [key: string]: SchemaNode };
 
 /** Declare a standard synchronized field in the model */
@@ -186,6 +273,16 @@ export function cachedField<T>(
   opts?: { deserialize?: ResourceDeserializer<T> },
 ): CachedFieldDef<T> {
   return { __kind: "cached_field", default: defaultValue, ...opts };
+}
+
+/** Declare an event callback emitted from Frontend -> Python */
+export function event<Fn extends (...args: any[]) => void>(): EventDef<Fn> {
+  return { __kind: "event" };
+}
+
+/** Declare an imperative command invoked from Python -> Frontend */
+export function command<Fn extends (...args: any[]) => any>(): CommandDef<Fn> {
+  return { __kind: "command" };
 }
 
 /** Declare a field referencing another model as a submodel */
@@ -241,21 +338,23 @@ export type InferModel<S extends ModelSchema> = {
     ? T
     : S[K] extends CachedFieldDef<any>
       ? CacheKey<S[K]>
-      : S[K] extends SubModelDef<infer Sub>
-        ? InferModel<Sub>
-        : S[K] extends SubModelDiscriminatedDef<any, infer M>
-          ? InferUnionModel<M>
-          : S[K] extends RecordDef<infer Item>
-            ? Record<string, InferModel<Item>>
-            : S[K] extends RecordDiscriminatedDef<any, infer M>
-              ? Record<string, InferUnionModel<M>>
-              : never;
+      : S[K] extends EventDef<infer Fn>
+        ? Fn
+        : S[K] extends CommandDef<infer Fn>
+          ? CommandHook<Fn>
+          : S[K] extends SubModelDef<infer Sub>
+            ? InferModel<Sub>
+            : S[K] extends SubModelDiscriminatedDef<any, infer M>
+              ? InferUnionModel<M>
+              : S[K] extends RecordDef<infer Item>
+                ? Record<string, InferModel<Item>>
+                : S[K] extends RecordDiscriminatedDef<any, infer M>
+                  ? Record<string, InferUnionModel<M>>
+                  : never;
 };
 
 /** Automatic type inference for useNeoscopeStore of a Model schema */
-export type UseModelSchema<S extends ModelSchema> = UseNeoscopeBoundStore<
-  InferModel<S> & Actions<any, any> & EventMap<any>
->;
+export type UseModelSchema<S extends ModelSchema> = UseNeoscopeBoundStore<InferModel<S> & Actions<any, any>>;
 
 /** Resolve a schema node based on a path of keys */
 export function resolveSchemaNode(
@@ -550,8 +649,8 @@ export function computeStateDiff(
 
     if (prevVal === nextVal) continue;
 
-    if (node.__kind === "cached_field") {
-      // Cached resources are strictly read-only from the frontend perspective
+    if (node.__kind === "cached_field" || node.__kind === "event" || node.__kind === "command") {
+      // Events, commands, and cached resources are not synchronized as state diffs
       continue;
     } else if (node.__kind === "field") {
       diff[path] = serializeNode(node, nextVal);

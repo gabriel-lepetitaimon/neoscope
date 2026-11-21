@@ -1,5 +1,5 @@
-from .base_model import BaseModel
-from .base_widget_model import BaseWidgetModel, event, event_subscribe
+from .base_model import BaseModel, command, event, event_subscribe
+from .base_widget_model import BaseWidgetModel
 
 
 class HelloButton(BaseWidgetModel, widget="HelloButton"):

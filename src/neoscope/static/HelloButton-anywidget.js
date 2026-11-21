@@ -14275,40 +14275,100 @@ const createImpl = (createState) => {
   return useBoundStore;
 };
 const create = ((createState) => createState ? createImpl(createState) : createImpl);
-function createNeoscopeStore() {
-  return function(schema, options) {
-    const createStoreInstance = (emitEvent) => {
-      const actions = options?.actions ?? (() => ({}));
-      const initialState = buildInitialState(schema);
-      const store = create((set) => ({
-        ...initialState,
-        ...actions(
-          set
-        )
-      }));
-      store.schema = schema;
-      store.initialState = () => buildInitialState(schema);
-      store.emitEvent = emitEvent;
-      return store;
-    };
-    const useScopedStore = (selector) => {
-      const ctx = reactExports.useContext(NeoscopeStoreContext);
-      if (!ctx) throw new Error("This hook must be used within a NeoscopeStoreContext provider.");
-      const { store } = ctx;
-      const createStateProxy = (targetState) => new Proxy(targetState, {
-        get(target, prop, receiver) {
-          if (Reflect.has(target, prop)) return Reflect.get(target, prop, receiver);
-          if (typeof prop !== "string") return void 0;
-          return (...args) => {
-            if (store.emitEvent) store.emitEvent(prop, args);
-            else console.warn(`[Neoscope] The event "${prop}" was called but no emitter is attached.`);
-          };
+function createNeoscopeStore(schema, options) {
+  const createStoreInstance = (emitEvent) => {
+    const actions = (() => ({}));
+    const initialState = buildInitialState(schema);
+    const commandHandlers = /* @__PURE__ */ new Map();
+    const commandHooks = /* @__PURE__ */ new Map();
+    const store = create((set) => ({
+      ...initialState,
+      ...actions(
+        set
+      )
+    }));
+    store.schema = schema;
+    store.initialState = () => buildInitialState(schema);
+    store.emitEvent = emitEvent;
+    store.registerCommand = (name, handler) => {
+      commandHandlers.set(name, handler);
+      return () => {
+        if (commandHandlers.get(name) === handler) {
+          commandHandlers.delete(name);
         }
-      });
-      return selector ? store((state) => selector(createStateProxy(state))) : createStateProxy(store());
+      };
     };
-    return [createStoreInstance, useScopedStore];
+    store.dispatchCommand = (name, args = [], kwargs) => {
+      const handler = commandHandlers.get(name);
+      if (!handler) {
+        console.warn(`[Neoscope] No handler registered for command "${name}".`);
+        return void 0;
+      }
+      if (kwargs && Object.keys(kwargs).length > 0) {
+        return handler(...args, kwargs);
+      }
+      return handler(...args);
+    };
+    store._getOrCreateCommandHook = (path) => {
+      let hookFn = commandHooks.get(path);
+      if (!hookFn) {
+        hookFn = (handler) => {
+          const handlerRef = reactExports.useRef(handler);
+          handlerRef.current = handler;
+          reactExports.useEffect(() => {
+            return store.registerCommand(path, (...args) => handlerRef.current(...args));
+          }, []);
+        };
+        commandHooks.set(path, hookFn);
+      }
+      return hookFn;
+    };
+    return store;
   };
+  const useScopedStore = (selector) => {
+    const ctx = reactExports.useContext(NeoscopeStoreContext);
+    if (!ctx) throw new Error("This hook must be used within a NeoscopeStoreContext provider.");
+    const { store } = ctx;
+    const rootNode = { __kind: "submodel", schema };
+    const wrapWithProxy = (state) => createScopedProxy(rootNode, state, "", store);
+    return selector ? store((state) => selector(wrapWithProxy(state))) : wrapWithProxy(store());
+  };
+  return [createStoreInstance, useScopedStore];
+}
+function createScopedProxy(node, targetObj, prefix, store) {
+  if (!targetObj || typeof targetObj !== "object") return targetObj;
+  return new Proxy(targetObj, {
+    get(target, prop, receiver) {
+      if (typeof prop !== "string") return Reflect.get(target, prop, receiver);
+      const path = prefix ? `${prefix}.${prop}` : prop;
+      let childNode;
+      if (node.__kind === "submodel") {
+        childNode = node.schema[prop];
+      } else if (node.__kind === "submodel_discriminated") {
+        const tag = target[node.discriminatorKey] ?? node.defaultSchemaKey;
+        childNode = tag ? node.schemas[tag]?.[prop] : void 0;
+      } else if (node.__kind === "record") {
+        childNode = { __kind: "submodel", schema: node.itemSchema };
+      } else if (node.__kind === "record_discriminated") {
+        const tag = target[prop]?.[node.discriminatorKey];
+        childNode = tag ? { __kind: "submodel", schema: node.schemas[tag] } : void 0;
+      }
+      if (childNode?.__kind === "event") {
+        return (...args) => {
+          if (store.emitEvent) store.emitEvent(path, args);
+          else console.warn(`[Neoscope] The event "${path}" was called but no emitter is attached.`);
+        };
+      }
+      if (childNode?.__kind === "command") {
+        return store._getOrCreateCommandHook(path);
+      }
+      const rawVal = Reflect.get(target, prop, receiver);
+      if (childNode && (childNode.__kind === "submodel" || childNode.__kind === "submodel_discriminated" || childNode.__kind === "record" || childNode.__kind === "record_discriminated")) {
+        return createScopedProxy(childNode, rawVal, path, store);
+      }
+      return rawVal;
+    }
+  });
 }
 const NeoscopeStoreContext = reactExports.createContext(null);
 function field(defaultValue, opts) {
@@ -14535,7 +14595,7 @@ function computeStateDiff(schema, prevState, nextState, prefix = "", diff = {}) 
     const prevVal = prevState?.[key];
     const nextVal = nextState?.[key];
     if (prevVal === nextVal) continue;
-    if (node.__kind === "cached_field") {
+    if (node.__kind === "cached_field" || node.__kind === "event" || node.__kind === "command") {
       continue;
     } else if (node.__kind === "field") {
       diff[path] = serializeNode(node, nextVal);
@@ -14814,9 +14874,6 @@ const globalObj = globalThis;
 const resourceCache = globalObj[GLOBAL_CACHE_KEY] ?? (globalObj[GLOBAL_CACHE_KEY] = new GlobalResourceCache());
 function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
   const renderHook = ({ model, el }) => {
-    function sendEvent(eventName, args) {
-      model.send({ event: { type: eventName, args } });
-    }
     resourceCache.hydrate(model.get("_cached_resources"));
     const syncMasterCache = (snapshot) => {
       model.set("_cached_resources", snapshot);
@@ -14825,7 +14882,7 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
     const transport = {
       fetchResource: (key) => model.send({ fetchRsc: key })
     };
-    const store = createStore2((eventName, eventArgs) => sendEvent(eventName, eventArgs));
+    const store = createStore2((eventName, eventArgs) => model.send({ event: { type: eventName, eventArgs } }));
     const root = clientExports.createRoot(el);
     el.classList.add("neoscope-widget-root");
     let currentVersion = -1;
@@ -14868,6 +14925,10 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
     });
     function onCustomMessage(msg, buffers) {
       if (!msg || typeof msg !== "object") return;
+      if (msg.command && typeof msg.command === "object" && typeof msg.command.type === "string") {
+        store.dispatchCommand(msg.command.type, msg.command.args ?? []);
+        return;
+      }
       if (msg.rscChunk && buffers && buffers.length > 0) {
         resourceCache.onChunkReceived(msg.rscChunk, buffers[0]);
         return;

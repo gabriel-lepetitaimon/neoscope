@@ -6,7 +6,7 @@ from typing import Any
 
 from .. import __asset_dir__
 from ..utils.safe_import import anywidget, traitlets
-from .base_model import _DELETED, BaseModel, is_deleted
+from .base_model import _DELETED, is_deleted
 from .base_widget_model import _WIDGET_KEY, BaseWidgetModel
 from .resources import ResourceManager
 
@@ -19,26 +19,28 @@ def render_anywidget[MODEL: BaseWidgetModel](widget: MODEL) -> NeoscopeAnyWidget
 
 
 class NeoscopeAnyWidget[MODEL: BaseWidgetModel](anywidget.AnyWidget):
-    """Base class for all widgets in the neoscope package."""
-
     _frontend_data = traitlets.Dict().tag(sync=True)
     _cached_resources = traitlets.Dict().tag(sync=True)
 
     def __init__(self, model: MODEL):
         super().__init__()
-        self._model = weakref.ref(model)
+        self._model: MODEL = model
         self._version = 0
-        # Maps resource key -> active streaming task to prevent duplicate concurrent transfers
         self._active_transfers: dict[str, asyncio.Task[Any]] = {}
         setattr(self, _FRONTEND_DATA_KEY, model.model_dump(mode="json") | {"__version__": self._version})
         self.on_msg(self.on_msg_received)
         model.on_change(self.on_python_model_change, silenceable=True)
+        model.on_command(self.on_python_command)
 
         weak_self = weakref.ref(self)
         ResourceManager.get().on_preload(
             model,
             lambda key: self._schedule_stream(key) if (self := weak_self()) is not None else None,
         )
+
+    def on_python_command(self, cmd_name: str, args: list[Any]) -> None:
+        """Forward an imperative command call from Python to the frontend store."""
+        self.send({"command": {"type": cmd_name, "args": args}})
 
     def _schedule_stream(self, key: str) -> None:
         """Schedule an asynchronous chunked binary transfer for `key` if not already in flight."""
@@ -49,7 +51,7 @@ class NeoscopeAnyWidget[MODEL: BaseWidgetModel](anywidget.AnyWidget):
         task.add_done_callback(lambda _t, k=key: self._active_transfers.pop(k, None))
 
     def on_python_model_change(self, field: str, value: Any) -> None:
-        model = self._model()
+        model = self._model
         if model is None or model._silence_change_notifications:
             return
 
@@ -60,7 +62,7 @@ class NeoscopeAnyWidget[MODEL: BaseWidgetModel](anywidget.AnyWidget):
 
     def on_msg_received(self, widget: Any, msg: Any, buffers: Any) -> None:
         """Handle custom messages received from the frontend (events, state patches, resource fetches)."""
-        model = self._model()
+        model = self._model
         self._last_received_msg = msg
         if model is None:
             return

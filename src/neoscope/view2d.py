@@ -34,7 +34,6 @@ class View2D(BaseWidgetModel, widget="View2D"):
             y (int): The y-coordinate of the click event.
             x (int): The x-coordinate of the click event.
         """
-        pass
 
     def add_layer(self, name: str, layer: Layer2D) -> None:
         """Add a layer to the image viewer.

@@ -361,17 +361,17 @@ export class Rect {
   }
 }
 
-interface PointRectLike {
+export interface PointRectLike {
   topLeft: PointLike;
   bottomRight: PointLike;
 }
-interface SideRectLike {
+export interface SideRectLike {
   top: number;
   left: number;
   bottom: number;
   right: number;
 }
-interface SizeRectLike {
+export interface SizeRectLike {
   width: number;
   height: number;
   y: number;

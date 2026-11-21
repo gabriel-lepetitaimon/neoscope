@@ -1,14 +1,21 @@
 import * as React from "react";
-import { createNeoscopeRenderer, createNeoscopeStore, field } from "./framework-glue/base";
+import {
+  createNeoscopeRenderer,
+  createNeoscopeStore,
+  field,
+  event,
+  command,
+  ModelSchema,
+  recordOfDiscriminated,
+} from "./framework-glue/base";
 import { useZoomTransform, ZoomAreaController } from "./utils/zoom-area-controller";
 import { useSceneMouseEventListener } from "./utils/zoom-area-events";
-import { asRectOrNull, Point, PointLike, Rect } from "./utils/geometry";
+import { asRect, asRectOrNull, Point, PointLike, Rect, RectLike } from "./utils/geometry";
 import RulerAxis from "./components/RulerAxis";
 
 import "./css/ImageViewer.css";
 import CursorOverlay from "./components/CursorOverlay";
 import { createInstanciatedStore } from "./utils/zustand";
-import { ModelSchema, recordOfDiscriminated } from "./framework-glue/neoscopeStore";
 import { fieldRectOrNull } from "./framework-glue/basic-fields";
 import { LayerSchemas, LayersRenderer } from "./layers-2d/layers-renderer";
 
@@ -20,13 +27,12 @@ const Model = {
   domain: fieldRectOrNull(),
   leftRuler: field(true),
   topRuler: field(true),
+  onClick: event<(y: number, x: number) => void>(),
+  resetView: command<() => void>(),
+  ensureVisible: command<(rect: RectLike, animate?: boolean) => void>(),
 } satisfies ModelSchema;
 
-interface Events {
-  onClick: (y: number, x: number) => void;
-}
-
-const [createView2DStore, useView2DModel] = createNeoscopeStore<Events>()(Model);
+const [createView2DStore, useView2DModel] = createNeoscopeStore(Model);
 
 type CursorStore = {
   cursorPos: PointLike | null;
@@ -44,7 +50,7 @@ const useCursorStore = createInstanciatedStore<CursorStore>("ImageViewer.cursor"
 const View2D = () => {
   // === UNPACK STATE ===
   const syncCursor = 0;
-  const { onClick, leftRuler, topRuler, layers } = useView2DModel();
+  const { onClick, resetView, ensureVisible, leftRuler, topRuler, layers } = useView2DModel();
   let domain = asRectOrNull(useView2DModel((state) => state.domain));
   if (!domain)
     domain = Object.values(layers).reduce(
@@ -60,6 +66,10 @@ const View2D = () => {
     { onClick: (ev) => onClick(ev.cursor.y, ev.cursor.x) },
     useCursorStore.getState(syncCursor).setCursorPos,
   );
+  resetView(() => zoomController.setZoom(0));
+  ensureVisible((rect, animate) => {
+    zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : undefined);
+  });
 
   // --- Scene Transform ---
   const t = zoomState;

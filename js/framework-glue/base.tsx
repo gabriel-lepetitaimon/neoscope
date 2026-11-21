@@ -17,14 +17,18 @@ export type {
   NeoscopeStore,
   NeoscopeStoreFactory,
   UseModelSchema,
+  ModelSchema,
   InferModel,
   CachedFieldDef,
   CacheKey,
   NeoscopeTransport,
+  CommandHook,
 } from "./neoscopeStore";
 export {
   createNeoscopeStore,
   field,
+  event,
+  command,
   cachedField,
   subModel,
   subModelDiscriminated,
@@ -74,10 +78,10 @@ export function useCache<S extends CachedFieldDef<any>>(
 
 export function createNeoscopeRenderer<Model extends Record<string, any>>(
   render: () => React.ReactNode,
-  createStore: NeoscopeStoreFactory<Model, any, any>,
+  createStore: NeoscopeStoreFactory<Model, any>,
   opts?: WidgetRendererOpts,
 ) {
-  const renderWithStore = (store: NeoscopeStore<Model, any, any>, transport: NeoscopeTransport = {}) => (
+  const renderWithStore = (store: NeoscopeStore<Model, any>, transport: NeoscopeTransport = {}) => (
     <NeoscopeWidgetContainer store={store} transport={transport} opts={opts}>
       {render()}
     </NeoscopeWidgetContainer>
@@ -92,7 +96,7 @@ export function createNeoscopeRenderer<Model extends Record<string, any>>(
     NeoscopeWidgetContainer
    ============================================================== */
 interface NeoscopeWidgetContainerProps {
-  store: NeoscopeStore<any, any, any>;
+  store: NeoscopeStore<any, any>;
   transport: NeoscopeTransport;
   opts?: WidgetRendererOpts;
   children: React.ReactNode;
