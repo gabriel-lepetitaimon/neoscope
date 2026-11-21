@@ -65,59 +65,36 @@ async function streamResourceFromHttp(key: string, onFallback: () => void): Prom
       return;
     }
 
-    const totalBytes = Number(response.headers.get("Content-Length") ?? 0);
     const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
 
-    if (totalBytes > 0) {
-      let offset = 0;
-      let chunkIndex = 0;
-      const estimatedChunks = Math.max(1, Math.ceil(totalBytes / 65536));
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!value || value.byteLength === 0) continue;
-
-        const isLast = offset + value.byteLength >= totalBytes;
-        const totalChunks = isLast ? chunkIndex + 1 : Math.max(estimatedChunks, chunkIndex + 2);
-
-        resourceCache.onChunkReceived(
-          { key, index: chunkIndex, totalChunks, totalBytes, offset },
-          new DataView(value.buffer, value.byteOffset, value.byteLength),
-        );
-
-        offset += value.byteLength;
-        chunkIndex += 1;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        chunks.push(value);
+        totalBytes += value.byteLength;
       }
-
-      if (offset === 0) {
-        resourceCache.onChunkReceived(
-          { key, index: 0, totalChunks: 1, totalBytes: 0, offset: 0 },
-          new DataView(new ArrayBuffer(0)),
-        );
-      }
-    } else {
-      const chunks: Uint8Array[] = [];
-      let received = 0;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          chunks.push(value);
-          received += value.byteLength;
-        }
-      }
-      const fullBuffer = new Uint8Array(received);
-      let pos = 0;
-      for (const c of chunks) {
-        fullBuffer.set(c, pos);
-        pos += c.byteLength;
-      }
-      resourceCache.onChunkReceived(
-        { key, index: 0, totalChunks: 1, totalBytes: received, offset: 0 },
-        new DataView(fullBuffer.buffer, fullBuffer.byteOffset, fullBuffer.byteLength),
-      );
     }
+
+    const fullBuffer = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      fullBuffer.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+
+    resourceCache.onChunkReceived(
+      {
+        key,
+        index: 0,
+        totalChunks: 1,
+        totalBytes,
+        offset: 0,
+      },
+      new DataView(fullBuffer.buffer, fullBuffer.byteOffset, fullBuffer.byteLength),
+    );
   } catch {
     resourceCache.onError(key);
   }
@@ -136,25 +113,12 @@ export function createStreamlitRenderer<Model extends Record<string, any>>(
       throw new Error("Unexpected: React root element not found");
     }
 
-    // 1. Hydrate cache if fallback base64 resources were bundled in `data`
-    if (data?._resources && Object.keys(data._resources).length > 0) {
-      resourceCache.hydrate(data._resources);
-    }
-
-    // 2. Get or create the Streamlit widget instance for this DOM container
+    // 1. Get or create the Streamlit widget instance for this DOM container
     let instance = instances.get(parentElement);
     if (!instance) {
       const transport: NeoscopeTransport = {
         fetchResource: (key: string) => {
-          const triggerFallback = () => instance?.setTriggerValue("fetchRsc", { key, seq: Date.now() });
-          if (instance?.httpEnabled) {
-            void streamResourceFromHttp(key, () => {
-              if (instance) instance.httpEnabled = false;
-              triggerFallback();
-            });
-          } else {
-            triggerFallback();
-          }
+          void streamResourceFromHttp(key, () => resourceCache.onError(key));
         },
       };
 
@@ -195,7 +159,7 @@ export function createStreamlitRenderer<Model extends Record<string, any>>(
 
     const { root, store, transport } = instance;
 
-    // 3. If this DOM instance mounted mid-session (e.g. after switching st.tabs / pages)
+    // 2. If this DOM instance mounted mid-session (e.g. after switching st.tabs / pages)
     // and didn't receive a full state snapshot, request one immediately.
     if (!instance.hasFullSync) {
       instance.hasFullSync = true;
@@ -211,7 +175,7 @@ export function createStreamlitRenderer<Model extends Record<string, any>>(
       };
     }
 
-    // 4. Frontend (Zustand) -> Python (Batched flat state diff)
+    // 3. Frontend (Zustand) -> Python (Batched flat state diff)
     let sendTimeout: ReturnType<typeof setTimeout> | null = null;
     let pendingPatch: Record<string, any> = {};
 
@@ -237,7 +201,7 @@ export function createStreamlitRenderer<Model extends Record<string, any>>(
       }
     });
 
-    // 5. Python -> Frontend: Apply incoming incremental patch (deduplicated by version)
+    // 4. Python -> Frontend: Apply incoming incremental patch (deduplicated by version)
     const incomingVersion = data?._version ?? 0;
     if (data?._patch && incomingVersion > instance.lastAppliedVersion) {
       instance.lastAppliedVersion = incomingVersion;
@@ -259,10 +223,10 @@ export function createStreamlitRenderer<Model extends Record<string, any>>(
       }
     }
 
-    // 6. Render React component tree
+    // 5. Render React component tree
     root.render(render(store, transport));
 
-    // 7. Execute newly queued imperative commands
+    // 6. Execute newly queued imperative commands
     if (Array.isArray(data?._commands) && data._commands.length > 0) {
       queueMicrotask(() => {
         for (const cmd of data._commands!) {
@@ -273,7 +237,7 @@ export function createStreamlitRenderer<Model extends Record<string, any>>(
       });
     }
 
-    // 8. Cleanup on DOM unmount (frees Zustand store & React tree immediately)
+    // 7. Cleanup on DOM unmount (frees Zustand store & React tree immediately)
     return () => {
       if (sendTimeout) {
         clearTimeout(sendTimeout);

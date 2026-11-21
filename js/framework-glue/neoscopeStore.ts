@@ -1,8 +1,8 @@
 import * as React from "react";
 import { create, StoreApi, UseBoundStore } from "zustand";
-import { CachedFieldDef, CacheKey, NeoscopeTransport, ResourceDeserializer } from "./resourceCache";
+import { CachedFieldDef, CacheKey, NeoscopeTransport } from "./resourceCache";
 
-export type { CachedFieldDef, CacheKey, NeoscopeTransport, ResourceDeserializer };
+export type { CachedFieldDef, CacheKey, NeoscopeTransport };
 
 // ============================================================================
 //   --- NEOSCOPE STORE FACTORY ---
@@ -58,9 +58,8 @@ export function createNeoscopeStore<
         console.warn(`[Neoscope] No handler registered for command "${name}".`);
         return undefined;
       }
-      if (kwargs && Object.keys(kwargs).length > 0) {
-        return handler(...args, kwargs);
-      }
+      if (kwargs && Object.keys(kwargs).length > 0) return handler(...args, kwargs);
+
       return handler(...args);
     };
 
@@ -196,8 +195,32 @@ export interface UseNeoscopeBoundStore<State> {
 //    --- SCHEMA DEFINITION FOR NEOSCOPE STORES ---
 // ============================================================================
 
+const textDecoder = new TextDecoder();
 export type Serializer<T> = (val: T) => any;
 export type Deserializer<T> = (raw: any) => T;
+
+/** Wrap a string parser (e.g. `parseImageString`, `LabelMap.parse`) so it transparently accepts `string | Uint8Array`. */
+export function textDeserializer<T>(parse: (text: string) => T): Deserializer<T> {
+  return (raw: unknown): T => {
+    if (raw instanceof Uint8Array) {
+      return parse(textDecoder.decode(raw));
+    }
+    if (typeof raw === "string") {
+      return parse(raw);
+    }
+    throw new Error(`Expected string or Uint8Array, got ${typeof raw}`);
+  };
+}
+
+/** Wrap a JSON parser so it works both for standard JSON fields and binary `cachedField` streams. */
+export function jsonDeserializer<T>(parse: (data: any) => T): Deserializer<T> {
+  return (raw: unknown): T => {
+    if (raw instanceof Uint8Array) {
+      return parse(JSON.parse(textDecoder.decode(raw)));
+    }
+    return parse(raw);
+  };
+}
 
 export interface FieldDef<T = any> {
   readonly __kind: "field";
@@ -270,7 +293,7 @@ export function field<T>(
 /** Declare a read-only cached heavy resource field in the model (no serializer since frontend cannot mutate it) */
 export function cachedField<T>(
   defaultValue: T | (() => T),
-  opts?: { deserialize?: ResourceDeserializer<T> },
+  opts?: { deserialize?: Deserializer<T> },
 ): CachedFieldDef<T> {
   return { __kind: "cached_field", default: defaultValue, ...opts };
 }
@@ -447,10 +470,26 @@ export function deserializeNode(node: SchemaNode, rawValue: any): any {
       return node.deserialize ? node.deserialize(rawValue) : rawValue;
 
     case "cached_field":
+      if (typeof rawValue === "string" && rawValue.startsWith("rsc::")) {
+        return {
+          __isCacheKey: true,
+          key: rawValue,
+          schema: node,
+        } satisfies CacheKey;
+      }
+      if (rawValue === null || rawValue === undefined || rawValue === "") {
+        return {
+          __isCacheKey: true,
+          key: "",
+          schema: node,
+        } satisfies CacheKey;
+      }
       return {
         __isCacheKey: true,
-        key: typeof rawValue === "string" ? rawValue : "",
+        key: "",
         schema: node,
+        hasInlineValue: true,
+        inlineValue: node.deserialize ? node.deserialize(rawValue) : rawValue,
       } satisfies CacheKey;
 
     case "submodel":
@@ -614,7 +653,12 @@ export function applyUpdates<S extends ModelSchema>(
       currOld = currOld?.[p];
     }
 
-    const isSameCacheKey = targetNode.__kind === "cached_field" && currOld?.[targetKey]?.key === deserializedValue?.key;
+    const prevKey = currOld?.[targetKey];
+    const isSameCacheKey =
+      targetNode.__kind === "cached_field" &&
+      !prevKey?.hasInlineValue &&
+      !deserializedValue?.hasInlineValue &&
+      prevKey?.key === deserializedValue?.key;
 
     if (!isSameCacheKey && currOld?.[targetKey] !== deserializedValue) {
       currNew[targetKey] = deserializedValue;

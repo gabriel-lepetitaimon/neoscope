@@ -1,3 +1,4 @@
+import { textDeserializer } from "../framework-glue/neoscopeStore";
 import { DiscreteColorScale } from "./color";
 
 export interface ImageStr {
@@ -6,14 +7,7 @@ export interface ImageStr {
   data: string;
 }
 
-export function parseImageString(imageString: string | Uint8Array | ImageStr): ImageStr {
-  if (typeof imageString === "object" && "height" in imageString && "width" in imageString && "data" in imageString)
-    return imageString as ImageStr;
-  else if (imageString instanceof Uint8Array) imageString = new TextDecoder().decode(imageString);
-  else if (typeof imageString !== "string") {
-    console.error("Invalid imageString type:", typeof imageString, imageString);
-    throw new Error("Invalid imageString type. Expected string or Uint8Array.");
-  }
+export const parseImageString = textDeserializer<ImageStr>((imageString) => {
   const headerIndex = imageString.indexOf("|");
   const header = imageString.slice(0, headerIndex);
   const [height, width, ext] = header.split(",").map((s) => (isNaN(Number(s)) ? s : Number(s))) as [
@@ -23,7 +17,7 @@ export function parseImageString(imageString: string | Uint8Array | ImageStr): I
   ];
   const data = `data:image/${ext};base64,` + imageString.slice(headerIndex + 1);
   return { height, width, data };
-}
+});
 
 export class LabelMap {
   constructor(
@@ -33,16 +27,13 @@ export class LabelMap {
     public readonly data: string = "",
   ) {}
 
-  public static parse(labelMapStr: string | Uint8Array | LabelMap): LabelMap {
-    if (labelMapStr instanceof LabelMap) return labelMapStr;
-    if (labelMapStr instanceof Uint8Array) labelMapStr = new TextDecoder().decode(labelMapStr);
-    if (typeof labelMapStr !== "string" || !labelMapStr.includes("|")) return new LabelMap();
-
+  public static parse = textDeserializer<LabelMap>((labelMapStr) => {
+    if (!labelMapStr.includes("|")) return new LabelMap();
     const maxLabelIndex = labelMapStr.indexOf("|");
     const maxLabel = Number(labelMapStr.slice(0, maxLabelIndex));
     const { height, width, data } = parseImageString(labelMapStr.slice(maxLabelIndex + 1));
     return new LabelMap(maxLabel, width, height, data);
-  }
+  });
 
   public async colorize(colorScale: DiscreteColorScale): Promise<string> {
     if (!this.data || this.width === 0 || this.height === 0) return "";

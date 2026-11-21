@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import sys
 from collections.abc import Callable
 from typing import Any
@@ -8,6 +7,7 @@ from typing import Any
 import pydantic
 
 from ..utils.safe_import import streamlit as st
+from .base_model import is_deleted
 from .base_widget_model import BaseWidgetModel
 from .resources import RSC_PREFIX, ResourceManager
 
@@ -60,18 +60,6 @@ def render_streamlit[MODEL: BaseWidgetModel](widget: MODEL, key: Any = None, *, 
     # Build incremental diff payload (only changes since last render)
     patch_to_send, is_full_sync = state.consume_patch()
 
-    # Fallback base64 resource bundling when `st.App` HTTP routes are not active
-    resources_payload: dict[str, str] = {}
-    if not _HTTP_ENDPOINT_ENABLED and patch_to_send:
-        needed_rsc_keys = _extract_resource_keys(patch_to_send)
-        manager = ResourceManager.get()
-        for rsc_key in needed_rsc_keys:
-            if rsc_key not in state.sent_rsc:
-                entry = manager.get_resource(rsc_key)
-                if entry is not None:
-                    resources_payload[rsc_key] = base64.b64encode(entry.data).decode("ascii")
-                    state.sent_rsc.add(rsc_key)
-
     def _get_trigger(attr: str) -> Any:
         comp_state = st.session_state.get(comp_key)
         if comp_state is None:
@@ -103,21 +91,10 @@ def render_streamlit[MODEL: BaseWidgetModel](widget: MODEL, key: Any = None, *, 
     def _handle_sync_full() -> None:
         state.request_full_sync()
 
-    def _handle_fetch_rsc() -> None:
-        req = _get_trigger("fetchRsc")
-        if isinstance(req, dict) and isinstance(req.get("key"), str):
-            rsc_key = req["key"]
-            state.sent_rsc.discard(rsc_key)
-            if not _HTTP_ENDPOINT_ENABLED:
-                entry = ResourceManager.get().get_resource(rsc_key)
-                if entry is not None:
-                    state.pending_patch[f"__rsc__{rsc_key}"] = rsc_key
-
     payload: dict[str, Any] = {
         "_patch": patch_to_send,
         "_is_full_sync": is_full_sync,
         "_version": state.version,
-        "_resources": resources_payload,
         "_commands": persistent_model.drain_pending_commands(),
         "_http_rsc_enabled": _HTTP_ENDPOINT_ENABLED,
     }
@@ -128,7 +105,6 @@ def render_streamlit[MODEL: BaseWidgetModel](widget: MODEL, key: Any = None, *, 
         on_patch_change=_handle_frontend_patch,
         on_event_change=_handle_frontend_event,
         on_syncFull_change=_handle_sync_full,
-        on_fetchRsc_change=_handle_fetch_rsc,
     )
 
     if reset_callbacks:
@@ -188,18 +164,24 @@ class WidgetPersistentState[MODEL: BaseWidgetModel](pydantic.BaseModel):
     version: int = 1
     """Monotonically increasing counter incremented on each Python-side mutation, used by the frontend to deduplicate incoming patches."""
 
-    sent_rsc: set[str] = pydantic.Field(default_factory=set)
-    """Set of `rsc::` resource keys already delivered via base64 fallback in this session."""
-
     last_event_seq: int | None = None
     """Sequence number of the last processed frontend event, preventing duplicate callback execution across reruns."""
 
     def model_post_init(self, __context: Any) -> None:
         """Initialize full snapshot patch and attach a silenceable change watcher on `self.model`."""
+        ctx = {"inline_resources": not _HTTP_ENDPOINT_ENABLED}
         if not self.pending_patch:
-            self.pending_patch = self.model.model_dump(mode="json")
+            self.pending_patch = self.model.model_dump(mode="json", context=ctx)
 
         def _on_python_change(field_path: str, value: Any) -> None:
+            # Remove any stale nested updates shadowed by this parent replacement/deletion
+            prefix = field_path + "."
+            for k in [k for k in self.pending_patch if k.startswith(prefix)]:
+                del self.pending_patch[k]
+
+            # Serialize the updated field value for the frontend, unless it was deleted
+            if not is_deleted(value):
+                value = self.model.serialize_field(field_path, context={"inline_resources": not _HTTP_ENDPOINT_ENABLED})
             self.pending_patch[field_path] = value
             self.version += 1
 
@@ -215,9 +197,13 @@ class WidgetPersistentState[MODEL: BaseWidgetModel](pydantic.BaseModel):
 
     def request_full_sync(self) -> None:
         """Schedule a complete model snapshot for the next render pass."""
-        self.pending_patch = self.model.model_dump(mode="json")
+        self.pending_patch = self.widget_model_dump()
         self.is_full_sync = True
         self.version += 1
+
+    def widget_model_dump(self):
+        """Return a complete JSON-serializable snapshot of the model state."""
+        return self.model.model_dump(mode="json", context={"inline_resources": not _HTTP_ENDPOINT_ENABLED})
 
 
 def _resolve_widget_key(widget: BaseWidgetModel, key: Any) -> str:
@@ -238,16 +224,3 @@ def _get_widgets_registry() -> dict[str, WidgetPersistentState[Any]]:
     """Return the internal `st.session_state['_neoscope']['widgets']` registry."""
     root = st.session_state.setdefault(_NEOSCOPE_STATE_ROOT, {"widgets": {}})
     return root.setdefault("widgets", {})
-
-
-def _extract_resource_keys(payload: Any) -> set[str]:
-    keys: set[str] = set()
-    if isinstance(payload, str) and payload.startswith(RSC_PREFIX):
-        keys.add(payload)
-    elif isinstance(payload, dict):
-        for v in payload.values():
-            keys.update(_extract_resource_keys(v))
-    elif isinstance(payload, list):
-        for item in payload:
-            keys.update(_extract_resource_keys(item))
-    return keys

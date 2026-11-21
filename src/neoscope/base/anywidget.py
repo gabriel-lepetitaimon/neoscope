@@ -12,6 +12,7 @@ from .resources import ResourceManager
 
 _FRONTEND_DATA_KEY = "_frontend_data"
 CHUNK_SIZE = 1024 * 1024  # 1 MiB per binary chunk
+PATCH_DEBOUNCE_SEC = 0.005  # 5 ms
 
 
 def render_anywidget[MODEL: BaseWidgetModel](widget: MODEL) -> NeoscopeAnyWidget[MODEL]:
@@ -25,9 +26,13 @@ class NeoscopeAnyWidget[MODEL: BaseWidgetModel](anywidget.AnyWidget):
     def __init__(self, model: MODEL):
         super().__init__()
         self._model: MODEL = model
-        self._version = 0
+        self._python_version = 0
+        self._last_frontend_version = 0
         self._active_transfers: dict[str, asyncio.Task[Any]] = {}
-        setattr(self, _FRONTEND_DATA_KEY, model.model_dump(mode="json") | {"__version__": self._version})
+        self._pending_patch: dict[str, Any] = {}
+        self._flush_handle: asyncio.TimerHandle | None = None
+
+        setattr(self, _FRONTEND_DATA_KEY, model.model_dump(mode="json") | {"__version__": self._python_version})
         self.on_msg(self.on_msg_received)
         model.on_change(self.on_python_model_change, silenceable=True)
         model.on_command(self.on_python_command)
@@ -40,6 +45,8 @@ class NeoscopeAnyWidget[MODEL: BaseWidgetModel](anywidget.AnyWidget):
 
     def on_python_command(self, cmd_name: str, args: list[Any]) -> None:
         """Forward an imperative command call from Python to the frontend store."""
+        # Flush pending state updates first so the command runs against up-to-date state
+        self._flush_pending_patch()
         self.send({"command": {"type": cmd_name, "args": args}})
 
     def _schedule_stream(self, key: str) -> None:
@@ -50,15 +57,40 @@ class NeoscopeAnyWidget[MODEL: BaseWidgetModel](anywidget.AnyWidget):
         self._active_transfers[key] = task
         task.add_done_callback(lambda _t, k=key: self._active_transfers.pop(k, None))
 
+    def _flush_pending_patch(self) -> None:
+        """Send all accumulated state changes in a single batched message."""
+        if self._flush_handle is not None:
+            self._flush_handle.cancel()
+            self._flush_handle = None
+
+        if not self._pending_patch:
+            return
+
+        patch = dict(self._pending_patch)
+        self._pending_patch.clear()
+        self._python_version += 1
+        self.send({"patch": patch, "__version__": self._python_version})
+
     def on_python_model_change(self, field: str, value: Any) -> None:
         model = self._model
         if model is None or model._silence_change_notifications:
             return
 
-        # Send a patch message to the frontend with the updated field and value
-        self._version += 1
-        serialized_patch = _DELETED if is_deleted(value) else model.serialize_field(field)
-        self.send({"patch": {field: serialized_patch}, "__version__": self._version})
+        # Remove any stale nested updates shadowed by this parent replacement/deletion
+        prefix = f"{field}."
+        for k in [k for k in self._pending_patch if k.startswith(prefix)]:
+            del self._pending_patch[k]
+
+        self._pending_patch.pop(field, None)
+        self._pending_patch[field] = _DELETED if is_deleted(value) else model.serialize_field(field)
+
+        if self._flush_handle is None:
+            try:
+                loop = asyncio.get_running_loop()
+                self._flush_handle = loop.call_later(PATCH_DEBOUNCE_SEC, self._flush_pending_patch)
+            except RuntimeError:
+                # No running event loop (e.g. synchronous unit tests): flush immediately
+                self._flush_pending_patch()
 
     def on_msg_received(self, widget: Any, msg: Any, buffers: Any) -> None:
         """Handle custom messages received from the frontend (events, state patches, resource fetches)."""
@@ -84,12 +116,16 @@ class NeoscopeAnyWidget[MODEL: BaseWidgetModel](anywidget.AnyWidget):
 
         # 2. Frontend state patch messages (e.g., input value change)
         if (patch := msg.get("patch")) is not None and isinstance(patch, dict):
-            incoming_version = msg.get("__version__", self._version + 1)
-            if incoming_version < self._version:
-                return
-            self._version = incoming_version
+            incoming_version = msg.get("__version__")
+            if isinstance(incoming_version, int):
+                if incoming_version <= self._last_frontend_version:
+                    return
+                self._last_frontend_version = incoming_version
 
             for key, new_value in patch.items():
+                # Skip keys that have a newer, unsent Python mutation queued in `_pending_patch`
+                if key in self._pending_patch:
+                    continue
                 model.on_frontend_change(key, new_value)
 
     async def _stream_resource(self, key: str) -> None:

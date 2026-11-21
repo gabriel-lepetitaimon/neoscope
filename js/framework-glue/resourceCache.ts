@@ -1,17 +1,20 @@
+import { Deserializer } from "./neoscopeStore";
+
 export type ResourceFetcher = (key: string) => void;
-export type ResourceDeserializer<T = any> = (raw: Uint8Array) => T;
 export type MasterSyncCallback = (persisted: Record<string, string>) => void;
 
 export interface CachedFieldDef<T = any> {
   readonly __kind: "cached_field";
   readonly default: T | (() => T);
-  readonly deserialize?: ResourceDeserializer<T>;
+  readonly deserialize?: Deserializer<T>;
 }
 
 export interface CacheKey<S extends CachedFieldDef<any> = CachedFieldDef<any>> {
   readonly __isCacheKey: true;
   readonly key: string;
   readonly schema: S;
+  readonly hasInlineValue?: boolean;
+  readonly inlineValue?: S extends CachedFieldDef<infer T> ? T : any;
 }
 
 export interface NeoscopeTransport {
@@ -26,7 +29,7 @@ interface CacheEntry {
   base64?: string;
   buffer?: Uint8Array;
   receivedChunks: Set<number>;
-  deserialize?: ResourceDeserializer<any>;
+  deserialize?: Deserializer<any>;
   refCount: number;
   evictTimer?: ReturnType<typeof setTimeout>;
   listeners: Set<() => void>;

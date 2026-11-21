@@ -685,11 +685,13 @@ export class ZoomAreaController {
       if (lastTr.zoom < nextTr.zoom) {
         // - if zoom out: simple cubicOut easing
         zoomAnim = Animation.simple(lastTr.zoom, nextTr.zoom, "cubicOut");
+        if (!panAnim) panAnim = Animation.simple(c0, c1, "cubicOut");
       } else {
         const panDiff = area.centerInSceneCoord(lastTr).subtract(area.centerInSceneCoord(nextTr)).norm();
         if (panDiff < area.viewSize.max() / 2) {
           // - if zoom in inside view: simple cubicInOut easing
           zoomAnim = Animation.simple(lastTr.zoom, nextTr.zoom, "cubicInOut");
+          if (!panAnim) panAnim = Animation.simple(c0, c1, "cubicInOut");
         } else {
           // - otherwise, zoom out a bit first, then zoom in while panning
           const zoomOut = Math.sqrt(lastTr.zoom + 1) - 1;
@@ -749,6 +751,14 @@ export class ZoomAreaController {
       this.state.animator.stop();
     }
     return [currentTr, tr, this.state.zoomArea];
+  }
+
+  resetTransform(anim?: ZoomAnimOpts) {
+    const [prevTr] = this._actionInit();
+    const nextTr = this.state.zoomArea.constraintTransform({ zoom: 0, center: new Point(0.5, 0.5), coord: "relative" });
+
+    if (anim) this._animateZoomPan(prevTr, nextTr, anim);
+    else this._setTransform(nextTr);
   }
 
   setTransform(t: Transform, anim?: ZoomAnimOpts) {

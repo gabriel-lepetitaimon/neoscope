@@ -48,7 +48,7 @@ export function useCache<S extends CachedFieldDef<any>>(
   cacheKey: CacheKey<S>,
 ): [T: S extends CachedFieldDef<infer T> ? T : never, progress: number] {
   const ctx = React.useContext(NeoscopeStoreContext);
-  const key = cacheKey.key;
+  const key = cacheKey.hasInlineValue ? "" : cacheKey.key;
 
   // 1. Retain reference while mounted and trigger fetch if missing
   React.useEffect(() => {
@@ -66,6 +66,8 @@ export function useCache<S extends CachedFieldDef<any>>(
       return s.status === "ready" ? s.data : s.progress;
     },
   );
+
+  if (cacheKey.hasInlineValue) return [cacheKey.inlineValue as any, 1];
 
   const entry = resourceCache.getSnapshot(key);
   if (entry.status === "ready") return [entry.data, 1];

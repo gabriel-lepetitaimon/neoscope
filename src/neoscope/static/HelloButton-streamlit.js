@@ -14304,9 +14304,7 @@ function createNeoscopeStore(schema, options) {
         console.warn(`[Neoscope] No handler registered for command "${name}".`);
         return void 0;
       }
-      if (kwargs && Object.keys(kwargs).length > 0) {
-        return handler(...args, kwargs);
-      }
+      if (kwargs && Object.keys(kwargs).length > 0) return handler(...args, kwargs);
       return handler(...args);
     };
     store._getOrCreateCommandHook = (path) => {
@@ -14371,6 +14369,7 @@ function createScopedProxy(node, targetObj, prefix, store) {
   });
 }
 const NeoscopeStoreContext = reactExports.createContext(null);
+new TextDecoder();
 function field(defaultValue, opts) {
   return { __kind: "field", default: defaultValue, ...opts };
 }
@@ -14447,10 +14446,26 @@ function deserializeNode(node, rawValue) {
     case "field":
       return node.deserialize ? node.deserialize(rawValue) : rawValue;
     case "cached_field":
+      if (typeof rawValue === "string" && rawValue.startsWith("rsc::")) {
+        return {
+          __isCacheKey: true,
+          key: rawValue,
+          schema: node
+        };
+      }
+      if (rawValue === null || rawValue === void 0 || rawValue === "") {
+        return {
+          __isCacheKey: true,
+          key: "",
+          schema: node
+        };
+      }
       return {
         __isCacheKey: true,
-        key: typeof rawValue === "string" ? rawValue : "",
-        schema: node
+        key: "",
+        schema: node,
+        hasInlineValue: true,
+        inlineValue: node.deserialize ? node.deserialize(rawValue) : rawValue
       };
     case "submodel":
       const base = buildInitialState(node.schema);
@@ -14583,7 +14598,8 @@ function applyUpdates(schema, currentState, updates) {
       currNew = currNew[p];
       currOld = currOld?.[p];
     }
-    const isSameCacheKey = targetNode.__kind === "cached_field" && currOld?.[targetKey]?.key === deserializedValue?.key;
+    const prevKey = currOld?.[targetKey];
+    const isSameCacheKey = targetNode.__kind === "cached_field" && !prevKey?.hasInlineValue && !deserializedValue?.hasInlineValue && prevKey?.key === deserializedValue?.key;
     if (!isSameCacheKey && currOld?.[targetKey] !== deserializedValue) {
       currNew[targetKey] = deserializedValue;
       hasChanges = true;
@@ -14888,27 +14904,28 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
     const transport = {
       fetchResource: (key) => model.send({ fetchRsc: key })
     };
-    const store = createStore2((eventName, eventArgs) => model.send({ event: { type: eventName, eventArgs } }));
+    const store = createStore2((eventName, args) => model.send({ event: { type: eventName, args } }));
     const root = clientExports.createRoot(el);
     el.classList.add("neoscope-widget-root");
-    let currentVersion = -1;
+    let lastPythonVersion = -1;
+    let frontendVersion = 0;
     let lastSyncedState = store.getState();
     let sendTimeout = null;
     let pendingPatch = {};
     function sendPendingPatch() {
       if (Object.keys(pendingPatch).length === 0) return;
-      currentVersion += 1;
-      model.send({ patch: pendingPatch, __version__: currentVersion });
+      frontendVersion += 1;
+      model.send({ patch: pendingPatch, __version__: frontendVersion });
       pendingPatch = {};
     }
     function updateLocalSnapshot(state) {
       const fullSnapshot = serializeNode({ __kind: "submodel", schema: store.schema }, state);
-      fullSnapshot.__version__ = currentVersion;
+      fullSnapshot.__version__ = lastPythonVersion;
       model.set("_frontend_data", fullSnapshot);
     }
     const initialData = model.get("_frontend_data");
     if (initialData) {
-      currentVersion = initialData.__version__ ?? 0;
+      lastPythonVersion = initialData.__version__ ?? 0;
       const { nextState, hasChanges } = applyUpdates(store.schema, store.getState(), initialData);
       if (hasChanges) {
         lastSyncedState = nextState;
@@ -14945,8 +14962,8 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
       }
       if (!msg.patch) return;
       const incomingVersion = msg.__version__ ?? 0;
-      if (incomingVersion <= currentVersion) return;
-      currentVersion = incomingVersion;
+      if (incomingVersion <= lastPythonVersion) return;
+      lastPythonVersion = incomingVersion;
       const { nextState, hasChanges } = applyUpdates(store.schema, store.getState(), msg.patch);
       if (hasChanges) {
         lastSyncedState = nextState;
@@ -14994,53 +15011,33 @@ async function streamResourceFromHttp(key, onFallback) {
       resourceCache.onError(key);
       return;
     }
-    const totalBytes = Number(response.headers.get("Content-Length") ?? 0);
     const reader = response.body.getReader();
-    if (totalBytes > 0) {
-      let offset = 0;
-      let chunkIndex = 0;
-      const estimatedChunks = Math.max(1, Math.ceil(totalBytes / 65536));
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!value || value.byteLength === 0) continue;
-        const isLast = offset + value.byteLength >= totalBytes;
-        const totalChunks = isLast ? chunkIndex + 1 : Math.max(estimatedChunks, chunkIndex + 2);
-        resourceCache.onChunkReceived(
-          { key, index: chunkIndex, totalChunks, totalBytes, offset },
-          new DataView(value.buffer, value.byteOffset, value.byteLength)
-        );
-        offset += value.byteLength;
-        chunkIndex += 1;
+    const chunks = [];
+    let totalBytes = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        chunks.push(value);
+        totalBytes += value.byteLength;
       }
-      if (offset === 0) {
-        resourceCache.onChunkReceived(
-          { key, index: 0, totalChunks: 1, totalBytes: 0, offset: 0 },
-          new DataView(new ArrayBuffer(0))
-        );
-      }
-    } else {
-      const chunks = [];
-      let received = 0;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          chunks.push(value);
-          received += value.byteLength;
-        }
-      }
-      const fullBuffer = new Uint8Array(received);
-      let pos = 0;
-      for (const c of chunks) {
-        fullBuffer.set(c, pos);
-        pos += c.byteLength;
-      }
-      resourceCache.onChunkReceived(
-        { key, index: 0, totalChunks: 1, totalBytes: received, offset: 0 },
-        new DataView(fullBuffer.buffer, fullBuffer.byteOffset, fullBuffer.byteLength)
-      );
     }
+    const fullBuffer = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      fullBuffer.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    resourceCache.onChunkReceived(
+      {
+        key,
+        index: 0,
+        totalChunks: 1,
+        totalBytes,
+        offset: 0
+      },
+      new DataView(fullBuffer.buffer, fullBuffer.byteOffset, fullBuffer.byteLength)
+    );
   } catch {
     resourceCache.onError(key);
   }
@@ -15052,22 +15049,11 @@ function createStreamlitRenderer(render, createStore2, debounceMs = 50) {
     if (!rootElement) {
       throw new Error("Unexpected: React root element not found");
     }
-    if (data?._resources && Object.keys(data._resources).length > 0) {
-      resourceCache.hydrate(data._resources);
-    }
     let instance = instances.get(parentElement);
     if (!instance) {
       const transport2 = {
         fetchResource: (key) => {
-          const triggerFallback = () => instance?.setTriggerValue("fetchRsc", { key, seq: Date.now() });
-          if (instance?.httpEnabled) {
-            void streamResourceFromHttp(key, () => {
-              if (instance) instance.httpEnabled = false;
-              triggerFallback();
-            });
-          } else {
-            triggerFallback();
-          }
+          void streamResourceFromHttp(key, () => resourceCache.onError(key));
         }
       };
       const store2 = createStore2((eventName, eventArgs) => {

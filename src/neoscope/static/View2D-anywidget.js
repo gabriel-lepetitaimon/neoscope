@@ -14304,9 +14304,7 @@ function createNeoscopeStore(schema, options) {
         console.warn(`[Neoscope] No handler registered for command "${name}".`);
         return void 0;
       }
-      if (kwargs && Object.keys(kwargs).length > 0) {
-        return handler(...args, kwargs);
-      }
+      if (kwargs && Object.keys(kwargs).length > 0) return handler(...args, kwargs);
       return handler(...args);
     };
     store._getOrCreateCommandHook = (path) => {
@@ -14371,6 +14369,26 @@ function createScopedProxy(node, targetObj, prefix, store) {
   });
 }
 const NeoscopeStoreContext = reactExports.createContext(null);
+const textDecoder = new TextDecoder();
+function textDeserializer(parse) {
+  return (raw) => {
+    if (raw instanceof Uint8Array) {
+      return parse(textDecoder.decode(raw));
+    }
+    if (typeof raw === "string") {
+      return parse(raw);
+    }
+    throw new Error(`Expected string or Uint8Array, got ${typeof raw}`);
+  };
+}
+function jsonDeserializer(parse) {
+  return (raw) => {
+    if (raw instanceof Uint8Array) {
+      return parse(JSON.parse(textDecoder.decode(raw)));
+    }
+    return parse(raw);
+  };
+}
 function field(defaultValue, opts) {
   return { __kind: "field", default: defaultValue, ...opts };
 }
@@ -14455,10 +14473,26 @@ function deserializeNode(node, rawValue) {
     case "field":
       return node.deserialize ? node.deserialize(rawValue) : rawValue;
     case "cached_field":
+      if (typeof rawValue === "string" && rawValue.startsWith("rsc::")) {
+        return {
+          __isCacheKey: true,
+          key: rawValue,
+          schema: node
+        };
+      }
+      if (rawValue === null || rawValue === void 0 || rawValue === "") {
+        return {
+          __isCacheKey: true,
+          key: "",
+          schema: node
+        };
+      }
       return {
         __isCacheKey: true,
-        key: typeof rawValue === "string" ? rawValue : "",
-        schema: node
+        key: "",
+        schema: node,
+        hasInlineValue: true,
+        inlineValue: node.deserialize ? node.deserialize(rawValue) : rawValue
       };
     case "submodel":
       const base = buildInitialState(node.schema);
@@ -14591,7 +14625,8 @@ function applyUpdates(schema, currentState, updates) {
       currNew = currNew[p];
       currOld = currOld?.[p];
     }
-    const isSameCacheKey = targetNode.__kind === "cached_field" && currOld?.[targetKey]?.key === deserializedValue?.key;
+    const prevKey = currOld?.[targetKey];
+    const isSameCacheKey = targetNode.__kind === "cached_field" && !prevKey?.hasInlineValue && !deserializedValue?.hasInlineValue && prevKey?.key === deserializedValue?.key;
     if (!isSameCacheKey && currOld?.[targetKey] !== deserializedValue) {
       currNew[targetKey] = deserializedValue;
       hasChanges = true;
@@ -14896,27 +14931,28 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
     const transport = {
       fetchResource: (key) => model.send({ fetchRsc: key })
     };
-    const store = createStore2((eventName, eventArgs) => model.send({ event: { type: eventName, eventArgs } }));
+    const store = createStore2((eventName, args) => model.send({ event: { type: eventName, args } }));
     const root = clientExports.createRoot(el);
     el.classList.add("neoscope-widget-root");
-    let currentVersion = -1;
+    let lastPythonVersion = -1;
+    let frontendVersion = 0;
     let lastSyncedState = store.getState();
     let sendTimeout = null;
     let pendingPatch = {};
     function sendPendingPatch() {
       if (Object.keys(pendingPatch).length === 0) return;
-      currentVersion += 1;
-      model.send({ patch: pendingPatch, __version__: currentVersion });
+      frontendVersion += 1;
+      model.send({ patch: pendingPatch, __version__: frontendVersion });
       pendingPatch = {};
     }
     function updateLocalSnapshot(state) {
       const fullSnapshot = serializeNode({ __kind: "submodel", schema: store.schema }, state);
-      fullSnapshot.__version__ = currentVersion;
+      fullSnapshot.__version__ = lastPythonVersion;
       model.set("_frontend_data", fullSnapshot);
     }
     const initialData = model.get("_frontend_data");
     if (initialData) {
-      currentVersion = initialData.__version__ ?? 0;
+      lastPythonVersion = initialData.__version__ ?? 0;
       const { nextState, hasChanges } = applyUpdates(store.schema, store.getState(), initialData);
       if (hasChanges) {
         lastSyncedState = nextState;
@@ -14953,8 +14989,8 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
       }
       if (!msg.patch) return;
       const incomingVersion = msg.__version__ ?? 0;
-      if (incomingVersion <= currentVersion) return;
-      currentVersion = incomingVersion;
+      if (incomingVersion <= lastPythonVersion) return;
+      lastPythonVersion = incomingVersion;
       const { nextState, hasChanges } = applyUpdates(store.schema, store.getState(), msg.patch);
       if (hasChanges) {
         lastSyncedState = nextState;
@@ -15002,53 +15038,33 @@ async function streamResourceFromHttp(key, onFallback) {
       resourceCache.onError(key);
       return;
     }
-    const totalBytes = Number(response.headers.get("Content-Length") ?? 0);
     const reader = response.body.getReader();
-    if (totalBytes > 0) {
-      let offset = 0;
-      let chunkIndex = 0;
-      const estimatedChunks = Math.max(1, Math.ceil(totalBytes / 65536));
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!value || value.byteLength === 0) continue;
-        const isLast = offset + value.byteLength >= totalBytes;
-        const totalChunks = isLast ? chunkIndex + 1 : Math.max(estimatedChunks, chunkIndex + 2);
-        resourceCache.onChunkReceived(
-          { key, index: chunkIndex, totalChunks, totalBytes, offset },
-          new DataView(value.buffer, value.byteOffset, value.byteLength)
-        );
-        offset += value.byteLength;
-        chunkIndex += 1;
+    const chunks = [];
+    let totalBytes = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        chunks.push(value);
+        totalBytes += value.byteLength;
       }
-      if (offset === 0) {
-        resourceCache.onChunkReceived(
-          { key, index: 0, totalChunks: 1, totalBytes: 0, offset: 0 },
-          new DataView(new ArrayBuffer(0))
-        );
-      }
-    } else {
-      const chunks = [];
-      let received = 0;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          chunks.push(value);
-          received += value.byteLength;
-        }
-      }
-      const fullBuffer = new Uint8Array(received);
-      let pos = 0;
-      for (const c2 of chunks) {
-        fullBuffer.set(c2, pos);
-        pos += c2.byteLength;
-      }
-      resourceCache.onChunkReceived(
-        { key, index: 0, totalChunks: 1, totalBytes: received, offset: 0 },
-        new DataView(fullBuffer.buffer, fullBuffer.byteOffset, fullBuffer.byteLength)
-      );
     }
+    const fullBuffer = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      fullBuffer.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    resourceCache.onChunkReceived(
+      {
+        key,
+        index: 0,
+        totalChunks: 1,
+        totalBytes,
+        offset: 0
+      },
+      new DataView(fullBuffer.buffer, fullBuffer.byteOffset, fullBuffer.byteLength)
+    );
   } catch {
     resourceCache.onError(key);
   }
@@ -15060,22 +15076,11 @@ function createStreamlitRenderer(render, createStore2, debounceMs = 50) {
     if (!rootElement) {
       throw new Error("Unexpected: React root element not found");
     }
-    if (data?._resources && Object.keys(data._resources).length > 0) {
-      resourceCache.hydrate(data._resources);
-    }
     let instance = instances.get(parentElement);
     if (!instance) {
       const transport2 = {
         fetchResource: (key) => {
-          const triggerFallback = () => instance?.setTriggerValue("fetchRsc", { key, seq: Date.now() });
-          if (instance?.httpEnabled) {
-            void streamResourceFromHttp(key, () => {
-              if (instance) instance.httpEnabled = false;
-              triggerFallback();
-            });
-          } else {
-            triggerFallback();
-          }
+          void streamResourceFromHttp(key, () => resourceCache.onError(key));
         }
       };
       const store2 = createStore2((eventName, eventArgs) => {
@@ -15568,6 +15573,10 @@ _Rect.EMPTY = Object.freeze(
 let Rect = _Rect;
 function asRect(r) {
   if (r instanceof Rect) return r;
+  if (Array.isArray(r)) {
+    if (r.length === 2 && Array.isArray(r[0]) && Array.isArray(r[1]) && r[0].length === 2 && r[1].length === 2)
+      return new Rect(new Point(r[0][0], r[0][1]), new Point(r[1][0], r[1][1]));
+  }
   if ("topLeft" in r && "bottomRight" in r) return new Rect(asPoint(r.topLeft), asPoint(r.bottomRight));
   if ("top" in r && "left" in r && "bottom" in r && "right" in r)
     return new Rect(new Point(r.top, r.left), new Point(r.bottom, r.right));
@@ -16389,10 +16398,12 @@ class ZoomAreaController {
     } else {
       if (lastTr.zoom < nextTr.zoom) {
         zoomAnim = Animation.simple(lastTr.zoom, nextTr.zoom, "cubicOut");
+        if (!panAnim) panAnim = Animation.simple(c0, c1, "cubicOut");
       } else {
         const panDiff = area.centerInSceneCoord(lastTr).subtract(area.centerInSceneCoord(nextTr)).norm();
         if (panDiff < area.viewSize.max() / 2) {
           zoomAnim = Animation.simple(lastTr.zoom, nextTr.zoom, "cubicInOut");
+          if (!panAnim) panAnim = Animation.simple(c0, c1, "cubicInOut");
         } else {
           const zoomOut = Math.sqrt(lastTr.zoom + 1) - 1;
           zoomAnim = new Animation([
@@ -16439,6 +16450,12 @@ class ZoomAreaController {
       this.state.animator.stop();
     }
     return [currentTr, tr, this.state.zoomArea];
+  }
+  resetTransform(anim) {
+    const [prevTr] = this._actionInit();
+    const nextTr = this.state.zoomArea.constraintTransform({ zoom: 0, center: new Point(0.5, 0.5), coord: "relative" });
+    if (anim) this._animateZoomPan(prevTr, nextTr, anim);
+    else this._setTransform(nextTr);
   }
   setTransform(t, anim) {
     const [prevTr] = this._actionInit();
@@ -18962,59 +18979,45 @@ class DiscreteColorScale {
 function fieldRect(defaultValue = () => new Rect(new Point(0, 0), new Point(0, 0))) {
   return field(defaultValue, {
     serialize: (rect) => rect?.toTuple() || null,
-    deserialize: (tuple) => {
+    deserialize: jsonDeserializer((tuple) => {
       if (tuple == null) return typeof defaultValue === "function" ? defaultValue() : defaultValue;
       return new Rect(new Point(tuple[0][0], tuple[0][1]), new Point(tuple[1][0], tuple[1][1]));
-    }
+    })
   });
 }
 function fieldRectOrNull(defaultValue = null) {
   return field(defaultValue, {
     serialize: (rect) => rect?.toTuple() || null,
-    deserialize: (tuple) => tuple ? new Rect(new Point(tuple[0][0], tuple[0][1]), new Point(tuple[1][0], tuple[1][1])) : null
+    deserialize: jsonDeserializer(
+      (tuple) => tuple ? new Rect(new Point(tuple[0][0], tuple[0][1]), new Point(tuple[1][0], tuple[1][1])) : null
+    )
   });
 }
 function fieldTransformMatrix(defaultValue = TransformMatrix.identity) {
   return field(defaultValue, {
     serialize: (matrix) => matrix.toArray(),
-    deserialize: (matrix) => asTransformMatrix(matrix)
+    deserialize: jsonDeserializer((json) => asTransformMatrix(json))
   });
 }
 function fieldDiscreteColorScale(defaultValue) {
   return field(defaultValue || (() => new DiscreteColorScale()), {
     serialize: (scale) => scale.toJSON(),
-    deserialize: (json) => DiscreteColorScale.fromJSON(json)
+    deserialize: jsonDeserializer((json) => DiscreteColorScale.fromJSON(json))
   });
 }
-function parseImageString(imageString) {
-  if (typeof imageString === "object" && "height" in imageString && "width" in imageString && "data" in imageString)
-    return imageString;
-  else if (imageString instanceof Uint8Array) imageString = new TextDecoder().decode(imageString);
-  else if (typeof imageString !== "string") {
-    console.error("Invalid imageString type:", typeof imageString, imageString);
-    throw new Error("Invalid imageString type. Expected string or Uint8Array.");
-  }
+const parseImageString = textDeserializer((imageString) => {
   const headerIndex = imageString.indexOf("|");
   const header = imageString.slice(0, headerIndex);
   const [height, width, ext] = header.split(",").map((s2) => isNaN(Number(s2)) ? s2 : Number(s2));
   const data = `data:image/${ext};base64,` + imageString.slice(headerIndex + 1);
   return { height, width, data };
-}
-class LabelMap {
+});
+const _LabelMap = class _LabelMap {
   constructor(maxLabel = 0, width = 0, height = 0, data = "") {
     this.maxLabel = maxLabel;
     this.width = width;
     this.height = height;
     this.data = data;
-  }
-  static parse(labelMapStr) {
-    if (labelMapStr instanceof LabelMap) return labelMapStr;
-    if (labelMapStr instanceof Uint8Array) labelMapStr = new TextDecoder().decode(labelMapStr);
-    if (typeof labelMapStr !== "string" || !labelMapStr.includes("|")) return new LabelMap();
-    const maxLabelIndex = labelMapStr.indexOf("|");
-    const maxLabel = Number(labelMapStr.slice(0, maxLabelIndex));
-    const { height, width, data } = parseImageString(labelMapStr.slice(maxLabelIndex + 1));
-    return new LabelMap(maxLabel, width, height, data);
   }
   async colorize(colorScale) {
     if (!this.data || this.width === 0 || this.height === 0) return "";
@@ -19042,7 +19045,15 @@ class LabelMap {
     canvas.height = 0;
     return resultUrl;
   }
-}
+};
+_LabelMap.parse = textDeserializer((labelMapStr) => {
+  if (!labelMapStr.includes("|")) return new _LabelMap();
+  const maxLabelIndex = labelMapStr.indexOf("|");
+  const maxLabel = Number(labelMapStr.slice(0, maxLabelIndex));
+  const { height, width, data } = parseImageString(labelMapStr.slice(maxLabelIndex + 1));
+  return new _LabelMap(maxLabel, width, height, data);
+});
+let LabelMap = _LabelMap;
 const BaseLayer2DSchema = {
   layer_type: field(""),
   blend_mode: field("normal"),

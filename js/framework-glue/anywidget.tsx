@@ -37,12 +37,13 @@ export function createAnywidgetRenderer<Model extends Record<string, any>>(
     };
 
     // Create the store and the React root for this widget instance
-    const store = createStore((eventName, eventArgs) => model.send({ event: { type: eventName, eventArgs } }));
+    const store = createStore((eventName, args) => model.send({ event: { type: eventName, args } }));
     const root = createRoot(el);
     el.classList.add("neoscope-widget-root");
 
-    // Track state version for bi-directional synchronization
-    let currentVersion: number = -1;
+    // Track independent monotonic versions for bi-directional synchronization
+    let lastPythonVersion: number = -1;
+    let frontendVersion: number = 0;
     let lastSyncedState = store.getState();
 
     // Debounce mechanism to batch rapid frontend updates
@@ -51,22 +52,22 @@ export function createAnywidgetRenderer<Model extends Record<string, any>>(
 
     function sendPendingPatch() {
       if (Object.keys(pendingPatch).length === 0) return;
-      currentVersion += 1;
-      model.send({ patch: pendingPatch, __version__: currentVersion });
+      frontendVersion += 1;
+      model.send({ patch: pendingPatch, __version__: frontendVersion });
       pendingPatch = {};
     }
 
     function updateLocalSnapshot(state: any) {
       // Update local traitlet snapshot for notebook persistence without triggering save_changes()
       const fullSnapshot = serializeNode({ __kind: "submodel", schema: store.schema }, state);
-      fullSnapshot.__version__ = currentVersion;
+      fullSnapshot.__version__ = lastPythonVersion;
       model.set("_frontend_data", fullSnapshot);
     }
 
     // 1. Initialize store with initial _frontend_data traitlet
     const initialData = model.get("_frontend_data");
     if (initialData) {
-      currentVersion = initialData.__version__ ?? 0;
+      lastPythonVersion = initialData.__version__ ?? 0;
       const { nextState, hasChanges } = applyUpdates(store.schema, store.getState(), initialData);
       if (hasChanges) {
         lastSyncedState = nextState;
@@ -118,8 +119,8 @@ export function createAnywidgetRenderer<Model extends Record<string, any>>(
       if (!msg.patch) return;
 
       const incomingVersion = msg.__version__ ?? 0;
-      if (incomingVersion <= currentVersion) return;
-      currentVersion = incomingVersion;
+      if (incomingVersion <= lastPythonVersion) return;
+      lastPythonVersion = incomingVersion;
 
       const { nextState, hasChanges } = applyUpdates(store.schema, store.getState(), msg.patch);
       if (hasChanges) {

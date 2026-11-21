@@ -175,11 +175,6 @@ class _CachedResourceMarker:
             handle = ResourceManager.get().register(typed_val, _to_bytes)
             return _CachedValue(typed_val, handle)
 
-        def _serialize(wrapper: _CachedValue | None) -> str | None:
-            if wrapper is None:
-                return None
-            return wrapper.key
-
         def _preload(raw_val: Any, owner: Any) -> _CachedValue | None:
             if raw_val is None:
                 return None
@@ -191,12 +186,19 @@ class _CachedResourceMarker:
 
         self._preload = _preload
 
+        def _serialize(wrapper: _CachedValue | None, info: core_schema.SerializationInfo) -> Any:
+            if wrapper is None:
+                return None
+            if info.context and info.context.get("inline_resources"):
+                return _get_adapter().dump_python(wrapper.value, mode="json")
+            return wrapper.key
+
         return core_schema.no_info_wrap_validator_function(
             _validate,
             inner_schema,
             serialization=core_schema.plain_serializer_function_ser_schema(
                 _serialize,
-                return_schema=core_schema.nullable_schema(core_schema.str_schema()),
+                info_arg=True,
                 when_used="json",
             ),
         )

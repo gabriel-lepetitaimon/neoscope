@@ -25,9 +25,9 @@ import { fieldRect } from "./framework-glue/basic-fields";
 const Model = {
   image: cachedField<ImageStr>({ width: 0, height: 0, data: "" }, { deserialize: (bytes) => parseImageString(bytes) }),
   domain: fieldRect(() => new Rect(new Point(0, 0), new Point(1, 1))),
-  onClick: event<(y: number, x: number) => void>(),
-  resetView: command<() => void>(),
-  ensureVisible: command<(rect: RectLike, animate?: boolean) => void>(),
+  click: event<(y: number, x: number) => void>(),
+  onResetView: command<(animate?: boolean) => void>(),
+  onEnsureVisible: command<(rect: RectLike, animate?: boolean) => void>(),
 } satisfies ModelSchema;
 
 const [createImageViewerStore, useImageViewerStore] = createNeoscopeStore(Model);
@@ -47,7 +47,7 @@ const useCursorStore = createInstanciatedStore<CursorStore>("ImageViewer.cursor"
 
 const ImageViewer = () => {
   // === UNPACK STATE ===
-  const { image, onClick, resetView, ensureVisible, domain } = useImageViewerStore();
+  const { image, click, onResetView, onEnsureVisible, domain } = useImageViewerStore();
   const [{ data }, loading] = useCache(image);
   const leftRuler = true;
   const topRuler = true;
@@ -57,13 +57,15 @@ const ImageViewer = () => {
   const [zoomState, zoomController, ref] = useZoomTransform(domain, 50);
   useSceneMouseEventListener(
     zoomController,
-    { onClick: (ev) => onClick(ev.cursor.y, ev.cursor.x) },
+    {
+      onClick: (ev) => click(ev.cursor.y, ev.cursor.x),
+    },
     useCursorStore.getState(cursorInstance).setCursorPos,
   );
-  resetView(() => zoomController.setZoom(0));
-  ensureVisible((rect, animate) => {
-    zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : undefined);
-  });
+  onResetView((animate) => zoomController.resetTransform(animate ? { duration: 500 } : undefined));
+  onEnsureVisible((rect, animate) =>
+    zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : undefined),
+  );
 
   // --- Scene Transform ---
   const t = zoomState;

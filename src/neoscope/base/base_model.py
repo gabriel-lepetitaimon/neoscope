@@ -100,7 +100,10 @@ def command[S: BaseModel, **P, R](
         def _get_adapters() -> dict[str, pydantic.TypeAdapter[Any]]:
             nonlocal adapters
             if adapters is None:
-                hints = get_type_hints(func)
+                # Resolve forward refs using the function's module globals
+                module = inspect.getmodule(func)
+                globalns = vars(module) if module is not None else None
+                hints = get_type_hints(func, globalns=globalns)
                 adapters = {
                     param_name: pydantic.TypeAdapter(hints[param_name])
                     for param_name in list(sig.parameters.keys())[1:]
@@ -120,6 +123,8 @@ def command[S: BaseModel, **P, R](
             for param_name, val in list(bound.arguments.items())[1:]:
                 if param_name in param_adapters:
                     serialized_args.append(param_adapters[param_name].dump_python(val, mode="json"))
+                elif val is not None and hasattr(type(val), "__get_pydantic_core_schema__"):
+                    serialized_args.append(pydantic.TypeAdapter(type(val)).dump_python(val, mode="json"))
                 elif isinstance(val, pydantic.BaseModel):
                     serialized_args.append(val.model_dump(mode="json"))
                 else:
@@ -134,6 +139,37 @@ def command[S: BaseModel, **P, R](
     return decorator
 
 
+_DEPENDENCIES_ATTR = "__dependencies__"
+
+
+def computed_field(
+    *deps: str,
+) -> Callable[[Callable[..., Any] | property | functools.cached_property[Any]], Any]:
+    """Decorator declaring a reactive Pydantic `computed_field` dependent on `deps`.
+
+    Supports plain methods, `@property`, and `@functools.cached_property`.
+    When any field in `deps` changes, the dependent computed field is re-evaluated
+    and emits `_notify_change` only if its value actually changed.
+    """
+
+    def decorator(func: Callable[..., Any] | property | functools.cached_property[Any]) -> Any:
+        if isinstance(func, functools.cached_property):
+            target = func.func
+            prop: property | functools.cached_property[Any] = func
+        elif isinstance(func, property):
+            target = func.fget
+            prop = func
+        else:
+            target = func
+            prop = property(func)
+
+        if target is not None:
+            setattr(target, _DEPENDENCIES_ATTR, frozenset(deps))
+        return pydantic.computed_field(prop)
+
+    return decorator
+
+
 class BaseModel(pydantic.BaseModel):
     """A base model that tracks its parent path, propagates field changes/commands upward, and handles events."""
 
@@ -142,11 +178,29 @@ class BaseModel(pydantic.BaseModel):
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         events_callback: dict[str, Callable[..., Any]] = {}
+
+        # --- Scan for @event decorators ---
         for base in reversed(cls.__mro__):
             for attr_value in base.__dict__.values():
                 if callable(attr_value) and hasattr(attr_value, _EVENT_CALLBACK_ATTR):
                     events_callback[getattr(attr_value, _EVENT_CALLBACK_ATTR)] = attr_value
+
         cls._events_callback = events_callback
+
+    @classmethod
+    def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
+        super().__pydantic_init_subclass__(**kwargs)
+
+        # --- Scan for @computed_field dependencies (model_computed_fields is now populated) ---
+        dependent_fields: dict[str, list[str]] = {}
+        for comp_name, comp_info in cls.model_computed_fields.items():
+            wrapped = comp_info.wrapped_property
+            target = wrapped.func if isinstance(wrapped, functools.cached_property) else getattr(wrapped, "fget", None)
+            deps: frozenset[str] = getattr(target, _DEPENDENCIES_ATTR, frozenset())
+            for dep in deps:
+                dependent_fields.setdefault(dep, []).append(comp_name)
+
+        cls._dependent_fields = dependent_fields
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -246,6 +300,10 @@ class BaseModel(pydantic.BaseModel):
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name in type(self).model_fields:
+            # Read the current value of the field and its dependent computed properties before the assignment
+            dependents = type(self)._dependent_fields.get(name, ())
+            old_computed = {comp: getattr(self, comp) for comp in dependents}
+
             old_value = getattr(self, name, None)
             super().__setattr__(name, value)
             new_value = getattr(self, name)
@@ -254,6 +312,13 @@ class BaseModel(pydantic.BaseModel):
             self._bind_child(name, new_value)
             if old_value is not new_value:
                 self._notify_change(name, new_value)
+
+                # If the field changed, also check if any dependent computed properties changed and notify for them
+                for comp in dependents:
+                    self.__dict__.pop(comp, None)  # type: ignore # Invalidate @cached_property
+                    new_comp = getattr(self, comp)
+                    if old_computed[comp] != new_comp:
+                        self._notify_change(comp, new_comp)
         else:
             super().__setattr__(name, value)
 
@@ -299,7 +364,6 @@ class BaseModel(pydantic.BaseModel):
                 if isinstance(item, BaseModel):
                     item._dispatch_event(sub_event, args=args, kwargs=kwargs)
             return
-
         internal_cb = type(self)._events_callback.get(event_path)
         if internal_cb is not None:
             internal_cb(self, *args, **kwargs)
@@ -327,12 +391,12 @@ class BaseModel(pydantic.BaseModel):
         self._preloaded_handles.setdefault(field_name, []).append(cached_val.handle)
         return cached_val.key
 
-    def serialize_field(self, field_path: str | Sequence[str]) -> Any:
+    def serialize_field(self, field_path: str | Sequence[str], *, context: dict[str, Any] | None = None) -> Any:
         if isinstance(field_path, str):
             field_path = field_path.split(".")
         include: Any = functools.reduce(lambda acc, f: {f: acc}, reversed(field_path), True)
 
-        curr = self.model_dump(mode="json", include=include)
+        curr = self.model_dump(mode="json", include=include, context=context)
         for f in field_path:
             curr = curr[f]
 

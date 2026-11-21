@@ -378,10 +378,16 @@ export interface SizeRectLike {
   x: number;
 }
 
-export type RectLike = PointRectLike | SideRectLike | SizeRectLike | PointLike | Rect;
+export type TupleLikeRect = [[number, number], [number, number]];
+
+export type RectLike = PointRectLike | SideRectLike | SizeRectLike | TupleLikeRect | PointLike | Rect;
 
 export function asRect(r: RectLike): Rect {
   if (r instanceof Rect) return r;
+  if (Array.isArray(r)) {
+    if (r.length === 2 && Array.isArray(r[0]) && Array.isArray(r[1]) && r[0].length === 2 && r[1].length === 2)
+      return new Rect(new Point(r[0][0], r[0][1]), new Point(r[1][0], r[1][1]));
+  }
   if ("topLeft" in r && "bottomRight" in r) return new Rect(asPoint(r.topLeft), asPoint(r.bottomRight));
   if ("top" in r && "left" in r && "bottom" in r && "right" in r)
     return new Rect(new Point(r.top, r.left), new Point(r.bottom, r.right));
