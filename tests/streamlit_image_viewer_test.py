@@ -1,3 +1,5 @@
+import warnings
+
 import streamlit as st
 
 from neoscope import ImageViewer, neoscope_routes, render_streamlit
@@ -19,6 +21,10 @@ def main() -> None:
         st.session_state.img_index = 0
     if "click_history" not in st.session_state:
         st.session_state.click_history = []
+    if "preloaded_img" not in st.session_state:
+        st.session_state.preloaded_img = None
+    if "preloaded_key" not in st.session_state:
+        st.session_state.preloaded_key = None
 
     col_viewer, col_side = st.columns([3, 1])
 
@@ -58,6 +64,34 @@ def main() -> None:
             st.session_state.img_index += 1
             viewer.image = checkerboard((2048, 2048), color2="red")
             st.rerun()
+
+        if st.button("Charger très grande image (3072×3072)", use_container_width=True):
+            st.session_state.img_index += 1
+            viewer.image = checkerboard((3072, 3072), color2="brown")
+            st.rerun()
+
+        st.divider()
+        st.subheader("Test Preload")
+
+        if st.button("1. Précharger image (3072×3072)", use_container_width=True):
+            big_img = checkerboard((3072, 3072), color2="purple")
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                rsc_key = viewer.preload("image", big_img)
+            st.session_state.preloaded_img = big_img
+            st.session_state.preloaded_key = rsc_key
+            if caught:
+                st.warning(str(caught[0].message))
+            st.rerun()
+
+        if st.session_state.preloaded_img is not None:
+            st.caption(f"Clé préchargée : `{st.session_state.preloaded_key}`")
+            if st.button("2. Afficher l'image préchargée", use_container_width=True):
+                st.session_state.img_index += 1
+                viewer.image = st.session_state.preloaded_img
+                st.session_state.preloaded_img = None
+                st.session_state.preloaded_key = None
+                st.rerun()
 
         st.divider()
         st.subheader("Clics reçus")

@@ -9,7 +9,7 @@ import {
   CachedFieldDef,
   CacheKey,
 } from "./neoscopeStore";
-import { resourceCache } from "./resourceCache";
+import { resourceCache, ResourceLoadingState, ResourceLoadingTracker } from "./resourceCache";
 import "__FRAMEWORK_CSS__";
 import { ResizeHeightHandle } from "../components/resizable";
 
@@ -49,12 +49,13 @@ export function useCache<S extends CachedFieldDef<any>>(
 ): [T: S extends CachedFieldDef<infer T> ? T : never, progress: number] {
   const ctx = React.useContext(NeoscopeStoreContext);
   const key = cacheKey.hasInlineValue ? "" : cacheKey.key;
+  const tracker = React.useContext(ResourceLoadingContext);
 
   // 1. Retain reference while mounted and trigger fetch if missing
   React.useEffect(() => {
     if (!key) return;
     resourceCache.retain(key);
-    resourceCache.ensureFetched(cacheKey, ctx?.transport.fetchResource);
+    resourceCache.fetch(cacheKey, ctx?.transport.fetchResource, tracker);
     return () => resourceCache.release(key);
   }, [key, cacheKey, ctx?.transport.fetchResource]);
 
@@ -124,10 +125,43 @@ function NeoscopeWidgetContainer({ store, transport, opts, children }: NeoscopeW
   }
   return (
     <NeoscopeStoreContext.Provider value={{ store, transport }}>
-      <div className={className} style={style}>
-        {children}
-        {resizeHandle}
-      </div>
+      <ResourceLoadingProvider isolated={true}>
+        <div className={className} style={style}>
+          {children}
+          {resizeHandle}
+        </div>
+      </ResourceLoadingProvider>
     </NeoscopeStoreContext.Provider>
   );
+}
+
+/* ==============================================================
+    ResourceLoadingContext
+   ============================================================== */
+export const ResourceLoadingContext = React.createContext<ResourceLoadingTracker | null>(null);
+
+export function ResourceLoadingProvider({
+  children,
+  isolated = false,
+}: {
+  children: React.ReactNode;
+  isolated?: boolean;
+}) {
+  const parentTracker = React.useContext(ResourceLoadingContext);
+  const trackerRef = React.useRef<ResourceLoadingTracker | null>(null);
+  if (!trackerRef.current) {
+    trackerRef.current = new ResourceLoadingTracker(resourceCache, isolated ? null : parentTracker);
+  }
+
+  React.useEffect(() => () => trackerRef.current?.dispose(), []);
+
+  return <ResourceLoadingContext.Provider value={trackerRef.current}>{children}</ResourceLoadingContext.Provider>;
+}
+
+export function useResourceLoading(): ResourceLoadingState {
+  const tracker = React.useContext(ResourceLoadingContext);
+  if (!tracker) {
+    return { isLoading: false, loading: null };
+  }
+  return React.useSyncExternalStore(tracker.subscribe, tracker.getSnapshot);
 }

@@ -1,11 +1,12 @@
 from typing import Literal
 
-from pydantic import Field, computed_field
+from pydantic import Field
 
 from glakit.bezier import BSpline
 from glakit.geometry import IntPointArray, IntRect, PointArray
 from neoscope.utils.color_scale import DiscreteColorScale
 
+from ..base import computed_field
 from .layer2d_base import BaseLayer2D
 
 # fmt: off
@@ -53,7 +54,7 @@ class GraphLayer(BaseLayer2D, layer_type="Graph"):
     edge_width: float | list[float] = 3.0
     """ Width of the edges in pixels. Can be a single width for all edges or a list of widths for each edge."""
 
-    @computed_field
+    @computed_field("node_pos")
     @property
     def bbox(self) -> IntRect:
         """Compute the bounding box of the graph layer based on node positions."""

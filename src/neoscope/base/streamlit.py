@@ -3,6 +3,8 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable
 from typing import Any
+import warnings
+import weakref
 
 import pydantic
 
@@ -91,13 +93,15 @@ def render_streamlit[MODEL: BaseWidgetModel](widget: MODEL, key: Any = None, *, 
     def _handle_sync_full() -> None:
         state.request_full_sync()
 
-    payload: dict[str, Any] = {
-        "_patch": patch_to_send,
-        "_is_full_sync": is_full_sync,
-        "_version": state.version,
-        "_commands": persistent_model.drain_pending_commands(),
-        "_http_rsc_enabled": _HTTP_ENDPOINT_ENABLED,
-    }
+    payload: dict[str, Any] = {"_version": state.version}
+    if patch_to_send:
+        payload["_patch"] = patch_to_send
+    if is_full_sync:
+        payload["_full"] = True
+    if commands := persistent_model.drain_pending_commands():
+        payload["_commands"] = commands
+    if preloads := state.consume_preloads():
+        payload["_preloads"] = preloads
 
     component(
         key=comp_key,
@@ -167,25 +171,43 @@ class WidgetPersistentState[MODEL: BaseWidgetModel](pydantic.BaseModel):
     last_event_seq: int | None = None
     """Sequence number of the last processed frontend event, preventing duplicate callback execution across reruns."""
 
+    pending_preloads: list[str] = pydantic.Field(default_factory=list)
+    """Resource keys queued via `model.preload(...)` to be proactively fetched by the frontend over HTTP."""
+
     def model_post_init(self, __context: Any) -> None:
-        """Initialize full snapshot patch and attach a silenceable change watcher on `self.model`."""
+        """Initialize full snapshot patch and attach change & preload watchers on `self.model`."""
         ctx = {"inline_resources": not _HTTP_ENDPOINT_ENABLED}
         if not self.pending_patch:
             self.pending_patch = self.model.model_dump(mode="json", context=ctx)
 
         def _on_python_change(field_path: str, value: Any) -> None:
-            # Remove any stale nested updates shadowed by this parent replacement/deletion
             prefix = field_path + "."
             for k in [k for k in self.pending_patch if k.startswith(prefix)]:
                 del self.pending_patch[k]
 
-            # Serialize the updated field value for the frontend, unless it was deleted
             if not is_deleted(value):
                 value = self.model.serialize_field(field_path, context={"inline_resources": not _HTTP_ENDPOINT_ENABLED})
             self.pending_patch[field_path] = value
             self.version += 1
 
         self.model.on_change(_on_python_change, silenceable=True)
+
+        weak_self = weakref.ref(self)
+
+        def _on_preload(key: str) -> None:
+            if not _HTTP_ENDPOINT_ENABLED:
+                warnings.warn(
+                    "Resource preloading (`model.preload(...)`) is disabled in Streamlit when HTTP "
+                    "resource routes (`neoscope_routes()`) are not enabled; resources are sent inline instead.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                return
+            state_obj = weak_self()
+            if state_obj is not None and key not in state_obj.pending_preloads:
+                state_obj.pending_preloads.append(key)
+
+        ResourceManager.get().on_preload(self.model, _on_preload)
 
     def consume_patch(self) -> tuple[dict[str, Any], bool]:
         """Return and clear the accumulated incremental patch along with its `is_full_sync` flag."""
@@ -194,6 +216,12 @@ class WidgetPersistentState[MODEL: BaseWidgetModel](pydantic.BaseModel):
         full_sync = self.is_full_sync
         self.is_full_sync = False
         return patch, full_sync
+
+    def consume_preloads(self) -> list[str]:
+        """Return and clear the list of resource keys to preload on the frontend."""
+        preloads = list(self.pending_preloads)
+        self.pending_preloads.clear()
+        return preloads
 
     def request_full_sync(self) -> None:
         """Schedule a complete model snapshot for the next render pass."""

@@ -13,6 +13,7 @@ import { useSceneMouseEventListener } from "./utils/zoom-area-events";
 import { asRect, Point, PointLike, Rect, RectLike } from "./utils/geometry";
 import { ImageStr, parseImageString } from "./utils/image";
 import RulerAxis from "./components/RulerAxis";
+import { WidgetLoadingBar } from "./components/LoadingBar";
 
 import "./css/ImageViewer.css";
 import CursorOverlay from "./components/CursorOverlay";
@@ -116,6 +117,7 @@ const ImageViewer = () => {
               <div className="ImageLoadingOverlay">Loading {loading * 100}%...</div>
             )}
           </div>
+          <WidgetLoadingBar />
         </div>
 
         <CursorOverlay

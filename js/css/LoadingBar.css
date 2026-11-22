@@ -1,0 +1,50 @@
+.neoscope-widget {
+  position: relative;
+}
+
+.neoscope-loading-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 3.5px;
+  border-radius: 0 999px 999px 0;
+  background-color: var(--neoscope-highlight-color, #3b82f6);
+  background-image: linear-gradient(
+    90deg,
+    transparent 0px,
+    color-mix(in srgb, var(--neoscope-highlight-color, #3b82f6) 65%, white) 90px,
+    transparent 180px
+  );
+  background-size: 180px 100%;
+  background-repeat: no-repeat;
+  box-shadow: 0 1px 6px color-mix(in srgb, var(--neoscope-highlight-color, #3b82f6) 45%, transparent);
+  transition:
+    width 120ms ease-out,
+    opacity 200ms ease-out;
+  animation: neoscope-loading-shimmer 2.8s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 50;
+}
+
+.neoscope-loading-bar.is-complete {
+  border-radius: 0;
+  animation: neoscope-loading-fadeout 200ms ease-out 300ms forwards;
+}
+
+@keyframes neoscope-loading-shimmer {
+  0% {
+    background-position: -180px 0;
+  }
+  100% {
+    background-position: calc(100% + 180px) 0;
+  }
+}
+
+@keyframes neoscope-loading-fadeout {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}

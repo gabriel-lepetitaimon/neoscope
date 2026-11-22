@@ -18,6 +18,7 @@ import CursorOverlay from "./components/CursorOverlay";
 import { createInstanciatedStore } from "./utils/zustand";
 import { fieldRectOrNull } from "./framework-glue/basic-fields";
 import { LayerSchemas, LayersRenderer } from "./layers-2d/layers-renderer";
+import { WidgetLoadingBar } from "./components/LoadingBar";
 
 /*************************************************************************
  *  === View2D MODEL ===
@@ -113,6 +114,7 @@ const View2D = () => {
           <div style={sceneTransform}>
             <LayersRenderer layers={layers} sceneDomain={zoomState.sceneDomain} pixelSize={pixelSize} />
           </div>
+          <WidgetLoadingBar />
         </div>
 
         <CursorOverlay

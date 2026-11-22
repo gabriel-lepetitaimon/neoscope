@@ -95,6 +95,36 @@ export function createAnywidgetRenderer<Model extends Record<string, any>>(
     });
 
     // 3. Python -> Frontend (Custom messages: binary resource chunks and state patches)
+    // Reassemble chunked binary transfers specific to the AnyWidget comm protocol
+    const incomingBuffers = new Map<string, { buffer: Uint8Array; received: Set<number>; receivedBytes: number }>();
+
+    function handleResourceChunk(
+      meta: { key: string; index: number; totalChunks: number; totalBytes: number; offset: number },
+      binaryChunk: DataView,
+    ) {
+      let transfer = incomingBuffers.get(meta.key);
+      if (!transfer) {
+        transfer = { buffer: new Uint8Array(meta.totalBytes), received: new Set(), receivedBytes: 0 };
+        incomingBuffers.set(meta.key, transfer);
+      }
+
+      const chunkBytes = new Uint8Array(binaryChunk.buffer, binaryChunk.byteOffset, binaryChunk.byteLength);
+      transfer.buffer.set(chunkBytes, meta.offset);
+
+      if (!transfer.received.has(meta.index)) {
+        transfer.received.add(meta.index);
+        transfer.receivedBytes += chunkBytes.byteLength;
+      }
+
+      const progress = meta.totalChunks === 0 ? 1 : transfer.received.size / meta.totalChunks;
+      if (transfer.received.size >= meta.totalChunks) {
+        incomingBuffers.delete(meta.key);
+        resourceCache.finalizeTransfer(meta.key, transfer.buffer);
+      } else {
+        resourceCache.setTransferProgress(meta.key, progress, transfer.receivedBytes, meta.totalBytes);
+      }
+    }
+
     function onCustomMessage(msg: any, buffers?: DataView[]) {
       if (!msg || typeof msg !== "object") return;
 
@@ -106,12 +136,13 @@ export function createAnywidgetRenderer<Model extends Record<string, any>>(
 
       // Handle binary resource chunks streamed from Python
       if (msg.rscChunk && buffers && buffers.length > 0) {
-        resourceCache.onChunkReceived(msg.rscChunk, buffers[0]);
+        handleResourceChunk(msg.rscChunk, buffers[0]);
         return;
       }
 
       // Handle missing or failed resource errors
       if (msg.rscError) {
+        incomingBuffers.delete(msg.rscError);
         resourceCache.onError(msg.rscError);
         return;
       }
@@ -135,6 +166,7 @@ export function createAnywidgetRenderer<Model extends Record<string, any>>(
 
     return () => {
       resourceCache.unregisterMaster(syncMasterCache);
+      incomingBuffers.clear();
       if (sendTimeout) {
         clearTimeout(sendTimeout);
         sendPendingPatch();

@@ -14769,13 +14769,22 @@ class GlobalResourceCache {
       entry = {
         status: "idle",
         progress: 0,
-        receivedChunks: /* @__PURE__ */ new Set(),
         refCount: 0,
         listeners: /* @__PURE__ */ new Set()
       };
       this.entries.set(key, entry);
     }
     return entry;
+  }
+  scheduleEviction(key, entry, delayMs) {
+    if (entry.evictTimer) {
+      clearTimeout(entry.evictTimer);
+    }
+    entry.evictTimer = setTimeout(() => {
+      if (entry.refCount === 0) {
+        this.entries.delete(key);
+      }
+    }, delayMs);
   }
   /** Increment reference count when a component mounts or subscribes to a resource key. */
   retain(key) {
@@ -14799,80 +14808,69 @@ class GlobalResourceCache {
     entry.refCount = Math.max(0, entry.refCount - 1);
     if (entry.refCount === 0) {
       this.syncMaster();
-      if (!entry.evictTimer) {
-        entry.evictTimer = setTimeout(() => {
-          if (entry.refCount === 0) {
-            this.entries.delete(key);
-          }
-        }, this.gracePeriodMs);
-      }
+      this.scheduleEviction(key, entry, this.gracePeriodMs);
     }
   }
-  /** Trigger an asynchronous fetch if the resource is not already cached or in-flight. */
-  ensureFetched(cacheKey, fetcher) {
+  /** 1. Fetch a resource required by `useCache` and bind its schema deserializer. */
+  fetch(cacheKey, fetcher, tracker) {
     const { key, schema } = cacheKey;
     if (!key) return;
+    tracker?.track(key);
     const entry = this.getOrCreate(key);
     if (schema.deserialize && !entry.deserialize) {
       entry.deserialize = schema.deserialize;
-      if (entry.status === "ready" && entry.data instanceof Uint8Array) {
-        entry.data = entry.deserialize(entry.data);
+      if (entry.status === "ready" && entry.rawBytes && entry.data === entry.rawBytes) {
+        entry.data = entry.deserialize(entry.rawBytes);
       }
     }
     if (entry.status !== "idle") return;
     entry.status = "loading";
     entry.progress = 0;
-    entry.receivedChunks.clear();
     this.notify(entry);
-    if (fetcher) {
-      fetcher(key);
-    } else {
-      console.warn(`[Neoscope] No resource fetcher attached in transport context for "${key}".`);
-    }
+    if (fetcher) fetcher(key);
+    else console.warn(`[Neoscope] No resource fetcher attached in transport context for "${key}".`);
   }
-  /** Assemble incoming binary chunks (either on-demand via fetchRsc or pushed via preload). */
-  onChunkReceived(meta, binaryChunk) {
-    const entry = this.getOrCreate(meta.key);
+  /** 2. Proactively declare and start downloading a resource before any `useCache` mounts. */
+  preload(key, fetcher) {
+    if (!key || !fetcher) return;
+    const entry = this.getOrCreate(key);
+    if (entry.status !== "idle") return;
+    entry.status = "loading";
+    entry.progress = 0;
+    fetcher(key);
+  }
+  /** 3. Update transfer progress (0..1) while a transfer is in flight. */
+  setTransferProgress(key, progress, loadedBytes, totalBytes) {
+    if (!key) return;
+    const entry = this.getOrCreate(key);
+    if (entry.status === "ready" || entry.status === "error") return;
+    if (entry.status === "idle") entry.status = "loading";
+    entry.progress = Math.max(0, Math.min(1, progress));
+    if (loadedBytes !== void 0) entry.loadedBytes = loadedBytes;
+    if (totalBytes !== void 0 && totalBytes > 0) entry.totalBytes = totalBytes;
+    this.notify(entry);
+  }
+  /** 4. Finalize transfer with the complete assembled buffer and deserialize if schema is known. */
+  finalizeTransfer(key, rawBytes) {
+    if (!key) return;
+    const entry = this.getOrCreate(key);
     if (entry.status === "ready") return;
-    if (entry.status === "idle") {
-      entry.status = "loading";
-      entry.progress = 0;
-      entry.receivedChunks.clear();
-      if (entry.refCount === 0 && !entry.evictTimer) {
-        entry.evictTimer = setTimeout(() => {
-          if (entry.refCount === 0) {
-            this.entries.delete(meta.key);
-          }
-        }, this.preloadGracePeriodMs);
-      }
-    }
-    if (!entry.buffer) {
-      entry.buffer = new Uint8Array(meta.totalBytes);
-    }
-    const chunkBytes = new Uint8Array(binaryChunk.buffer, binaryChunk.byteOffset, binaryChunk.byteLength);
-    entry.buffer.set(chunkBytes, meta.offset);
-    entry.receivedChunks.add(meta.index);
-    entry.progress = meta.totalChunks === 0 ? 1 : entry.receivedChunks.size / meta.totalChunks;
-    if (entry.receivedChunks.size >= meta.totalChunks) {
-      entry.rawBytes = entry.buffer;
-      entry.data = entry.deserialize ? entry.deserialize(entry.buffer) : entry.buffer;
-      entry.status = "ready";
-      entry.progress = 1;
-      delete entry.buffer;
-      entry.receivedChunks.clear();
-      if (entry.refCount >= 1) {
-        this.syncMaster();
-      }
-    }
+    if (entry.status === "idle" && entry.refCount === 0) this.scheduleEviction(key, entry, this.preloadGracePeriodMs);
+    entry.rawBytes = rawBytes;
+    entry.data = entry.deserialize ? entry.deserialize(rawBytes) : rawBytes;
+    entry.status = "ready";
+    entry.loadedBytes = rawBytes.byteLength;
+    entry.totalBytes = rawBytes.byteLength;
+    entry.progress = 1;
+    if (entry.refCount >= 1) this.syncMaster();
     this.notify(entry);
   }
   /** Mark a resource transfer as failed. */
   onError(key) {
     const entry = this.entries.get(key);
     if (!entry) return;
+    if (entry.refCount === 0) this.scheduleEviction(key, entry, this.gracePeriodMs);
     entry.status = "error";
-    delete entry.buffer;
-    entry.receivedChunks.clear();
     this.notify(entry);
   }
   subscribe(key, listener) {
@@ -14884,8 +14882,14 @@ class GlobalResourceCache {
   }
   getSnapshot(key) {
     const entry = this.entries.get(key);
-    if (!entry) return { status: "idle", progress: 0, data: void 0 };
-    return { status: entry.status, progress: entry.progress, data: entry.data };
+    if (!entry) return { status: "idle", progress: 0, loadedBytes: 0, totalBytes: 0, data: void 0 };
+    return {
+      status: entry.status,
+      progress: entry.progress,
+      loadedBytes: entry.loadedBytes,
+      totalBytes: entry.totalBytes,
+      data: entry.data
+    };
   }
   notify(entry) {
     entry.listeners.forEach((cb) => cb());
@@ -14894,6 +14898,123 @@ class GlobalResourceCache {
 const GLOBAL_CACHE_KEY = /* @__PURE__ */ Symbol.for("neoscope.global_resource_cache");
 const globalObj = globalThis;
 const resourceCache = globalObj[GLOBAL_CACHE_KEY] ?? (globalObj[GLOBAL_CACHE_KEY] = new GlobalResourceCache());
+class ResourceLoadingTracker {
+  constructor(cache, parent, showDelayMs = 250, completeHoldMs = 500) {
+    this.cache = cache;
+    this.parent = parent;
+    this.showDelayMs = showDelayMs;
+    this.completeHoldMs = completeHoldMs;
+    this.tracked = /* @__PURE__ */ new Map();
+    this.showTimer = null;
+    this.resetTimer = null;
+    this.isVisible = false;
+    this.listeners = /* @__PURE__ */ new Set();
+    this.snapshot = { isLoading: false, loading: null };
+    this.subscribe = (listener) => {
+      this.listeners.add(listener);
+      return () => this.listeners.delete(listener);
+    };
+    this.getSnapshot = () => this.snapshot;
+  }
+  /** Enregistre une ressource dans ce tracker (et remonte au tracker parent si imbriqué). */
+  track(key) {
+    if (!key) return;
+    this.parent?.track(key);
+    const snap = this.cache.getSnapshot(key);
+    if (snap.status === "ready" && this.tracked.size === 0) {
+      return;
+    }
+    if (!this.tracked.has(key)) {
+      if (this.resetTimer) {
+        clearTimeout(this.resetTimer);
+        this.resetTimer = null;
+      }
+      const unsub = this.cache.subscribe(key, () => this.recompute());
+      this.tracked.set(key, unsub);
+      this.recompute();
+    }
+  }
+  clearAll() {
+    if (this.showTimer) {
+      clearTimeout(this.showTimer);
+      this.showTimer = null;
+    }
+    if (this.resetTimer) {
+      clearTimeout(this.resetTimer);
+      this.resetTimer = null;
+    }
+    for (const unsub of this.tracked.values()) {
+      unsub();
+    }
+    this.tracked.clear();
+    this.isVisible = false;
+    this.updateSnapshot({ isLoading: false, loading: null });
+  }
+  recompute() {
+    if (this.tracked.size === 0) {
+      this.isVisible = false;
+      this.updateSnapshot({ isLoading: false, loading: null });
+      return;
+    }
+    let activeCount = 0;
+    let sumLoaded = 0;
+    let sumTotal = 0;
+    let fallbackProgressSum = 0;
+    for (const key of this.tracked.keys()) {
+      const s = this.cache.getSnapshot(key);
+      if (s.status === "loading" || s.status === "idle") {
+        activeCount += 1;
+      }
+      if (s.totalBytes !== void 0 && s.totalBytes > 0) {
+        sumLoaded += s.status === "ready" ? s.totalBytes : s.loadedBytes ?? 0;
+        sumTotal += s.totalBytes;
+      } else {
+        fallbackProgressSum += s.status === "ready" ? 1 : s.progress;
+      }
+    }
+    if (activeCount > 0) {
+      if (this.resetTimer) {
+        clearTimeout(this.resetTimer);
+        this.resetTimer = null;
+      }
+      if (!this.isVisible && !this.showTimer) {
+        this.showTimer = setTimeout(() => {
+          this.showTimer = null;
+          this.isVisible = true;
+          this.recompute();
+        }, this.showDelayMs);
+      }
+      const ratio = sumTotal > 0 ? sumLoaded / sumTotal : fallbackProgressSum / Math.max(1, this.tracked.size);
+      this.updateSnapshot({
+        isLoading: true,
+        loading: this.isVisible ? Math.max(0, Math.min(0.999, ratio)) : null
+      });
+    } else if (!this.isVisible) {
+      this.clearAll();
+    } else {
+      this.updateSnapshot({ isLoading: false, loading: 1 });
+      if (!this.resetTimer) {
+        this.resetTimer = setTimeout(() => {
+          this.clearAll();
+        }, this.completeHoldMs);
+      }
+    }
+  }
+  updateSnapshot(next) {
+    if (this.snapshot.isLoading === next.isLoading && this.snapshot.loading === next.loading) {
+      return;
+    }
+    this.snapshot = next;
+    this.listeners.forEach((cb) => cb());
+  }
+  dispose() {
+    if (this.showTimer) clearTimeout(this.showTimer);
+    if (this.resetTimer) clearTimeout(this.resetTimer);
+    for (const unsub of this.tracked.values()) unsub();
+    this.tracked.clear();
+    this.listeners.clear();
+  }
+}
 function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
   const renderHook = ({ model, el }) => {
     resourceCache.hydrate(model.get("_cached_resources"));
@@ -14946,6 +15067,27 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
         }, debounceMs);
       }
     });
+    const incomingBuffers = /* @__PURE__ */ new Map();
+    function handleResourceChunk(meta, binaryChunk) {
+      let transfer = incomingBuffers.get(meta.key);
+      if (!transfer) {
+        transfer = { buffer: new Uint8Array(meta.totalBytes), received: /* @__PURE__ */ new Set(), receivedBytes: 0 };
+        incomingBuffers.set(meta.key, transfer);
+      }
+      const chunkBytes = new Uint8Array(binaryChunk.buffer, binaryChunk.byteOffset, binaryChunk.byteLength);
+      transfer.buffer.set(chunkBytes, meta.offset);
+      if (!transfer.received.has(meta.index)) {
+        transfer.received.add(meta.index);
+        transfer.receivedBytes += chunkBytes.byteLength;
+      }
+      const progress = meta.totalChunks === 0 ? 1 : transfer.received.size / meta.totalChunks;
+      if (transfer.received.size >= meta.totalChunks) {
+        incomingBuffers.delete(meta.key);
+        resourceCache.finalizeTransfer(meta.key, transfer.buffer);
+      } else {
+        resourceCache.setTransferProgress(meta.key, progress, transfer.receivedBytes, meta.totalBytes);
+      }
+    }
     function onCustomMessage(msg, buffers) {
       if (!msg || typeof msg !== "object") return;
       if (msg.command && typeof msg.command === "object" && typeof msg.command.type === "string") {
@@ -14953,10 +15095,11 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
         return;
       }
       if (msg.rscChunk && buffers && buffers.length > 0) {
-        resourceCache.onChunkReceived(msg.rscChunk, buffers[0]);
+        handleResourceChunk(msg.rscChunk, buffers[0]);
         return;
       }
       if (msg.rscError) {
+        incomingBuffers.delete(msg.rscError);
         resourceCache.onError(msg.rscError);
         return;
       }
@@ -14975,6 +15118,7 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
     root.render(render(store, transport));
     return () => {
       resourceCache.unregisterMaster(syncMasterCache);
+      incomingBuffers.clear();
       if (sendTimeout) {
         clearTimeout(sendTimeout);
         sendPendingPatch();
@@ -15000,44 +15144,35 @@ function resolveResourceUrl(key) {
   }
   return `/${path}`;
 }
-async function streamResourceFromHttp(key, onFallback) {
+async function streamResourceFromHttp(key) {
   try {
     const response = await fetch(resolveResourceUrl(key));
-    if (response.status === 404) {
-      onFallback();
-      return;
-    }
     if (!response.ok || !response.body) {
       resourceCache.onError(key);
       return;
     }
+    const contentLength = Number(response.headers.get("Content-Length") ?? 0);
     const reader = response.body.getReader();
-    const chunks = [];
-    let totalBytes = 0;
+    let fullBuffer = new Uint8Array(contentLength > 0 ? contentLength : 65536);
+    let offset = 0;
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (value && value.byteLength > 0) {
-        chunks.push(value);
-        totalBytes += value.byteLength;
+      if (!value || value.byteLength === 0) continue;
+      if (offset + value.byteLength > fullBuffer.byteLength) {
+        const grown = new Uint8Array(Math.max(fullBuffer.byteLength * 2, offset + value.byteLength));
+        grown.set(fullBuffer.subarray(0, offset), 0);
+        fullBuffer = grown;
       }
+      fullBuffer.set(value, offset);
+      offset += value.byteLength;
+      if (contentLength > 0) {
+        const progress = Math.min(0.99, offset / contentLength);
+        resourceCache.setTransferProgress(key, progress, offset, contentLength);
+      } else resourceCache.setTransferProgress(key, 0.5, offset, offset + value.byteLength);
     }
-    const fullBuffer = new Uint8Array(totalBytes);
-    let offset = 0;
-    for (const chunk of chunks) {
-      fullBuffer.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    resourceCache.onChunkReceived(
-      {
-        key,
-        index: 0,
-        totalChunks: 1,
-        totalBytes,
-        offset: 0
-      },
-      new DataView(fullBuffer.buffer, fullBuffer.byteOffset, fullBuffer.byteLength)
-    );
+    const finalBuffer = offset === fullBuffer.byteLength ? fullBuffer : fullBuffer.slice(0, offset);
+    resourceCache.finalizeTransfer(key, finalBuffer);
   } catch {
     resourceCache.onError(key);
   }
@@ -15053,7 +15188,7 @@ function createStreamlitRenderer(render, createStore2, debounceMs = 50) {
     if (!instance) {
       const transport2 = {
         fetchResource: (key) => {
-          void streamResourceFromHttp(key, () => resourceCache.onError(key));
+          void streamResourceFromHttp(key);
         }
       };
       const store2 = createStore2((eventName, eventArgs) => {
@@ -15065,8 +15200,7 @@ function createStreamlitRenderer(render, createStore2, debounceMs = 50) {
         root: clientExports.createRoot(rootElement),
         store: store2,
         transport: transport2,
-        httpEnabled: Boolean(data?._http_rsc_enabled),
-        hasFullSync: Boolean(data?._is_full_sync),
+        hasFullSync: Boolean(data?._full),
         lastAppliedVersion: -1,
         eventSeq: 0,
         setStateValue,
@@ -15078,10 +15212,7 @@ function createStreamlitRenderer(render, createStore2, debounceMs = 50) {
     } else {
       instance.setStateValue = setStateValue;
       instance.setTriggerValue = setTriggerValue;
-      if (typeof data?._http_rsc_enabled === "boolean") {
-        instance.httpEnabled = data._http_rsc_enabled;
-      }
-      if (data?._is_full_sync) {
+      if (data?._full) {
         instance.hasFullSync = true;
       }
     }
@@ -15125,17 +15256,16 @@ function createStreamlitRenderer(render, createStore2, debounceMs = 50) {
     const incomingVersion = data?._version ?? 0;
     if (data?._patch && incomingVersion > instance.lastAppliedVersion) {
       instance.lastAppliedVersion = incomingVersion;
-      const modelPatch = {};
-      for (const [k, v] of Object.entries(data._patch)) {
-        if (!k.startsWith("__rsc__")) {
-          modelPatch[k] = v;
-        }
+      const { nextState, hasChanges } = applyUpdates(store.schema, store.getState(), data._patch);
+      if (hasChanges) {
+        instance.lastSyncedState = nextState;
+        store.setState(nextState);
       }
-      if (Object.keys(modelPatch).length > 0) {
-        const { nextState, hasChanges } = applyUpdates(store.schema, store.getState(), modelPatch);
-        if (hasChanges) {
-          instance.lastSyncedState = nextState;
-          store.setState(nextState);
+    }
+    if (Array.isArray(data?._preloads) && data._preloads.length > 0) {
+      for (const rscKey of data._preloads) {
+        if (typeof rscKey === "string" && rscKey.startsWith("rsc::")) {
+          resourceCache.preload(rscKey, transport.fetchResource);
         }
       }
     }
@@ -15270,10 +15400,23 @@ function NeoscopeWidgetContainer({ store, transport, opts, children }) {
     );
     style["--widget-height"] = `${height}px`;
   }
-  return /* @__PURE__ */ jsxRuntimeExports.jsx(NeoscopeStoreContext.Provider, { value: { store, transport }, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className, style, children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsx(NeoscopeStoreContext.Provider, { value: { store, transport }, children: /* @__PURE__ */ jsxRuntimeExports.jsx(ResourceLoadingProvider, { isolated: true, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className, style, children: [
     children,
     resizeHandle
-  ] }) });
+  ] }) }) });
+}
+const ResourceLoadingContext = React.createContext(null);
+function ResourceLoadingProvider({
+  children,
+  isolated = false
+}) {
+  const parentTracker = React.useContext(ResourceLoadingContext);
+  const trackerRef = React.useRef(null);
+  if (!trackerRef.current) {
+    trackerRef.current = new ResourceLoadingTracker(resourceCache, isolated ? null : parentTracker);
+  }
+  React.useEffect(() => () => trackerRef.current?.dispose(), []);
+  return /* @__PURE__ */ jsxRuntimeExports.jsx(ResourceLoadingContext.Provider, { value: trackerRef.current, children });
 }
 const Model = {
   value: field(0),

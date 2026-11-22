@@ -24,11 +24,11 @@ export interface NeoscopeTransport {
 interface CacheEntry {
   status: "idle" | "loading" | "ready" | "error";
   progress: number;
+  loadedBytes?: number;
+  totalBytes?: number;
   data?: any;
   rawBytes?: Uint8Array;
   base64?: string;
-  buffer?: Uint8Array;
-  receivedChunks: Set<number>;
   deserialize?: Deserializer<any>;
   refCount: number;
   evictTimer?: ReturnType<typeof setTimeout>;
@@ -56,7 +56,7 @@ function base64ToUint8(b64: string): Uint8Array {
 class GlobalResourceCache {
   private entries = new Map<string, CacheEntry>();
   private gracePeriodMs = 5_000;
-  private preloadGracePeriodMs = 600_000; // Preloaded resources are kept for 10 minutes before eviction if not used
+  private preloadGracePeriodMs = 600_000; // 10 min before evicting unused preloaded resources
   private masterQueue: MasterSyncCallback[] = [];
 
   /** Register a widget as a persistence candidate; the first in queue acts as master. */
@@ -85,7 +85,6 @@ class GlobalResourceCache {
 
     const snapshot: Record<string, string> = {};
     for (const [key, entry] of this.entries.entries()) {
-      // Persist only resources that are ready AND actively mounted (refCount >= 1)
       if (entry.status === "ready" && entry.refCount >= 1 && entry.rawBytes) {
         if (!entry.base64) {
           entry.base64 = uint8ToBase64(entry.rawBytes);
@@ -120,13 +119,23 @@ class GlobalResourceCache {
       entry = {
         status: "idle",
         progress: 0,
-        receivedChunks: new Set(),
         refCount: 0,
         listeners: new Set(),
       };
       this.entries.set(key, entry);
     }
     return entry;
+  }
+
+  private scheduleEviction(key: string, entry: CacheEntry, delayMs: number): void {
+    if (entry.evictTimer) {
+      clearTimeout(entry.evictTimer);
+    }
+    entry.evictTimer = setTimeout(() => {
+      if (entry.refCount === 0) {
+        this.entries.delete(key);
+      }
+    }, delayMs);
   }
 
   /** Increment reference count when a component mounts or subscribes to a resource key. */
@@ -140,7 +149,6 @@ class GlobalResourceCache {
     const prevRef = entry.refCount;
     entry.refCount += 1;
 
-    // If a preloaded ready resource just became active (0 -> 1), include it in persisted state
     if (prevRef === 0 && entry.status === "ready") {
       this.syncMaster();
     }
@@ -154,30 +162,24 @@ class GlobalResourceCache {
 
     entry.refCount = Math.max(0, entry.refCount - 1);
     if (entry.refCount === 0) {
-      // Immediately remove unreferenced resource from persisted notebook snapshot
       this.syncMaster();
-
-      if (!entry.evictTimer) {
-        entry.evictTimer = setTimeout(() => {
-          if (entry.refCount === 0) {
-            this.entries.delete(key);
-          }
-        }, this.gracePeriodMs);
-      }
+      this.scheduleEviction(key, entry, this.gracePeriodMs);
     }
   }
 
-  /** Trigger an asynchronous fetch if the resource is not already cached or in-flight. */
-  ensureFetched(cacheKey: CacheKey, fetcher?: ResourceFetcher): void {
+  /** 1. Fetch a resource required by `useCache` and bind its schema deserializer. */
+  fetch(cacheKey: CacheKey, fetcher?: ResourceFetcher, tracker?: ResourceLoadingTracker | null): void {
     const { key, schema } = cacheKey;
     if (!key) return;
+
+    tracker?.track(key);
 
     const entry = this.getOrCreate(key);
     if (schema.deserialize && !entry.deserialize) {
       entry.deserialize = schema.deserialize;
-      // Deserialize immediately if the buffer finished preloading/hydrating before useCache ran
-      if (entry.status === "ready" && entry.data instanceof Uint8Array) {
-        entry.data = entry.deserialize(entry.data);
+      // Deserialize immediately if raw bytes already arrived via `preload()` or `hydrate()`
+      if (entry.status === "ready" && entry.rawBytes && entry.data === entry.rawBytes) {
+        entry.data = entry.deserialize(entry.rawBytes);
       }
     }
 
@@ -185,59 +187,54 @@ class GlobalResourceCache {
 
     entry.status = "loading";
     entry.progress = 0;
-    entry.receivedChunks.clear();
     this.notify(entry);
 
-    if (fetcher) {
-      fetcher(key);
-    } else {
-      console.warn(`[Neoscope] No resource fetcher attached in transport context for "${key}".`);
-    }
+    if (fetcher) fetcher(key);
+    else console.warn(`[Neoscope] No resource fetcher attached in transport context for "${key}".`);
   }
 
-  /** Assemble incoming binary chunks (either on-demand via fetchRsc or pushed via preload). */
-  onChunkReceived(
-    meta: { key: string; index: number; totalChunks: number; totalBytes: number; offset: number },
-    binaryChunk: DataView,
-  ): void {
-    const entry = this.getOrCreate(meta.key);
+  /** 2. Proactively declare and start downloading a resource before any `useCache` mounts. */
+  preload(key: string, fetcher?: ResourceFetcher): void {
+    if (!key || !fetcher) return;
+
+    const entry = this.getOrCreate(key);
+    if (entry.status !== "idle") return;
+
+    entry.status = "loading";
+    entry.progress = 0;
+
+    fetcher(key);
+  }
+
+  /** 3. Update transfer progress (0..1) while a transfer is in flight. */
+  setTransferProgress(key: string, progress: number, loadedBytes?: number, totalBytes?: number): void {
+    if (!key) return;
+    const entry = this.getOrCreate(key);
+    if (entry.status === "ready" || entry.status === "error") return;
+    if (entry.status === "idle") entry.status = "loading";
+
+    entry.progress = Math.max(0, Math.min(1, progress));
+    if (loadedBytes !== undefined) entry.loadedBytes = loadedBytes;
+    if (totalBytes !== undefined && totalBytes > 0) entry.totalBytes = totalBytes;
+    this.notify(entry);
+  }
+
+  /** 4. Finalize transfer with the complete assembled buffer and deserialize if schema is known. */
+  finalizeTransfer(key: string, rawBytes: Uint8Array): void {
+    if (!key) return;
+    const entry = this.getOrCreate(key);
     if (entry.status === "ready") return;
 
-    if (entry.status === "idle") {
-      entry.status = "loading";
-      entry.progress = 0;
-      entry.receivedChunks.clear();
-      if (entry.refCount === 0 && !entry.evictTimer) {
-        entry.evictTimer = setTimeout(() => {
-          if (entry.refCount === 0) {
-            this.entries.delete(meta.key);
-          }
-        }, this.preloadGracePeriodMs);
-      }
-    }
+    if (entry.status === "idle" && entry.refCount === 0) this.scheduleEviction(key, entry, this.preloadGracePeriodMs);
 
-    if (!entry.buffer) {
-      entry.buffer = new Uint8Array(meta.totalBytes);
-    }
+    entry.rawBytes = rawBytes;
+    entry.data = entry.deserialize ? entry.deserialize(rawBytes) : rawBytes;
+    entry.status = "ready";
+    entry.loadedBytes = rawBytes.byteLength;
+    entry.totalBytes = rawBytes.byteLength;
+    entry.progress = 1;
 
-    const chunkBytes = new Uint8Array(binaryChunk.buffer, binaryChunk.byteOffset, binaryChunk.byteLength);
-    entry.buffer.set(chunkBytes, meta.offset);
-    entry.receivedChunks.add(meta.index);
-    entry.progress = meta.totalChunks === 0 ? 1 : entry.receivedChunks.size / meta.totalChunks;
-
-    if (entry.receivedChunks.size >= meta.totalChunks) {
-      entry.rawBytes = entry.buffer;
-      entry.data = entry.deserialize ? entry.deserialize(entry.buffer) : entry.buffer;
-      entry.status = "ready";
-      entry.progress = 1;
-      delete entry.buffer;
-      entry.receivedChunks.clear();
-
-      if (entry.refCount >= 1) {
-        this.syncMaster();
-      }
-    }
-
+    if (entry.refCount >= 1) this.syncMaster();
     this.notify(entry);
   }
 
@@ -245,9 +242,9 @@ class GlobalResourceCache {
   onError(key: string): void {
     const entry = this.entries.get(key);
     if (!entry) return;
+
+    if (entry.refCount === 0) this.scheduleEviction(key, entry, this.gracePeriodMs);
     entry.status = "error";
-    delete entry.buffer;
-    entry.receivedChunks.clear();
     this.notify(entry);
   }
 
@@ -258,10 +255,22 @@ class GlobalResourceCache {
     return () => entry.listeners.delete(listener);
   }
 
-  getSnapshot(key: string): { status: CacheEntry["status"]; progress: number; data: any } {
+  getSnapshot(key: string): {
+    status: CacheEntry["status"];
+    progress: number;
+    loadedBytes?: number;
+    totalBytes?: number;
+    data: any;
+  } {
     const entry = this.entries.get(key);
-    if (!entry) return { status: "idle", progress: 0, data: undefined };
-    return { status: entry.status, progress: entry.progress, data: entry.data };
+    if (!entry) return { status: "idle", progress: 0, loadedBytes: 0, totalBytes: 0, data: undefined };
+    return {
+      status: entry.status,
+      progress: entry.progress,
+      loadedBytes: entry.loadedBytes,
+      totalBytes: entry.totalBytes,
+      data: entry.data,
+    };
   }
 
   private notify(entry: CacheEntry): void {
@@ -275,3 +284,145 @@ const globalObj = globalThis as Record<PropertyKey, unknown>;
 export const resourceCache: GlobalResourceCache =
   (globalObj[GLOBAL_CACHE_KEY] as GlobalResourceCache | undefined) ??
   ((globalObj[GLOBAL_CACHE_KEY] = new GlobalResourceCache()) as GlobalResourceCache);
+
+export interface ResourceLoadingState {
+  isLoading: boolean;
+  /** Progression globale entre 0 et 1, ou `null` lorsqu'aucun téléchargement n'est actif. */
+  loading: number | null;
+}
+
+export class ResourceLoadingTracker {
+  private tracked = new Map<string, () => void>();
+  private showTimer: ReturnType<typeof setTimeout> | null = null;
+  private resetTimer: ReturnType<typeof setTimeout> | null = null;
+  private isVisible = false;
+  private listeners = new Set<() => void>();
+  private snapshot: ResourceLoadingState = { isLoading: false, loading: null };
+
+  constructor(
+    private readonly cache: GlobalResourceCache,
+    private readonly parent?: ResourceLoadingTracker | null,
+    private readonly showDelayMs: number = 250,
+    private readonly completeHoldMs: number = 500,
+  ) {}
+
+  /** Enregistre une ressource dans ce tracker (et remonte au tracker parent si imbriqué). */
+  track(key: string): void {
+    if (!key) return;
+    this.parent?.track(key);
+
+    const snap = this.cache.getSnapshot(key);
+    if (snap.status === "ready" && this.tracked.size === 0) {
+      return;
+    }
+
+    if (!this.tracked.has(key)) {
+      if (this.resetTimer) {
+        clearTimeout(this.resetTimer);
+        this.resetTimer = null;
+      }
+      const unsub = this.cache.subscribe(key, () => this.recompute());
+      this.tracked.set(key, unsub);
+      this.recompute();
+    }
+  }
+
+  private clearAll(): void {
+    if (this.showTimer) {
+      clearTimeout(this.showTimer);
+      this.showTimer = null;
+    }
+    if (this.resetTimer) {
+      clearTimeout(this.resetTimer);
+      this.resetTimer = null;
+    }
+    for (const unsub of this.tracked.values()) {
+      unsub();
+    }
+    this.tracked.clear();
+    this.isVisible = false;
+    this.updateSnapshot({ isLoading: false, loading: null });
+  }
+
+  private recompute(): void {
+    if (this.tracked.size === 0) {
+      this.isVisible = false;
+      this.updateSnapshot({ isLoading: false, loading: null });
+      return;
+    }
+
+    let activeCount = 0;
+    let sumLoaded = 0;
+    let sumTotal = 0;
+    let fallbackProgressSum = 0;
+
+    for (const key of this.tracked.keys()) {
+      const s = this.cache.getSnapshot(key);
+      if (s.status === "loading" || s.status === "idle") {
+        activeCount += 1;
+      }
+      if (s.totalBytes !== undefined && s.totalBytes > 0) {
+        sumLoaded += s.status === "ready" ? s.totalBytes : (s.loadedBytes ?? 0);
+        sumTotal += s.totalBytes;
+      } else {
+        fallbackProgressSum += s.status === "ready" ? 1 : s.progress;
+      }
+    }
+
+    if (activeCount > 0) {
+      if (this.resetTimer) {
+        clearTimeout(this.resetTimer);
+        this.resetTimer = null;
+      }
+
+      // Démarre le compte à rebours de 250 ms si la barre n'est pas encore visible
+      if (!this.isVisible && !this.showTimer) {
+        this.showTimer = setTimeout(() => {
+          this.showTimer = null;
+          this.isVisible = true;
+          this.recompute();
+        }, this.showDelayMs);
+      }
+
+      const ratio = sumTotal > 0 ? sumLoaded / sumTotal : fallbackProgressSum / Math.max(1, this.tracked.size);
+      this.updateSnapshot({
+        isLoading: true,
+        loading: this.isVisible ? Math.max(0, Math.min(0.999, ratio)) : null,
+      });
+    } else if (!this.isVisible) {
+      // Terminé en moins de 250 ms : on annule le timer et on ne montre jamais la barre
+      this.clearAll();
+    } else {
+      // La barre était visible -> maintien à 1.0 pendant 500 ms avant reset à null
+      this.updateSnapshot({ isLoading: false, loading: 1.0 });
+      if (!this.resetTimer) {
+        this.resetTimer = setTimeout(() => {
+          this.clearAll();
+        }, this.completeHoldMs);
+      }
+    }
+  }
+
+  private updateSnapshot(next: ResourceLoadingState): void {
+    if (this.snapshot.isLoading === next.isLoading && this.snapshot.loading === next.loading) {
+      return;
+    }
+    this.snapshot = next;
+    this.listeners.forEach((cb) => cb());
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  getSnapshot = (): ResourceLoadingState => this.snapshot;
+
+  dispose(): void {
+    if (this.showTimer) clearTimeout(this.showTimer);
+    if (this.resetTimer) clearTimeout(this.resetTimer);
+    for (const unsub of this.tracked.values()) unsub();
+    this.tracked.clear();
+    this.listeners.clear();
+  }
+}

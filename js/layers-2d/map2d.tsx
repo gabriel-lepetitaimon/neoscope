@@ -1,18 +1,17 @@
 import * as React from "react";
-import { field, InferModel } from "../framework-glue/base";
+import { cachedField, useCache } from "../framework-glue/base";
 import { ImageStr, LabelMap, parseImageString } from "../utils/image";
-import { BaseLayer2D, BaseLayer2DSchema, memoLayer } from "./base-layer";
+import { BaseLayer2DSchema, memoLayer } from "./base-layer";
 import { fieldDiscreteColorScale } from "../framework-glue/basic-fields";
-import { useAsyncValue } from "../utils/react";
 
 function imageField() {
-  return field<ImageStr>(() => ({ width: 0, height: 0, data: "" }), {
+  return cachedField<ImageStr>(() => ({ width: 0, height: 0, data: "" }), {
     deserialize: (bytes) => parseImageString(bytes),
   });
 }
 
 function labelMapField() {
-  return field<LabelMap>(() => new LabelMap(), {
+  return cachedField<LabelMap>(() => new LabelMap(), {
     deserialize: (bytes) => LabelMap.parse(bytes),
   });
 }
@@ -27,16 +26,19 @@ export const ColorMapSchema = {
 };
 
 export const ColorMapLayer = memoLayer<typeof ColorMapSchema>(
-  ({ model, pixelSize }) => (
-    <image
-      href={model.image.data}
-      x={-0.5}
-      y={-0.5}
-      width={model.image.height}
-      height={model.image.width}
-      style={{ imageRendering: pixelSize < PIXELISE_THRESHOLD ? "auto" : "pixelated" }}
-    />
-  ),
+  ({ model, pixelSize }) => {
+    const [image] = useCache(model.image);
+    return (
+      <image
+        href={image.data}
+        x={-0.5}
+        y={-0.5}
+        width={image.height}
+        height={image.width}
+        style={{ imageRendering: pixelSize < PIXELISE_THRESHOLD ? "auto" : "pixelated" }}
+      />
+    );
+  },
   {
     name: "ColorMapLayer",
     rerenderOnPixelSizeChange: pixeliseChanged,
@@ -52,20 +54,17 @@ export const LabelMapSchema = {
 
 export const LabelMapLayer = memoLayer<typeof LabelMapSchema>(
   ({ model, pixelSize }) => {
-    const { data: href } = useAsyncValue(
-      () => (model.map.data ? model.map.colorize(model.colors) : Promise.resolve("")),
-      [model.map, model.colors],
-      "",
-    );
+    const [map] = useCache(model.map);
+    const data = map.useColorScale(model.colors);
 
-    if (!href) return null;
+    if (!data) return null;
     return (
       <image
-        href={href}
+        href={data}
         x={-0.5}
         y={-0.5}
-        width={model.map.height}
-        height={model.map.width}
+        width={map.height}
+        height={map.width}
         style={{ imageRendering: pixelSize < PIXELISE_THRESHOLD ? "auto" : "pixelated" }}
       />
     );

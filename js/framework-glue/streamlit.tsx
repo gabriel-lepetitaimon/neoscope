@@ -11,19 +11,17 @@ import {
 import { resourceCache } from "./resourceCache";
 
 interface StreamlitPayload {
-  _patch?: Record<string, any>;
-  _is_full_sync?: boolean;
   _version?: number;
-  _resources?: Record<string, string>;
+  _patch?: Record<string, any>;
+  _full?: boolean;
   _commands?: Array<{ id: string; type: string; args?: any[] }>;
-  _http_rsc_enabled?: boolean;
+  _preloads?: string[];
 }
 
 interface StreamlitInstance<Model extends Record<string, any>> {
   root: Root;
   store: NeoscopeStore<Model, any>;
   transport: NeoscopeTransport;
-  httpEnabled: boolean;
   hasFullSync: boolean;
   lastAppliedVersion: number;
   eventSeq: number;
@@ -51,50 +49,42 @@ function resolveResourceUrl(key: string): string {
   return `/${path}`;
 }
 
-async function streamResourceFromHttp(key: string, onFallback: () => void): Promise<void> {
+async function streamResourceFromHttp(key: string): Promise<void> {
   try {
     const response = await fetch(resolveResourceUrl(key));
-
-    if (response.status === 404) {
-      onFallback();
-      return;
-    }
-
     if (!response.ok || !response.body) {
       resourceCache.onError(key);
       return;
     }
 
+    const contentLength = Number(response.headers.get("Content-Length") ?? 0);
     const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let totalBytes = 0;
+
+    let fullBuffer = new Uint8Array(contentLength > 0 ? contentLength : 65536);
+    let offset = 0;
 
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (value && value.byteLength > 0) {
-        chunks.push(value);
-        totalBytes += value.byteLength;
+      if (!value || value.byteLength === 0) continue;
+
+      if (offset + value.byteLength > fullBuffer.byteLength) {
+        const grown = new Uint8Array(Math.max(fullBuffer.byteLength * 2, offset + value.byteLength));
+        grown.set(fullBuffer.subarray(0, offset), 0);
+        fullBuffer = grown;
       }
+
+      fullBuffer.set(value, offset);
+      offset += value.byteLength;
+
+      if (contentLength > 0) {
+        const progress = Math.min(0.99, offset / contentLength);
+        resourceCache.setTransferProgress(key, progress, offset, contentLength);
+      } else resourceCache.setTransferProgress(key, 0.5, offset, offset + value.byteLength);
     }
 
-    const fullBuffer = new Uint8Array(totalBytes);
-    let offset = 0;
-    for (const chunk of chunks) {
-      fullBuffer.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-
-    resourceCache.onChunkReceived(
-      {
-        key,
-        index: 0,
-        totalChunks: 1,
-        totalBytes,
-        offset: 0,
-      },
-      new DataView(fullBuffer.buffer, fullBuffer.byteOffset, fullBuffer.byteLength),
-    );
+    const finalBuffer = offset === fullBuffer.byteLength ? fullBuffer : fullBuffer.slice(0, offset);
+    resourceCache.finalizeTransfer(key, finalBuffer);
   } catch {
     resourceCache.onError(key);
   }
@@ -118,7 +108,7 @@ export function createStreamlitRenderer<Model extends Record<string, any>>(
     if (!instance) {
       const transport: NeoscopeTransport = {
         fetchResource: (key: string) => {
-          void streamResourceFromHttp(key, () => resourceCache.onError(key));
+          void streamResourceFromHttp(key);
         },
       };
 
@@ -132,8 +122,7 @@ export function createStreamlitRenderer<Model extends Record<string, any>>(
         root: createRoot(rootElement),
         store,
         transport,
-        httpEnabled: Boolean(data?._http_rsc_enabled),
-        hasFullSync: Boolean(data?._is_full_sync),
+        hasFullSync: Boolean(data?._full),
         lastAppliedVersion: -1,
         eventSeq: 0,
         setStateValue,
@@ -145,10 +134,7 @@ export function createStreamlitRenderer<Model extends Record<string, any>>(
     } else {
       instance.setStateValue = setStateValue;
       instance.setTriggerValue = setTriggerValue;
-      if (typeof data?._http_rsc_enabled === "boolean") {
-        instance.httpEnabled = data._http_rsc_enabled;
-      }
-      if (data?._is_full_sync) {
+      if (data?._full) {
         instance.hasFullSync = true;
       }
     }
@@ -206,27 +192,26 @@ export function createStreamlitRenderer<Model extends Record<string, any>>(
     if (data?._patch && incomingVersion > instance.lastAppliedVersion) {
       instance.lastAppliedVersion = incomingVersion;
 
-      // Strip synthetic resource-only keys (`__rsc__...`) before applying model updates
-      const modelPatch: Record<string, any> = {};
-      for (const [k, v] of Object.entries(data._patch)) {
-        if (!k.startsWith("__rsc__")) {
-          modelPatch[k] = v;
-        }
+      const { nextState, hasChanges } = applyUpdates(store.schema, store.getState(), data._patch);
+      if (hasChanges) {
+        instance.lastSyncedState = nextState;
+        store.setState(nextState);
       }
+    }
 
-      if (Object.keys(modelPatch).length > 0) {
-        const { nextState, hasChanges } = applyUpdates(store.schema, store.getState(), modelPatch);
-        if (hasChanges) {
-          instance.lastSyncedState = nextState;
-          store.setState(nextState);
+    // 5. Proactively prefetch any preloaded resource keys over HTTP
+    if (Array.isArray(data?._preloads) && data._preloads.length > 0) {
+      for (const rscKey of data._preloads) {
+        if (typeof rscKey === "string" && rscKey.startsWith("rsc::")) {
+          resourceCache.preload(rscKey, transport.fetchResource);
         }
       }
     }
 
-    // 5. Render React component tree
+    // 6. Render React component tree
     root.render(render(store, transport));
 
-    // 6. Execute newly queued imperative commands
+    // 7. Execute newly queued imperative commands
     if (Array.isArray(data?._commands) && data._commands.length > 0) {
       queueMicrotask(() => {
         for (const cmd of data._commands!) {
@@ -237,7 +222,7 @@ export function createStreamlitRenderer<Model extends Record<string, any>>(
       });
     }
 
-    // 7. Cleanup on DOM unmount (frees Zustand store & React tree immediately)
+    // 8. Cleanup on DOM unmount (frees Zustand store & React tree immediately)
     return () => {
       if (sendTimeout) {
         clearTimeout(sendTimeout);

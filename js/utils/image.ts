@@ -1,5 +1,6 @@
 import { textDeserializer } from "../framework-glue/neoscopeStore";
 import { DiscreteColorScale } from "./color";
+import { useAsyncValue } from "./react";
 
 export interface ImageStr {
   height: number;
@@ -69,5 +70,10 @@ export class LabelMap {
     canvas.height = 0;
 
     return resultUrl;
+  }
+
+  public useColorScale(colorScale: DiscreteColorScale): string {
+    return useAsyncValue(() => (this.data ? this.colorize(colorScale) : Promise.resolve("")), [this, colorScale], "")
+      .data;
   }
 }

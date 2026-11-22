@@ -1,19 +1,20 @@
 from typing import Literal
 
 import pandas as pd
-from pydantic import Field, computed_field
+from pydantic import Field
 
 from glakit.geometry import Rect
 
+from ..base import CachedResource, computed_field
 from ..utils.color_scale import DiscreteColorScale
 from ..utils.image import ImageField, UIntMapField
 from .layer2d_base import BaseLayer2D
 
 
 class ColorMapLayer(BaseLayer2D, layer_type="ColorMap"):
-    image: ImageField
+    image: CachedResource[ImageField]
 
-    @computed_field
+    @computed_field("image")
     @property
     def bbox(self) -> Rect:
         """Compute the bounding box of the image layer based on its dimensions."""
@@ -30,10 +31,10 @@ class ColorMapLayer(BaseLayer2D, layer_type="ColorMap"):
 
 
 class LabelMapLayer(BaseLayer2D, layer_type="LabelMap"):
-    map: UIntMapField
+    map: CachedResource[UIntMapField]
     colors: DiscreteColorScale = Field(default_factory=DiscreteColorScale)
 
-    @computed_field
+    @computed_field("map")
     @property
     def bbox(self) -> Rect:
         """Compute the bounding box of the image layer based on its dimensions."""
