@@ -227,6 +227,9 @@ class ZoomControls {
 // =========================================================================
 //          --- SCENE MOUSE EVENT ---
 // =========================================================================
+
+export type ModifierKey = "alt" | "ctrl" | "shift" | "meta";
+
 interface BaseMouseEvent {
   altKey: boolean;
   ctrlKey: boolean;
@@ -234,9 +237,15 @@ interface BaseMouseEvent {
   metaKey: boolean;
   button: number;
   buttons: number;
+  modifiers: Set<ModifierKey>;
 }
 
 function createBaseMouseEvent(ev: MouseEvent | WheelEvent): BaseMouseEvent {
+  let modifiers = new Set<ModifierKey>();
+  if (ev.altKey) modifiers.add("alt");
+  if (ev.ctrlKey) modifiers.add("ctrl");
+  if (ev.shiftKey) modifiers.add("shift");
+  if (ev.metaKey) modifiers.add("meta");
   return {
     altKey: ev.altKey,
     ctrlKey: ev.ctrlKey,
@@ -244,6 +253,7 @@ function createBaseMouseEvent(ev: MouseEvent | WheelEvent): BaseMouseEvent {
     metaKey: ev.metaKey,
     button: ev.button,
     buttons: ev.buttons,
+    modifiers,
   };
 }
 

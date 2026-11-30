@@ -3,10 +3,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Self
 
+from glakit.color import RGBA, ColorLike, colormap
 from pydantic import GetCoreSchemaHandler
 from pydantic_core import CoreSchema
-
-from glakit.color import RGBA, ColorLike
 
 
 class DiscreteColorScale:
@@ -84,6 +83,19 @@ class DiscreteColorScale:
             return cls(palette=value, mapping={})
 
         raise ValueError(f"Cannot convert {value!r} to {cls.__name__}")
+
+    @classmethod
+    def from_colormap(cls, cmap: Any) -> Self:
+        """Create a DiscreteColorScale from a colormap object (e.g., matplotlib colormap)."""
+        try:
+            return cls(palette=colormap(cmap), mapping={})
+        except Exception as e:
+            raise ValueError(f"Cannot convert {cmap!r} to {cls.__name__}") from e
+
+    @classmethod
+    def default(cls) -> Self:
+        """Return a default DiscreteColorScale with a predefined palette."""
+        return cls(palette=colormap(), mapping={})
 
     def __getitem__(self, key: Any) -> RGBA:
         """Return the mapped color, or assign and cache the next color from the palette."""

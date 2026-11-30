@@ -14258,8 +14258,8 @@ const createStoreImpl = (createState) => {
   return api;
 };
 const createStore = ((createState) => createState ? createStoreImpl(createState) : createStoreImpl);
-const identity = (arg) => arg;
-function useStore(api, selector = identity) {
+const identity$1 = (arg) => arg;
+function useStore(api, selector = identity$1) {
   const slice = React.useSyncExternalStore(
     api.subscribe,
     React.useCallback(() => selector(api.getState()), [api, selector]),
@@ -14275,17 +14275,160 @@ const createImpl = (createState) => {
   return useBoundStore;
 };
 const create = ((createState) => createState ? createImpl(createState) : createImpl);
-function createNeoscopeStore(schema, options) {
+var withSelector = { exports: {} };
+var withSelector_production = {};
+var shim = { exports: {} };
+var useSyncExternalStoreShim_production = {};
+var hasRequiredUseSyncExternalStoreShim_production;
+function requireUseSyncExternalStoreShim_production() {
+  if (hasRequiredUseSyncExternalStoreShim_production) return useSyncExternalStoreShim_production;
+  hasRequiredUseSyncExternalStoreShim_production = 1;
+  var React2 = requireReact();
+  function is(x, y) {
+    return x === y && (0 !== x || 1 / x === 1 / y) || x !== x && y !== y;
+  }
+  var objectIs = "function" === typeof Object.is ? Object.is : is, useState = React2.useState, useEffect = React2.useEffect, useLayoutEffect = React2.useLayoutEffect, useDebugValue = React2.useDebugValue;
+  function useSyncExternalStore$2(subscribe, getSnapshot) {
+    var value = getSnapshot(), _useState = useState({ inst: { value, getSnapshot } }), inst = _useState[0].inst, forceUpdate = _useState[1];
+    useLayoutEffect(
+      function() {
+        inst.value = value;
+        inst.getSnapshot = getSnapshot;
+        checkIfSnapshotChanged(inst) && forceUpdate({ inst });
+      },
+      [subscribe, value, getSnapshot]
+    );
+    useEffect(
+      function() {
+        checkIfSnapshotChanged(inst) && forceUpdate({ inst });
+        return subscribe(function() {
+          checkIfSnapshotChanged(inst) && forceUpdate({ inst });
+        });
+      },
+      [subscribe]
+    );
+    useDebugValue(value);
+    return value;
+  }
+  function checkIfSnapshotChanged(inst) {
+    var latestGetSnapshot = inst.getSnapshot;
+    inst = inst.value;
+    try {
+      var nextValue = latestGetSnapshot();
+      return !objectIs(inst, nextValue);
+    } catch (error) {
+      return true;
+    }
+  }
+  function useSyncExternalStore$1(subscribe, getSnapshot) {
+    return getSnapshot();
+  }
+  var shim2 = "undefined" === typeof window || "undefined" === typeof window.document || "undefined" === typeof window.document.createElement ? useSyncExternalStore$1 : useSyncExternalStore$2;
+  useSyncExternalStoreShim_production.useSyncExternalStore = void 0 !== React2.useSyncExternalStore ? React2.useSyncExternalStore : shim2;
+  return useSyncExternalStoreShim_production;
+}
+var hasRequiredShim;
+function requireShim() {
+  if (hasRequiredShim) return shim.exports;
+  hasRequiredShim = 1;
+  {
+    shim.exports = requireUseSyncExternalStoreShim_production();
+  }
+  return shim.exports;
+}
+var hasRequiredWithSelector_production;
+function requireWithSelector_production() {
+  if (hasRequiredWithSelector_production) return withSelector_production;
+  hasRequiredWithSelector_production = 1;
+  var React2 = requireReact(), shim2 = requireShim();
+  function is(x, y) {
+    return x === y && (0 !== x || 1 / x === 1 / y) || x !== x && y !== y;
+  }
+  var objectIs = "function" === typeof Object.is ? Object.is : is, useSyncExternalStore = shim2.useSyncExternalStore, useRef = React2.useRef, useEffect = React2.useEffect, useMemo = React2.useMemo, useDebugValue = React2.useDebugValue;
+  withSelector_production.useSyncExternalStoreWithSelector = function(subscribe, getSnapshot, getServerSnapshot, selector, isEqual) {
+    var instRef = useRef(null);
+    if (null === instRef.current) {
+      var inst = { hasValue: false, value: null };
+      instRef.current = inst;
+    } else inst = instRef.current;
+    instRef = useMemo(
+      function() {
+        function memoizedSelector(nextSnapshot) {
+          if (!hasMemo) {
+            hasMemo = true;
+            memoizedSnapshot = nextSnapshot;
+            nextSnapshot = selector(nextSnapshot);
+            if (void 0 !== isEqual && inst.hasValue) {
+              var currentSelection = inst.value;
+              if (isEqual(currentSelection, nextSnapshot))
+                return memoizedSelection = currentSelection;
+            }
+            return memoizedSelection = nextSnapshot;
+          }
+          currentSelection = memoizedSelection;
+          if (objectIs(memoizedSnapshot, nextSnapshot)) return currentSelection;
+          var nextSelection = selector(nextSnapshot);
+          if (void 0 !== isEqual && isEqual(currentSelection, nextSelection))
+            return memoizedSnapshot = nextSnapshot, currentSelection;
+          memoizedSnapshot = nextSnapshot;
+          return memoizedSelection = nextSelection;
+        }
+        var hasMemo = false, memoizedSnapshot, memoizedSelection, maybeGetServerSnapshot = void 0 === getServerSnapshot ? null : getServerSnapshot;
+        return [
+          function() {
+            return memoizedSelector(getSnapshot());
+          },
+          null === maybeGetServerSnapshot ? void 0 : function() {
+            return memoizedSelector(maybeGetServerSnapshot());
+          }
+        ];
+      },
+      [getSnapshot, getServerSnapshot, selector, isEqual]
+    );
+    var value = useSyncExternalStore(subscribe, instRef[0], instRef[1]);
+    useEffect(
+      function() {
+        inst.hasValue = true;
+        inst.value = value;
+      },
+      [value]
+    );
+    useDebugValue(value);
+    return value;
+  };
+  return withSelector_production;
+}
+var hasRequiredWithSelector;
+function requireWithSelector() {
+  if (hasRequiredWithSelector) return withSelector.exports;
+  hasRequiredWithSelector = 1;
+  {
+    withSelector.exports = requireWithSelector_production();
+  }
+  return withSelector.exports;
+}
+var withSelectorExports = requireWithSelector();
+const useSyncExternalStoreExports = /* @__PURE__ */ getDefaultExportFromCjs(withSelectorExports);
+const { useSyncExternalStoreWithSelector } = useSyncExternalStoreExports;
+const identity = (arg) => arg;
+function useStoreWithEqualityFn(api, selector = identity, equalityFn) {
+  const slice = useSyncExternalStoreWithSelector(
+    api.subscribe,
+    api.getState,
+    api.getInitialState,
+    selector,
+    equalityFn
+  );
+  React.useDebugValue(slice);
+  return slice;
+}
+function createNeoscopeStore(schema) {
   const createStoreInstance = (emitEvent) => {
-    const actions = options?.actions ?? (() => ({}));
     const initialState = buildInitialState(schema);
     const commandHandlers = /* @__PURE__ */ new Map();
     const commandHooks = /* @__PURE__ */ new Map();
-    const store = create((set) => ({
-      ...initialState,
-      ...actions(
-        set
-      )
+    const store = create(() => ({
+      ...initialState
     }));
     store.schema = schema;
     store.initialState = () => buildInitialState(schema);
@@ -14323,19 +14466,101 @@ function createNeoscopeStore(schema, options) {
     };
     return store;
   };
-  const useScopedStore = (selector) => {
-    const ctx = reactExports.useContext(NeoscopeStoreContext);
-    if (!ctx) throw new Error("This hook must be used within a NeoscopeStoreContext provider.");
-    const { store } = ctx;
-    const rootNode = { __kind: "submodel", schema };
-    const wrapWithProxy = (state) => createScopedProxy(rootNode, state, "", store);
-    return selector ? store((state) => selector(wrapWithProxy(state))) : wrapWithProxy(store());
+  const resolveChildSchemaNode = (parentNode, targetObj, prop) => {
+    if (parentNode.__kind === "submodel") {
+      return parentNode.schema[prop];
+    }
+    if (parentNode.__kind === "submodel_discriminated") {
+      const tag = targetObj?.[parentNode.discriminatorKey] ?? parentNode.defaultSchemaKey;
+      return tag ? parentNode.schemas[tag]?.[prop] : void 0;
+    }
+    if (parentNode.__kind === "record") {
+      return { __kind: "submodel", schema: parentNode.itemSchema };
+    }
+    if (parentNode.__kind === "record_discriminated") {
+      const tag = targetObj?.[prop]?.[parentNode.discriminatorKey];
+      return tag ? { __kind: "submodel", schema: parentNode.schemas[tag] } : void 0;
+    }
+    return void 0;
   };
-  return [createStoreInstance, useScopedStore];
+  const createBoundStore = (pathSegments) => {
+    const subCache = /* @__PURE__ */ new Map();
+    return {
+      use(selector, equalityFn) {
+        const ctx = reactExports.useContext(NeoscopeStoreContext);
+        if (!ctx) throw new Error("This hook must be used within a NeoscopeStoreContext provider.");
+        const { store } = ctx;
+        const wrapSubState = (rootState) => {
+          let currentNode = { __kind: "submodel", schema };
+          let currentVal = rootState;
+          let currentPrefix = "";
+          for (const seg of pathSegments) {
+            if (!currentNode || currentVal == null) break;
+            currentNode = resolveChildSchemaNode(currentNode, currentVal, seg);
+            currentVal = currentVal[seg];
+            currentPrefix = currentPrefix ? `${currentPrefix}.${seg}` : seg;
+          }
+          if (!currentNode || !currentVal || typeof currentVal !== "object") {
+            return currentVal;
+          }
+          return createScopedProxy(currentNode, currentVal, currentPrefix, store);
+        };
+        if (!selector) return store((state) => wrapSubState(state));
+        return equalityFn ? useStoreWithEqualityFn(store, (state) => selector(wrapSubState(state)), equalityFn) : store((state) => selector(wrapSubState(state)));
+      },
+      sub(key) {
+        let cached = subCache.get(key);
+        if (!cached) {
+          cached = createBoundStore([...pathSegments, key]);
+          subCache.set(key, cached);
+        }
+        return cached;
+      }
+    };
+  };
+  return [createStoreInstance, createBoundStore([])];
 }
+function createScopedHelpers(store, prefix) {
+  const segments = prefix ? prefix.split(".") : [];
+  const getAtPath = (rootState) => {
+    let curr = rootState;
+    for (const seg of segments) curr = curr?.[seg];
+    return curr;
+  };
+  const scopedGet = () => getAtPath(store.getState());
+  const scopedSet = (partial) => {
+    if (segments.length === 0) {
+      store.setState(typeof partial === "function" ? partial(store.getState()) : partial);
+      return;
+    }
+    store.setState((rootState) => {
+      const nextRoot = { ...rootState };
+      let curr = nextRoot;
+      for (let i = 0; i < segments.length - 1; i++) {
+        const seg = segments[i];
+        curr[seg] = { ...curr[seg] };
+        curr = curr[seg];
+      }
+      const lastSeg = segments[segments.length - 1];
+      const prevSub = curr[lastSeg];
+      const patch = typeof partial === "function" ? partial(prevSub) : partial;
+      curr[lastSeg] = { ...prevSub, ...patch };
+      return nextRoot;
+    });
+  };
+  return { scopedSet, scopedGet };
+}
+const proxyCacheByPrefix = /* @__PURE__ */ new Map();
 function createScopedProxy(node, targetObj, prefix, store) {
   if (!targetObj || typeof targetObj !== "object") return targetObj;
-  return new Proxy(targetObj, {
+  let objCache = proxyCacheByPrefix.get(prefix);
+  if (!objCache) {
+    objCache = /* @__PURE__ */ new WeakMap();
+    proxyCacheByPrefix.set(prefix, objCache);
+  }
+  const cachedProxy = objCache.get(targetObj);
+  if (cachedProxy) return cachedProxy;
+  const proxy = new Proxy(targetObj, {
     get(target, prop, receiver) {
       if (typeof prop !== "string") return Reflect.get(target, prop, receiver);
       const path = prefix ? `${prefix}.${prop}` : prop;
@@ -14351,6 +14576,21 @@ function createScopedProxy(node, targetObj, prefix, store) {
         const tag = target[prop]?.[node.discriminatorKey];
         childNode = tag ? { __kind: "submodel", schema: node.schemas[tag] } : void 0;
       }
+      if (typeof childNode === "function") {
+        const { scopedSet, scopedGet } = createScopedHelpers(store, prefix);
+        const freshProxy = new Proxy(
+          {},
+          {
+            get(_, innerProp) {
+              if (innerProp === "set") return scopedSet;
+              if (innerProp === "get") return scopedGet;
+              const freshTarget = scopedGet();
+              return Reflect.get(createScopedProxy(node, freshTarget, prefix, store), innerProp);
+            }
+          }
+        );
+        return childNode.bind(freshProxy);
+      }
       if (childNode?.__kind === "event") {
         return (...args) => {
           if (store.emitEvent) store.emitEvent(path, args);
@@ -14361,15 +14601,20 @@ function createScopedProxy(node, targetObj, prefix, store) {
         return store._getOrCreateCommandHook(path);
       }
       const rawVal = Reflect.get(target, prop, receiver);
-      if (childNode && (childNode.__kind === "submodel" || childNode.__kind === "submodel_discriminated" || childNode.__kind === "record" || childNode.__kind === "record_discriminated")) {
+      if (childNode && typeof childNode === "object" && (childNode.__kind === "submodel" || childNode.__kind === "submodel_discriminated" || childNode.__kind === "record" || childNode.__kind === "record_discriminated")) {
         return createScopedProxy(childNode, rawVal, path, store);
       }
       return rawVal;
     }
   });
+  objCache.set(targetObj, proxy);
+  return proxy;
 }
 const NeoscopeStoreContext = reactExports.createContext(null);
 new TextDecoder();
+function model(schema) {
+  return schema;
+}
 function field(defaultValue, opts) {
   return { __kind: "field", default: defaultValue, ...opts };
 }
@@ -14385,9 +14630,10 @@ function resolveSchemaNode(schema, path, currentState, incomingValue) {
   for (let i = 0; i < path.length; i++) {
     const segment = path[i];
     const isLastSegment = i === path.length - 1;
+    if (typeof current === "function") return null;
     if (current.__kind === "submodel") {
       const next = current.schema[segment];
-      if (!next) return null;
+      if (!next || typeof next === "function") return null;
       currentVal = currentVal?.[segment];
       if (next.__kind === "submodel_discriminated") {
         const typeTag = (isLastSegment ? incomingValue?.[next.discriminatorKey] : void 0) ?? currentVal?.[next.discriminatorKey] ?? next.defaultSchemaKey;
@@ -14423,6 +14669,7 @@ function resolveSchemaNode(schema, path, currentState, incomingValue) {
 function buildInitialState(schema) {
   const state = {};
   for (const [key, node] of Object.entries(schema)) {
+    if (typeof node === "function") continue;
     if (node.__kind === "field") {
       state[key] = typeof node.default === "function" ? node.default() : structuredClone(node.default);
     } else if (node.__kind === "cached_field") {
@@ -14442,6 +14689,7 @@ function buildInitialState(schema) {
   return state;
 }
 function deserializeNode(node, rawValue) {
+  if (typeof node === "function") return rawValue;
   switch (node.__kind) {
     case "field":
       return node.deserialize ? node.deserialize(rawValue) : rawValue;
@@ -14471,7 +14719,7 @@ function deserializeNode(node, rawValue) {
       const base = buildInitialState(node.schema);
       if (rawValue && typeof rawValue === "object") {
         for (const [k, childNode] of Object.entries(node.schema)) {
-          if (k in rawValue) {
+          if (typeof childNode !== "function" && k in rawValue) {
             base[k] = deserializeNode(childNode, rawValue[k]);
           }
         }
@@ -14515,6 +14763,7 @@ function deserializeNode(node, rawValue) {
   }
 }
 function serializeNode(node, value) {
+  if (typeof node === "function") return value;
   switch (node.__kind) {
     case "field":
       return node.serialize ? node.serialize(value) : value;
@@ -14523,7 +14772,7 @@ function serializeNode(node, value) {
     case "submodel":
       const out = {};
       for (const [k, childNode] of Object.entries(node.schema)) {
-        if (k in value) {
+        if (typeof childNode !== "function" && k in value) {
           out[k] = serializeNode(childNode, value[k]);
         }
       }
@@ -14589,7 +14838,7 @@ function applyUpdates(schema, currentState, updates) {
       continue;
     }
     const targetNode = resolveSchemaNode(schema, parts, nextState, rawValue);
-    if (!targetNode) continue;
+    if (!targetNode || typeof targetNode === "function") continue;
     const deserializedValue = deserializeNode(targetNode, rawValue);
     let currNew = nextState;
     let currOld = currentState;
@@ -14613,6 +14862,7 @@ function isDeletedMarker(value) {
 const DELETED_MARKER = { __deleted__: true };
 function computeStateDiff(schema, prevState, nextState, prefix = "", diff = {}) {
   for (const [key, node] of Object.entries(schema)) {
+    if (typeof node === "function") continue;
     const path = prefix ? `${prefix}.${key}` : key;
     const prevVal = prevState?.[key];
     const nextVal = nextState?.[key];
@@ -15016,43 +15266,57 @@ class ResourceLoadingTracker {
   }
 }
 function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
-  const renderHook = ({ model, el }) => {
-    resourceCache.hydrate(model.get("_cached_resources"));
+  const renderHook = ({ model: model2, el }) => {
+    resourceCache.hydrate(model2.get("_cached_resources"));
     const syncMasterCache = (snapshot) => {
-      model.set("_cached_resources", snapshot);
+      model2.set("_cached_resources", snapshot);
     };
     resourceCache.registerMaster(syncMasterCache);
     const transport = {
-      fetchResource: (key) => model.send({ fetchRsc: key })
+      fetchResource: (key) => model2.send({ fetchRsc: key })
     };
-    const store = createStore2((eventName, args) => model.send({ event: { type: eventName, args } }));
+    const store = createStore2((eventName, args) => model2.send({ event: { type: eventName, args } }));
     const root = clientExports.createRoot(el);
     el.classList.add("neoscope-widget-root");
     let lastPythonVersion = -1;
     let frontendVersion = 0;
     let lastSyncedState = store.getState();
+    let isUpdatingSnapshot = false;
     let sendTimeout = null;
     let pendingPatch = {};
     function sendPendingPatch() {
       if (Object.keys(pendingPatch).length === 0) return;
       frontendVersion += 1;
-      model.send({ patch: pendingPatch, __version__: frontendVersion });
+      model2.send({ patch: pendingPatch, __version__: frontendVersion });
       pendingPatch = {};
     }
-    function updateLocalSnapshot(state) {
-      const fullSnapshot = serializeNode({ __kind: "submodel", schema: store.schema }, state);
-      fullSnapshot.__version__ = lastPythonVersion;
-      model.set("_frontend_data", fullSnapshot);
-    }
-    const initialData = model.get("_frontend_data");
-    if (initialData) {
-      lastPythonVersion = initialData.__version__ ?? 0;
-      const { nextState, hasChanges } = applyUpdates(store.schema, store.getState(), initialData);
+    function syncFromFrontendData(data) {
+      if (!data || typeof data !== "object") return;
+      const incomingVersion = data.__version__;
+      if (typeof incomingVersion !== "number" || incomingVersion <= lastPythonVersion) return;
+      lastPythonVersion = incomingVersion;
+      const { nextState, hasChanges } = applyUpdates(store.schema, store.getState(), data);
       if (hasChanges) {
         lastSyncedState = nextState;
         store.setState(nextState);
       }
     }
+    function updateLocalSnapshot(state) {
+      const fullSnapshot = serializeNode({ __kind: "submodel", schema: store.schema }, state);
+      fullSnapshot.__version__ = lastPythonVersion;
+      isUpdatingSnapshot = true;
+      try {
+        model2.set("_frontend_data", fullSnapshot);
+      } finally {
+        isUpdatingSnapshot = false;
+      }
+    }
+    syncFromFrontendData(model2.get("_frontend_data"));
+    const onFrontendDataChange = () => {
+      if (isUpdatingSnapshot) return;
+      syncFromFrontendData(model2.get("_frontend_data"));
+    };
+    model2.on("change:_frontend_data", onFrontendDataChange);
     const unsubscribeStore = store.subscribe((state) => {
       const diff = computeStateDiff(store.schema, lastSyncedState, state);
       lastSyncedState = state;
@@ -15114,7 +15378,7 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
         updateLocalSnapshot(nextState);
       }
     }
-    model.on("msg:custom", onCustomMessage);
+    model2.on("msg:custom", onCustomMessage);
     root.render(render(store, transport));
     return () => {
       resourceCache.unregisterMaster(syncMasterCache);
@@ -15124,7 +15388,8 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
         sendPendingPatch();
       }
       unsubscribeStore();
-      model.off("msg:custom", onCustomMessage);
+      model2.off("change:_frontend_data", onFrontendDataChange);
+      model2.off("msg:custom", onCustomMessage);
       root.unmount();
     };
   };
@@ -15296,49 +15561,57 @@ function createStreamlitRenderer(render, createStore2, debounceMs = 50) {
 }
 const ResizeHeightHandle = ({ defaultHeight, onHeightChange, minHeight, maxHeight, className }) => {
   const [height, setHeight] = reactExports.useState(defaultHeight);
-  const [isHighligted, setIsHighligted] = reactExports.useState(false);
-  const isResizingRef = reactExports.useRef(false);
+  const [isHighlighted, setIsHighlighted] = reactExports.useState(false);
+  const dragStateRef = reactExports.useRef(null);
   const isHoveredRef = reactExports.useRef(false);
-  const startResizing = (e) => {
+  const handlePointerDown = (e) => {
+    if (e.button !== 0) return;
     e.preventDefault();
-    isResizingRef.current = true;
-    const startY = e.clientY;
-    const startHeight = height;
-    const onMouseUp = () => {
-      isResizingRef.current = false;
-      if (isHighligted && !isHoveredRef.current) setIsHighligted(false);
-      window.removeEventListener("mousemove", onMouseMove);
-      window.removeEventListener("mouseup", onMouseUp);
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startY: e.clientY,
+      startHeight: height
     };
-    const onMouseMove = (moveEvent) => {
-      if (!isResizingRef.current) return;
-      if (moveEvent.buttons === 0) {
-        onMouseUp();
-        return;
-      }
-      const deltaY = moveEvent.clientY - startY;
-      let newHeight = startHeight + deltaY;
-      if (minHeight !== void 0) newHeight = Math.max(newHeight, minHeight);
-      else newHeight = Math.max(newHeight, 10);
-      if (maxHeight !== void 0) newHeight = Math.min(newHeight, maxHeight);
-      setHeight(newHeight);
-      onHeightChange(newHeight);
-    };
-    window.addEventListener("mousemove", onMouseMove);
-    window.addEventListener("mouseup", onMouseUp);
+    setIsHighlighted(true);
+  };
+  const handlePointerMove = (e) => {
+    const drag = dragStateRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const deltaY = e.clientY - drag.startY;
+    let newHeight = drag.startHeight + deltaY;
+    newHeight = Math.max(newHeight, minHeight ?? 10);
+    if (maxHeight !== void 0) newHeight = Math.min(newHeight, maxHeight);
+    setHeight(newHeight);
+    onHeightChange(newHeight);
+  };
+  const endResizing = (e) => {
+    const drag = dragStateRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    dragStateRef.current = null;
+    if (!isHoveredRef.current) {
+      setIsHighlighted(false);
+    }
   };
   return /* @__PURE__ */ jsxRuntimeExports.jsx(
     "div",
     {
       className,
-      onMouseDown: startResizing,
-      onMouseEnter: () => {
+      onPointerDown: handlePointerDown,
+      onPointerMove: handlePointerMove,
+      onPointerUp: endResizing,
+      onPointerCancel: endResizing,
+      onLostPointerCapture: endResizing,
+      onPointerEnter: () => {
         isHoveredRef.current = true;
-        setIsHighligted(true);
+        setIsHighlighted(true);
       },
-      onMouseLeave: () => {
+      onPointerLeave: () => {
         isHoveredRef.current = false;
-        if (!isResizingRef.current) setIsHighligted(false);
+        if (!dragStateRef.current) setIsHighlighted(false);
       },
       style: {
         position: "absolute",
@@ -15347,7 +15620,7 @@ const ResizeHeightHandle = ({ defaultHeight, onHeightChange, minHeight, maxHeigh
         width: "12px",
         height: "12px",
         cursor: "ns-resize",
-        // Curseur vertical uniquement (nord-sud)
+        touchAction: "none",
         zIndex: 10,
         display: "flex",
         alignItems: "flex-end",
@@ -15362,9 +15635,10 @@ const ResizeHeightHandle = ({ defaultHeight, onHeightChange, minHeight, maxHeigh
           viewBox: "0 0 10 10",
           style: {
             overflow: "visible",
-            stroke: isHighligted ? "var(--neoscope-highlight-color)" : "var(--neoscope-dim-foreground-color)",
+            stroke: isHighlighted ? "var(--neoscope-highlight-color)" : "var(--neoscope-dim-foreground-color)",
             strokeWidth: 1.5,
-            strokeLinecap: "round"
+            strokeLinecap: "round",
+            pointerEvents: "none"
           },
           children: [
             /* @__PURE__ */ jsxRuntimeExports.jsx("line", { x1: "8", y1: "2", x2: "2", y2: "8" }),
@@ -15418,20 +15692,17 @@ function ResourceLoadingProvider({
   React.useEffect(() => () => trackerRef.current?.dispose(), []);
   return /* @__PURE__ */ jsxRuntimeExports.jsx(ResourceLoadingContext.Provider, { value: trackerRef.current, children });
 }
-const Model = {
+const HelloButtonSchema = model({
   value: field(0),
   click: event(),
-  onIncrement: command()
-};
-const [createHelloStore, useHelloStore] = createNeoscopeStore(Model, {
-  actions: (set) => ({
-    inc(amount = 1) {
-      set((state) => ({ value: state.value + amount }));
-    }
-  })
+  onIncrement: command(),
+  inc(amount = 1) {
+    this.set({ value: this.get().value + amount });
+  }
 });
+const [createHelloStore, helloStore] = createNeoscopeStore(HelloButtonSchema);
 const HelloButton = () => {
-  const { value, inc, click, onIncrement } = useHelloStore();
+  const { value, inc, click, onIncrement } = helloStore.use();
   function handleClick() {
     inc();
     click(value + 1);

@@ -20,7 +20,7 @@ interface StreamlitPayload {
 
 interface StreamlitInstance<Model extends Record<string, any>> {
   root: Root;
-  store: NeoscopeStore<Model, any>;
+  store: NeoscopeStore<Model>;
   transport: NeoscopeTransport;
   hasFullSync: boolean;
   lastAppliedVersion: number;
@@ -91,8 +91,8 @@ async function streamResourceFromHttp(key: string): Promise<void> {
 }
 
 export function createStreamlitRenderer<Model extends Record<string, any>>(
-  render: (store: NeoscopeStore<Model, any>, transport: NeoscopeTransport) => React.ReactNode,
-  createStore: NeoscopeStoreFactory<Model, any>,
+  render: (store: NeoscopeStore<Model>, transport: NeoscopeTransport) => React.ReactNode,
+  createStore: NeoscopeStoreFactory<Model>,
   debounceMs: number = 50,
 ) {
   const renderHook: FrontendRenderer<any, StreamlitPayload> = (args) => {

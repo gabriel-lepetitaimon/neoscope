@@ -26,6 +26,7 @@ else:
 from .base import HelloButton
 from .base.streamlit import neoscope_routes, render_streamlit
 from .image_viewer import ImageViewer
+from .layers2d import ColorMapLayer, GraphLayer, LabelMapLayer
 from .view2d import View2D
 
 

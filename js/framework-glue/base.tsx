@@ -13,10 +13,13 @@ import { resourceCache, ResourceLoadingState, ResourceLoadingTracker } from "./r
 import "__FRAMEWORK_CSS__";
 import { ResizeHeightHandle } from "../components/resizable";
 
+export { shallow } from "zustand/shallow";
+
 export type {
   NeoscopeStore,
+  NeoscopeBoundStore,
   NeoscopeStoreFactory,
-  UseModelSchema,
+  StoreBySchema,
   ModelSchema,
   InferModel,
   CachedFieldDef,
@@ -30,6 +33,7 @@ export {
   event,
   command,
   cachedField,
+  model,
   subModel,
   subModelDiscriminated,
   recordOf,
@@ -81,10 +85,10 @@ export function useCache<S extends CachedFieldDef<any>>(
 
 export function createNeoscopeRenderer<Model extends Record<string, any>>(
   render: () => React.ReactNode,
-  createStore: NeoscopeStoreFactory<Model, any>,
+  createStore: NeoscopeStoreFactory<Model>,
   opts?: WidgetRendererOpts,
 ) {
-  const renderWithStore = (store: NeoscopeStore<Model, any>, transport: NeoscopeTransport = {}) => (
+  const renderWithStore = (store: NeoscopeStore<Model>, transport: NeoscopeTransport = {}) => (
     <NeoscopeWidgetContainer store={store} transport={transport} opts={opts}>
       {render()}
     </NeoscopeWidgetContainer>
@@ -99,7 +103,7 @@ export function createNeoscopeRenderer<Model extends Record<string, any>>(
     NeoscopeWidgetContainer
    ============================================================== */
 interface NeoscopeWidgetContainerProps {
-  store: NeoscopeStore<any, any>;
+  store: NeoscopeStore<any>;
   transport: NeoscopeTransport;
   opts?: WidgetRendererOpts;
   children: React.ReactNode;

@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING, Any, Self
 
 import pydantic
 
+from neoscope.utils import ContextFlag
+
 from .base_model import _DELETED, BaseModel
 from .resources import RSC_PREFIX, _CachedValue
 
@@ -26,6 +28,7 @@ class BaseWidgetModel(BaseModel):
         self._change_watchers: list[tuple[bool, Callable[[str, Any], None]]] = []
         self._command_watchers: list[Callable[[str, list[Any]], None]] = []
         self._pending_commands: list[dict[str, Any]] = []
+        self._silence_change_notifications = ContextFlag()
 
     @classmethod
     def widget_name(cls) -> str:
@@ -38,7 +41,7 @@ class BaseWidgetModel(BaseModel):
             raise ValueError(f"Widget name not found for model {cls.__name__}")
         return widget_name
 
-    ### ROOT WATCHERS & PROPAGATION ###
+    ### WIDGET STATE WATCHERS & PROPAGATION ###
     def on_change(self, callback: Callable[[str, Any], None], silenceable: bool = False) -> None:
         self._change_watchers.append((silenceable, callback))
 

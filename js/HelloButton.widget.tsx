@@ -1,30 +1,27 @@
 import * as React from "react";
-import { createNeoscopeRenderer, createNeoscopeStore, field, event, command } from "./framework-glue/base";
+import { createNeoscopeRenderer, createNeoscopeStore, field, event, command, model } from "./framework-glue/base";
 
 import "./css/HelloButton.css";
 
 /*************************************************************************
  *  === ImageViewer MODEL ===
  *************************************************************************/
-const Model = {
+const HelloButtonSchema = model({
   value: field(0),
   click: event<(value: number) => void>(),
   onIncrement: command<(amount: number) => void>(),
-};
-
-const [createHelloStore, useHelloStore] = createNeoscopeStore(Model, {
-  actions: (set) => ({
-    inc(amount: number = 1) {
-      set((state) => ({ value: state.value + amount }));
-    },
-  }),
+  inc(amount: number = 1) {
+    this.set({ value: this.get().value + amount });
+  },
 });
+
+const [createHelloStore, helloStore] = createNeoscopeStore(HelloButtonSchema);
 
 /*************************************************************************
  *  === ImageViewer COMPONENT ===
  *************************************************************************/
 const HelloButton = () => {
-  const { value, inc, click, onIncrement } = useHelloStore();
+  const { value, inc, click, onIncrement } = helloStore.use();
   function handleClick() {
     inc();
     click(value + 1);

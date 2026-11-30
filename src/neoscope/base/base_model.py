@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import functools
 import inspect
 import types
@@ -10,7 +11,6 @@ from typing import Annotated, Any, Concatenate, Self, Union, get_args, get_origi
 
 import pydantic
 
-from ..utils import ContextFlag
 from .resources import ResourceHandle, _CachedValue, to_cached_annotation
 
 _DELETED = {"__deleted__": True}
@@ -140,6 +140,11 @@ def command[S: BaseModel, **P, R](
 
 
 _DEPENDENCIES_ATTR = "__dependencies__"
+_MISSING = object()
+
+
+def _matches_dependency(changed_path: str, dep: str) -> bool:
+    return changed_path == dep or dep.startswith(f"{changed_path}.") or changed_path.startswith(f"{dep}.")
 
 
 def computed_field(
@@ -208,13 +213,16 @@ class BaseModel(pydantic.BaseModel):
         self._name: str = ""
         self._preloaded_handles: dict[str, list[ResourceHandle]] = {}
         self._event_listeners: dict[str, list[Callable[..., Any]]] = {}
-        self._silence_change_notifications = ContextFlag()
-        for field_name in self.model_all_fields():
-            self._bind_child(field_name, getattr(self, field_name))
+        for field_name in type(self).model_fields:
+            self._bind_child(field_name, getattr(self, field_name), recursive=True)
 
     def _set_parent(self, parent: BaseModel, name: str) -> None:
         self._parent_ref = weakref.ref(parent)
         self._name = name
+
+    def parent(self) -> BaseModel | None:
+        """Return the immediate parent model, or None if this is the root."""
+        return self._parent_ref() if self._parent_ref is not None else None
 
     def root_parent(self) -> BaseModel:
         """Recursively resolve and return the top-level root model."""
@@ -257,10 +265,13 @@ class BaseModel(pydantic.BaseModel):
     def _is_model_dict_field(cls, field_name: str) -> bool:
         return cls._get_watched_dict_adapter(field_name) is not None
 
-    def _bind_child(self, field_name: str, value: Any) -> None:
+    def _bind_child(self, field_name: str, value: Any, *, recursive: bool = True) -> None:
         """Attach parent reference and path name to nested BaseModels or dicts of BaseModels."""
         if isinstance(value, BaseModel):
             value._set_parent(self, field_name)
+            if recursive:
+                for child_field in type(value).model_fields:
+                    value._bind_child(child_field, getattr(value, child_field), recursive=True)
         elif isinstance(value, dict) and not isinstance(value, _WatchedDict):
             adapter = type(self)._get_watched_dict_adapter(field_name)
             if adapter is not None:
@@ -272,14 +283,58 @@ class BaseModel(pydantic.BaseModel):
                 )
                 self.__dict__[field_name] = watched  # type: ignore
 
+    def _rebind_self(self, recursive: bool = True) -> None:
+        """Forget parent reference and rebind all children to this model, useful after a copy."""
+        self._parent_ref = None
+        self._name = ""
+        self._preloaded_handles = {}
+        self._event_listeners = {}
+        for field_name in type(self).model_fields:
+            self._bind_child(field_name, getattr(self, field_name), recursive=recursive)
+
+    def __copy__(self) -> Self:
+        """Shallow copy the model, cloning the complete arborescence of nested BaseModels and _WatchedDicts, but keeping the underlying resources."""
+        clone = super().__copy__()
+        for field_name in type(clone).model_fields:
+            val = getattr(clone, field_name)
+            if isinstance(val, BaseModel):
+                clone.__dict__[field_name] = copy.copy(val)  # type: ignore
+            elif isinstance(val, _WatchedDict):
+                clone.__dict__[field_name] = {  # type: ignore
+                    k: copy.copy(v) if isinstance(v, BaseModel) else v for k, v in val.items()
+                }
+        clone._rebind_self(recursive=False)
+        return clone
+
+    def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Self:
+        clone = super().__deepcopy__(memo)
+        clone._rebind_self(recursive=True)
+        return clone
+
     ### UPWARD CHANGE & COMMAND PROPAGATION ###
     def _notify_change(self, field: str, value: Any) -> None:
         """Propagate a field mutation upward to the root BaseWidgetModel."""
-        if self._silence_change_notifications:
-            return
         if self._parent_ref is not None and (parent := self._parent_ref()) is not None:
             full_path = f"{self._name}.{field}" if self._name else field
             parent._notify_change(full_path, value)
+        self._update_dependent_fields(field)
+
+    def _update_dependent_fields(self, changed_path: str) -> None:
+        """Invalidate and notify computed fields depending on `changed_path`."""
+        dependent_fields = type(self)._dependent_fields
+        if not dependent_fields:
+            return
+
+        field_to_update: dict[str, None] = {}  # Dict to preserve addition order and avoid duplicates
+        for dep, fields in dependent_fields.items():
+            if _matches_dependency(changed_path, dep):
+                field_to_update |= {f: None for f in fields}
+
+        for field in field_to_update:
+            old_value = self.__dict__.pop(field, _MISSING)  # type: ignore
+            new_value = getattr(self, field)
+            if old_value is _MISSING or old_value != new_value:
+                self._notify_change(field, new_value)
 
     def _notify_command(self, cmd_name: str, args: list[Any]) -> None:
         """Propagate an imperative command call upward to the root BaseWidgetModel."""
@@ -300,25 +355,14 @@ class BaseModel(pydantic.BaseModel):
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name in type(self).model_fields:
-            # Read the current value of the field and its dependent computed properties before the assignment
-            dependents = type(self)._dependent_fields.get(name, ())
-            old_computed = {comp: getattr(self, comp) for comp in dependents}
-
             old_value = getattr(self, name, None)
             super().__setattr__(name, value)
             new_value = getattr(self, name)
 
             self._preloaded_handles.pop(name, None)
-            self._bind_child(name, new_value)
+            self._bind_child(name, new_value, recursive=True)
             if old_value is not new_value:
                 self._notify_change(name, new_value)
-
-                # If the field changed, also check if any dependent computed properties changed and notify for them
-                for comp in dependents:
-                    self.__dict__.pop(comp, None)  # type: ignore # Invalidate @cached_property
-                    new_comp = getattr(self, comp)
-                    if old_computed[comp] != new_comp:
-                        self._notify_change(comp, new_comp)
         else:
             super().__setattr__(name, value)
 
@@ -373,6 +417,7 @@ class BaseModel(pydantic.BaseModel):
 
     ### RESOURCE PRELOADING & SERIALIZATION ###
     def preload(self, field_name: str, obj: Any) -> str | None:
+        """Preload a resource object for a field annotated with `CachedResource` and return its key."""
         if obj is None:
             return None
 
@@ -465,7 +510,7 @@ class _WatchedDict(dict):
         if self._value_adapter is not None:
             value = self._value_adapter.validate_python(value)
         if isinstance(value, BaseModel) and (parent := self._parent_ref()) is not None:
-            value._set_parent(parent, f"{self._field_name}.{key}")
+            parent._bind_child(f"{self._field_name}.{key}", value, recursive=True)
         return value
 
     def _notify_change(self, sub_path: str, value: Any) -> None:

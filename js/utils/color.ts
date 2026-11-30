@@ -31,6 +31,19 @@ export class Color {
     return this.rgba[3];
   }
 
+  get luminance(): number {
+    // Calculate relative luminance using the Rec. 709 formula
+    const [r, g, b] = this.rgba.map((c) => {
+      const cNorm = c / 255;
+      return cNorm <= 0.03928 ? cNorm / 12.92 : Math.pow((cNorm + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+
+  isDark(threshold: number = 0.45): boolean {
+    return this.luminance < threshold;
+  }
+
   private static clampByte(value: number): number {
     return Math.min(255, Math.max(0, Math.round(value)));
   }

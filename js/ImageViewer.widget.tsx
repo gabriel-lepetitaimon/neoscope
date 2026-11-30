@@ -9,7 +9,7 @@ import {
   useCache,
 } from "./framework-glue/base";
 import { useZoomTransform, ZoomAreaController } from "./utils/zoom-area-controller";
-import { useSceneMouseEventListener } from "./utils/zoom-area-events";
+import { ModifierKey, useSceneMouseEventListener } from "./utils/zoom-area-events";
 import { asRect, Point, PointLike, Rect, RectLike } from "./utils/geometry";
 import { ImageStr, parseImageString } from "./utils/image";
 import RulerAxis from "./components/RulerAxis";
@@ -26,12 +26,13 @@ import { fieldRect } from "./framework-glue/basic-fields";
 const Model = {
   image: cachedField<ImageStr>({ width: 0, height: 0, data: "" }, { deserialize: (bytes) => parseImageString(bytes) }),
   domain: fieldRect(() => new Rect(new Point(0, 0), new Point(1, 1))),
-  click: event<(y: number, x: number) => void>(),
+
+  click: event<(y: number, x: number, modifiers: Set<ModifierKey>) => void>(),
   onResetView: command<(animate?: boolean) => void>(),
   onEnsureVisible: command<(rect: RectLike, animate?: boolean) => void>(),
 } satisfies ModelSchema;
 
-const [createImageViewerStore, useImageViewerStore] = createNeoscopeStore(Model);
+const [createImageViewerStore, imgViewStore] = createNeoscopeStore(Model);
 
 type CursorStore = {
   cursorPos: PointLike | null;
@@ -48,7 +49,7 @@ const useCursorStore = createInstanciatedStore<CursorStore>("ImageViewer.cursor"
 
 const ImageViewer = () => {
   // === UNPACK STATE ===
-  const { image, click, onResetView, onEnsureVisible, domain } = useImageViewerStore();
+  const { image, click, onResetView, onEnsureVisible, domain } = imgViewStore.use();
   const [{ data }, loading] = useCache(image);
   const leftRuler = true;
   const topRuler = true;
@@ -59,7 +60,7 @@ const ImageViewer = () => {
   useSceneMouseEventListener(
     zoomController,
     {
-      onClick: (ev) => click(ev.cursor.y, ev.cursor.x),
+      onClick: (ev) => click(ev.cursor.y, ev.cursor.x, ev.modifiers),
     },
     useCursorStore.getState(cursorInstance).setCursorPos,
   );
@@ -113,9 +114,7 @@ const ImageViewer = () => {
                 src={data}
                 style={{ width: "100%", height: "100%", imageRendering: pixelSize < 7 ? "auto" : "pixelated" }}
               />
-            ) : (
-              <div className="ImageLoadingOverlay">Loading {loading * 100}%...</div>
-            )}
+            ) : null}
           </div>
           <WidgetLoadingBar />
         </div>

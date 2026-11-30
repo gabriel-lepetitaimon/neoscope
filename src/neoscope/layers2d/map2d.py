@@ -1,9 +1,5 @@
-from typing import Literal
-
-import pandas as pd
-from pydantic import Field
-
 from glakit.geometry import Rect
+from pydantic import Field
 
 from ..base import CachedResource, computed_field
 from ..utils.color_scale import DiscreteColorScale

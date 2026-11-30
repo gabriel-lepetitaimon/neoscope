@@ -1,22 +1,4 @@
 export type PointTuple = [number, number]; // [y, x]
-export type BezierCubicTuple = [PointTuple, PointTuple, PointTuple, PointTuple];
-export type BSplineTuple = BezierCubicTuple[];
-export type EdgePathSegment = { bspline: BSplineTuple; dasharray: string };
-
-/** Convertit une BSpline sérialisée ([y, x]) en commande SVG 'd' (x, y) */
-export function bsplineToSvgPath(bspline: BSplineTuple): string {
-  if (!bspline || bspline.length === 0) return "";
-  return bspline
-    .map(([p0, c0, c1, p1]) => {
-      if (Number.isNaN(p0[0]) || Number.isNaN(p0[1])) return "";
-      const start = `M ${p0[1]},${p0[0]}`;
-      if (p0[0] === c0[0] && p0[1] === c0[1] && c1[0] === p1[0] && c1[1] === p1[1]) {
-        return `${start} L ${p1[1]},${p1[0]}`;
-      }
-      return `${start} C ${c0[1]},${c0[0]} ${c1[1]},${c1[0]} ${p1[1]},${p1[0]}`;
-    })
-    .join(" ");
-}
 
 /*********************************************************
  *     === Point ===
@@ -135,6 +117,31 @@ export class Point implements PointLike {
 
   norm(): number {
     return Math.sqrt(this.x * this.x + this.y * this.y);
+  }
+
+  normalized(): Point {
+    const n = this.norm();
+    return n > 0 ? this.divide(n) : new Point(0, 0);
+  }
+
+  // Rotate the point by 90 degrees counter-clockwise n times (n can be negative for clockwise rotation)
+  rot90(n: number = 1): Point {
+    let x = this.x;
+    let y = this.y;
+    switch (n % 4) {
+      case 1:
+        return new Point(-x, y);
+      case 2:
+        return new Point(-y, -x);
+      case 3:
+        return new Point(x, -y);
+      default:
+        return new Point(y, x);
+    }
+  }
+
+  hasNaN(): boolean {
+    return Number.isNaN(this.y) || Number.isNaN(this.x);
   }
 
   hasZero() {

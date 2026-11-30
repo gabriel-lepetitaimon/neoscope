@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import Field
 
 from glakit.geometry import IntRect
@@ -27,18 +29,21 @@ class View2D(BaseWidgetModel, widget="View2D"):
     """ Whether to display the top ruler. """
 
     @event("click")
-    def on_click(self, y: int, x: int) -> None:
+    def on_click(self, y: int, x: int, modifiers: list[Literal["alt", "ctrl", "shift", "meta"]]) -> None:
         """Event handler for click events on the image.
 
-        Args:
+        Parameters
+        ----------
             y (int): The y-coordinate of the click event.
             x (int): The x-coordinate of the click event.
+            modifiers (list[Literal['alt', 'ctrl', 'shift', 'meta']]): The modifier keys pressed during the click event.
         """
 
     def add_layer(self, name: str, layer: Layer2D) -> None:
         """Add a layer to the image viewer.
 
-        Args:
+        Parameters
+        ----------
             name (str): The name of the layer.
             layer (Layer2D): The layer object to be added.
         """

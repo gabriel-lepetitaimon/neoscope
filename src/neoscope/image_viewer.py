@@ -8,11 +8,12 @@ class ImageViewer(BaseWidgetModel, widget="ImageViewer"):
     """Model for the ImageViewer widget."""
 
     image: CachedResource[ImageField]
+    """The image to be displayed in the viewer."""
 
     @computed_field("image")
     @property
     def domain(self) -> Rect:
-        """Compute the domain of the image based on its dimensions."""
+        """The scene domain derived from the image dimensions."""
         if self.image is not None:
             return Rect((0, 0), (self.image.shape[0], self.image.shape[1]))
         else:

@@ -17,8 +17,8 @@ interface NeoscopeAnyWidgetModel {
 }
 
 export function createAnywidgetRenderer<Model extends Record<string, any>>(
-  render: (store: NeoscopeStore<Model, any>, transport: NeoscopeTransport) => React.ReactNode,
-  createStore: NeoscopeStoreFactory<Model, any>,
+  render: (store: NeoscopeStore<Model>, transport: NeoscopeTransport) => React.ReactNode,
+  createStore: NeoscopeStoreFactory<Model>,
   debounceMs: number = 50,
 ) {
   const renderHook: Render<NeoscopeAnyWidgetModel> = ({ model, el }) => {
@@ -45,6 +45,7 @@ export function createAnywidgetRenderer<Model extends Record<string, any>>(
     let lastPythonVersion: number = -1;
     let frontendVersion: number = 0;
     let lastSyncedState = store.getState();
+    let isUpdatingSnapshot = false;
 
     // Debounce mechanism to batch rapid frontend updates
     let sendTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -57,23 +58,39 @@ export function createAnywidgetRenderer<Model extends Record<string, any>>(
       pendingPatch = {};
     }
 
-    function updateLocalSnapshot(state: any) {
-      // Update local traitlet snapshot for notebook persistence without triggering save_changes()
-      const fullSnapshot = serializeNode({ __kind: "submodel", schema: store.schema }, state);
-      fullSnapshot.__version__ = lastPythonVersion;
-      model.set("_frontend_data", fullSnapshot);
-    }
+    function syncFromFrontendData(data: Record<string, any> | undefined) {
+      if (!data || typeof data !== "object") return;
+      const incomingVersion = data.__version__;
+      if (typeof incomingVersion !== "number" || incomingVersion <= lastPythonVersion) return;
 
-    // 1. Initialize store with initial _frontend_data traitlet
-    const initialData = model.get("_frontend_data");
-    if (initialData) {
-      lastPythonVersion = initialData.__version__ ?? 0;
-      const { nextState, hasChanges } = applyUpdates(store.schema, store.getState(), initialData);
+      lastPythonVersion = incomingVersion;
+      const { nextState, hasChanges } = applyUpdates(store.schema, store.getState(), data);
       if (hasChanges) {
         lastSyncedState = nextState;
         store.setState(nextState);
       }
     }
+
+    function updateLocalSnapshot(state: any) {
+      // Update local traitlet snapshot for notebook persistence without triggering save_changes()
+      const fullSnapshot = serializeNode({ __kind: "submodel", schema: store.schema }, state);
+      fullSnapshot.__version__ = lastPythonVersion;
+      isUpdatingSnapshot = true;
+      try {
+        model.set("_frontend_data", fullSnapshot);
+      } finally {
+        isUpdatingSnapshot = false;
+      }
+    }
+
+    // 1. Initialize store with initial _frontend_data traitlet AND listen for late comm hydration
+    syncFromFrontendData(model.get("_frontend_data"));
+
+    const onFrontendDataChange = () => {
+      if (isUpdatingSnapshot) return;
+      syncFromFrontendData(model.get("_frontend_data"));
+    };
+    model.on("change:_frontend_data", onFrontendDataChange);
 
     // 2. Frontend (Zustand) -> Python (Partial patch updates)
     const unsubscribeStore = store.subscribe((state) => {
@@ -172,6 +189,7 @@ export function createAnywidgetRenderer<Model extends Record<string, any>>(
         sendPendingPatch();
       }
       unsubscribeStore();
+      model.off("change:_frontend_data", onFrontendDataChange);
       model.off("msg:custom", onCustomMessage);
       root.unmount();
     };

@@ -9,7 +9,7 @@ import {
   recordOfDiscriminated,
 } from "./framework-glue/base";
 import { useZoomTransform, ZoomAreaController } from "./utils/zoom-area-controller";
-import { useSceneMouseEventListener } from "./utils/zoom-area-events";
+import { useSceneMouseEventListener, ModifierKey } from "./utils/zoom-area-events";
 import { asRect, asRectOrNull, Point, PointLike, Rect, RectLike } from "./utils/geometry";
 import RulerAxis from "./components/RulerAxis";
 
@@ -23,17 +23,17 @@ import { WidgetLoadingBar } from "./components/LoadingBar";
 /*************************************************************************
  *  === View2D MODEL ===
  *************************************************************************/
-const Model = {
+const View2DSchema = {
   layers: recordOfDiscriminated("layer_type", LayerSchemas),
   domain: fieldRectOrNull(),
   leftRuler: field(true),
   topRuler: field(true),
-  onClick: event<(y: number, x: number) => void>(),
+  onClick: event<(y: number, x: number, modifiers: Set<ModifierKey>) => void>(),
   resetView: command<() => void>(),
   ensureVisible: command<(rect: RectLike, animate?: boolean) => void>(),
 } satisfies ModelSchema;
 
-const [createView2DStore, useView2DModel] = createNeoscopeStore(Model);
+const [createView2DStore, view2DStore] = createNeoscopeStore(View2DSchema);
 
 type CursorStore = {
   cursorPos: PointLike | null;
@@ -51,20 +51,28 @@ const useCursorStore = createInstanciatedStore<CursorStore>("ImageViewer.cursor"
 const View2D = () => {
   // === UNPACK STATE ===
   const syncCursor = 0;
-  const { onClick, resetView, ensureVisible, leftRuler, topRuler, layers } = useView2DModel();
-  let domain = asRectOrNull(useView2DModel((state) => state.domain));
-  if (!domain)
-    domain = Object.values(layers).reduce(
-      (acc, layer) => (layer.bbox ? acc.union(layer.transform.apply(layer.bbox)) : acc),
-      Rect.EMPTY,
-    );
-  if (domain.isEmpty()) domain = new Rect(new Point(0, 0), new Point(1, 1));
+  const { onClick, resetView, ensureVisible, leftRuler, topRuler } = view2DStore.use();
+
+  // Compute domain from the store, or fallback to the bounding box of all layers if domain is null
+  const domain = view2DStore.use(
+    (s) => {
+      let d = asRectOrNull(s.domain);
+      if (!d) {
+        d = Object.values(s.layers).reduce(
+          (acc, layer) => (layer.bbox ? acc.union(layer.transform.apply(layer.bbox)) : acc),
+          Rect.EMPTY,
+        );
+      }
+      return d.isEmpty() ? new Rect(new Point(0, 0), new Point(1, 1)) : d;
+    },
+    (a, b) => a.equals(b),
+  );
 
   // === USE ZOOM CONTROLLER ===
   const [zoomState, zoomController, ref] = useZoomTransform(domain, 50);
   useSceneMouseEventListener(
     zoomController,
-    { onClick: (ev) => onClick(ev.cursor.y, ev.cursor.x) },
+    { onClick: (ev) => onClick(ev.cursor.y, ev.cursor.x, ev.modifiers) },
     useCursorStore.getState(syncCursor).setCursorPos,
   );
   resetView(() => zoomController.setZoom(0));
@@ -112,7 +120,11 @@ const View2D = () => {
       >
         <div className={"ImageViewport"}>
           <div style={sceneTransform}>
-            <LayersRenderer layers={layers} sceneDomain={zoomState.sceneDomain} pixelSize={pixelSize} />
+            <LayersRenderer
+              layersStore={view2DStore.sub("layers")}
+              sceneDomain={zoomState.sceneDomain}
+              pixelSize={pixelSize}
+            />
           </div>
           <WidgetLoadingBar />
         </div>
