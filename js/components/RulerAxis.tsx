@@ -191,9 +191,7 @@ export default function RulerAxis(props: AxisRulerProps) {
 
     const minRadius = Math.min((tickMin - domainMin) * scale, thickness / 2);
     const maxRadius = Math.min((domainMax - tickMax) * scale, thickness / 2);
-    const borderRadius: string = hor
-      ? `${minRadius}px ${maxRadius}px ${maxRadius}px ${minRadius}px`
-      : `${minRadius}px ${minRadius}px ${maxRadius}px ${maxRadius}px`;
+    const borderRadius: string = hor ? `${minRadius}px ${maxRadius}px 0 0` : `${minRadius}px 0 0 ${maxRadius}px`;
 
     return [preEmptyArea, postEmptyArea, firstLabel, endLabel, labels, ticks, borderRadius];
   }, [axisSize, domainMin, domainMax, center, scale]) as [

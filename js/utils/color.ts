@@ -48,6 +48,16 @@ export class Color {
     return Math.min(255, Math.max(0, Math.round(value)));
   }
 
+  lighten(factor: number = 0.2): Color {
+    const lightenChannel = (c: number) => Color.clampByte(c + (255 - c) * factor);
+    return new Color(lightenChannel(this.r), lightenChannel(this.g), lightenChannel(this.b), this.a);
+  }
+
+  darken(factor: number = 0.2): Color {
+    const darkenChannel = (c: number) => Color.clampByte(c * (1 - factor));
+    return new Color(darkenChannel(this.r), darkenChannel(this.g), darkenChannel(this.b), this.a);
+  }
+
   /**
    * Parse a Color, HEX string (#rgb, #rgba, #rrggbb, #rrggbbaa), CSS color name, or RGB/RGBA tuple.
    */

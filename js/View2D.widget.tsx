@@ -30,7 +30,7 @@ const View2DSchema = {
   topRuler: field(true),
   onClick: event<(y: number, x: number, modifiers: Set<ModifierKey>) => void>(),
   resetView: command<() => void>(),
-  ensureVisible: command<(rect: RectLike, animate?: boolean) => void>(),
+  onShowRect: command<(rect: RectLike, animate?: boolean) => void>(),
 } satisfies ModelSchema;
 
 const [createView2DStore, view2DStore] = createNeoscopeStore(View2DSchema);
@@ -51,7 +51,7 @@ const useCursorStore = createInstanciatedStore<CursorStore>("ImageViewer.cursor"
 const View2D = () => {
   // === UNPACK STATE ===
   const syncCursor = 0;
-  const { onClick, resetView, ensureVisible, leftRuler, topRuler } = view2DStore.use();
+  const { onClick, resetView, onShowRect, leftRuler, topRuler } = view2DStore.use();
 
   // Compute domain from the store, or fallback to the bounding box of all layers if domain is null
   const domain = view2DStore.use(
@@ -76,7 +76,7 @@ const View2D = () => {
     useCursorStore.getState(syncCursor).setCursorPos,
   );
   resetView(() => zoomController.setZoom(0));
-  ensureVisible((rect, animate) => {
+  onShowRect((rect, animate) => {
     zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : undefined);
   });
 
@@ -100,6 +100,8 @@ const View2D = () => {
     zoomController: zoomController,
     cursorInstance: syncCursor,
   };
+  const bRad = rulerProps.thickness / 2;
+  const anyRuler = leftRuler || topRuler;
 
   return (
     <div
@@ -116,7 +118,12 @@ const View2D = () => {
       <div
         ref={ref}
         className="ImageViewportContainer"
-        style={{ gridRow: topRuler ? 2 : 1, gridColumn: leftRuler ? 2 : 1, cursor: "crosshair" }}
+        style={{
+          gridRow: topRuler ? 2 : 1,
+          gridColumn: leftRuler ? 2 : 1,
+          cursor: "crosshair",
+          borderRadius: `${anyRuler ? 0 : bRad}px ${topRuler ? 0 : bRad}px ${bRad}px ${leftRuler ? 0 : bRad}px`,
+        }}
       >
         <div className={"ImageViewport"}>
           <div style={sceneTransform}>

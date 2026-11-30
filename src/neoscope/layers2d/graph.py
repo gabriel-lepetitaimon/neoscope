@@ -6,6 +6,8 @@ from glakit.bezier import BSpline
 from glakit.geometry import IntPointArray, IntRect, PointArray
 from pydantic import Field, model_validator
 
+from neoscope.base.base_model import command
+
 from ..base import BaseModel, computed_field
 from ..base.fields import IntPairArray
 from ..utils.color_scale import DiscreteColorScale
@@ -39,6 +41,21 @@ class GraphNodes(BaseModel):
     line_width: float = 1.0
     """ Width of the node strokes in pixels."""
 
+    highlighted: list[int] | None = None
+    """ Optional list of indices of highlighted nodes. """
+
+    @command("onPulseHighlight")
+    def pulse_highlight(self, nodes: list[int], timeout: float = 1.0) -> None:
+        """Pulse the highlight of the specified edges.
+
+        Parameters
+        ----------
+            nodes (list[int]):
+                List of indices of the nodes to highlight.
+            timeout (float):
+                Time in seconds for which the highlight will be visible.
+        """
+
 
 class GraphEdges(BaseModel):
     adj_list: IntPairArray
@@ -66,6 +83,21 @@ class GraphEdges(BaseModel):
 
     mid_arrow: Literal[-1, 0, 1] | list[Literal[-1, 0, 1]] = 0
     """ If mid_arrow is not null, a chevron arrow will be drawn at the middle of the edge. 1 for forward, -1 for backward, 0 for no arrow. Can be a single value for all edges or a list of values for each edge."""
+
+    highlighted: list[int] | None = None
+    """ Optional list of indices of highlighted edges. """
+
+    @command("onPulseHighlight")
+    def pulse(self, edges: list[int], timeout: float = 1.8) -> None:
+        """Pulse the highlight of the specified edges.
+
+        Parameters
+        ----------
+            edges (list[int]):
+                List of indices of the edges to highlight.
+            timeout (float):
+                Time in seconds for which the highlight will be visible.
+        """
 
     def set(
         self,

@@ -37,6 +37,10 @@ export function LayersRenderer({ layersStore, sceneDomain, pixelSize }: LayersRe
     (layers) => Object.keys(layers).sort((a, b) => layers[a].z_index - layers[b].z_index),
     shallow,
   );
+  const UI_MIN_SCALE = 0.4,
+    UI_MAX_SCALE = 2.5,
+    UI_SCALE_EXP = 0.2; // 0 = Pure view scale, 1 = Pure scene scale
+  const uiScale = Math.min(Math.max(Math.pow(pixelSize, UI_SCALE_EXP), UI_MIN_SCALE), UI_MAX_SCALE) / pixelSize;
 
   return (
     <svg
@@ -48,6 +52,8 @@ export function LayersRenderer({ layersStore, sceneDomain, pixelSize }: LayersRe
         width: "100%",
         height: "100%",
         "--pixelSize": pixelSize,
+        "--viewScale": 1 / pixelSize,
+        "--uiScale": uiScale,
       }}
       viewBox={`${sceneDomain.left - 0.5} ${sceneDomain.top - 0.5} ${sceneDomain.width + 0.5} ${sceneDomain.height + 0.5}`}
       preserveAspectRatio={"none"}

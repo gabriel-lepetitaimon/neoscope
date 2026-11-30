@@ -17572,7 +17572,7 @@ function RulerAxis(props) {
     });
     const minRadius = Math.min((tickMin - domainMin) * scale, thickness / 2);
     const maxRadius = Math.min((domainMax - tickMax) * scale, thickness / 2);
-    const borderRadius2 = hor ? `${minRadius}px ${maxRadius}px ${maxRadius}px ${minRadius}px` : `${minRadius}px ${minRadius}px ${maxRadius}px ${maxRadius}px`;
+    const borderRadius2 = hor ? `${minRadius}px ${maxRadius}px 0 0` : `${minRadius}px 0 0 ${maxRadius}px`;
     return [preEmptyArea2, postEmptyArea2, firstLabel, endLabel, labels, ticks, borderRadius2];
   }, [axisSize, domainMin, domainMax, center, scale]);
   [preShadowArea, postShadowArea] = reactExports.useMemo(() => {
@@ -19297,6 +19297,14 @@ class Color {
   static clampByte(value) {
     return Math.min(255, Math.max(0, Math.round(value)));
   }
+  lighten(factor = 0.2) {
+    const lightenChannel = (c2) => Color.clampByte(c2 + (255 - c2) * factor);
+    return new Color(lightenChannel(this.r), lightenChannel(this.g), lightenChannel(this.b), this.a);
+  }
+  darken(factor = 0.2) {
+    const darkenChannel = (c2) => Color.clampByte(c2 * (1 - factor));
+    return new Color(darkenChannel(this.r), darkenChannel(this.g), darkenChannel(this.b), this.a);
+  }
   /**
    * Parse a Color, HEX string (#rgb, #rgba, #rrggbb, #rrggbbaa), CSS color name, or RGB/RGBA tuple.
    */
@@ -19732,7 +19740,7 @@ const _BSpline = class _BSpline {
   static formatDasharray(dash) {
     if (!dash || dash === "none") return void 0;
     const values = Array.isArray(dash) ? dash : dash.trim().split(/[\s,]+/).map(Number).filter((n) => !Number.isNaN(n));
-    return values.length > 0 ? values.map((v) => `calc(${v}px / var(--pixelSize))`).join(" ") : void 0;
+    return values.length > 0 ? values.map((v) => `calc(${v}px  * var(--uiScale))`).join(" ") : void 0;
   }
   /**
    * Deserialize a serialized edge path from `edges.paths[i]`:
@@ -19775,11 +19783,20 @@ const _BSpline = class _BSpline {
     return new _BSpline(segments);
   }
   /** Render SVG <path> elements, merging consecutive segments that share the same dasharray. */
-  renderPaths({ keyPrefix = "bspline", stroke, style, arrow } = {}) {
+  renderPaths({
+    keyPrefix = "bspline",
+    stroke,
+    className,
+    style,
+    arrow,
+    ignoreDashArrays = false
+  } = {}) {
     const elements = [];
-    this.dasharrays.forEach(([indices, dash], groupIdx) => {
+    const dashGroups = ignoreDashArrays ? [[this.segments.map((_, i) => i), void 0]] : this.dasharrays;
+    dashGroups.forEach(([indices, dash], groupIdx) => {
       const commands = [];
       let prevEnd = null;
+      if (!indices) return;
       for (const idx of indices) {
         const seg = this.segments[idx];
         if (!seg || seg.hasNaN()) continue;
@@ -19794,6 +19811,7 @@ const _BSpline = class _BSpline {
             d: commands.join(" "),
             fill: "none",
             stroke,
+            className,
             style: {
               ...style,
               ...dash !== void 0 ? { strokeDasharray: dash } : {}
@@ -19805,7 +19823,7 @@ const _BSpline = class _BSpline {
     if (arrow) {
       const arrowEl = this.renderArrow(arrow.relativePos ?? 0.5, {
         direction: arrow.direction ?? "forward",
-        size: arrow.size ?? 10,
+        size: arrow.size ?? 7,
         strokeWidth: arrow.strokeWidth,
         key: `${keyPrefix}-arrow`,
         stroke,
@@ -19870,7 +19888,7 @@ const _BSpline = class _BSpline {
    */
   renderOnCurve(shape, pos = 0.5, {
     orientation = "forward",
-    size = 10,
+    size = 7,
     strokeWidth,
     key = "on-curve",
     stroke,
@@ -19889,7 +19907,7 @@ const _BSpline = class _BSpline {
     }
     const computedStyle = {
       ...style,
-      transform: `translate(${point2.x}px, ${point2.y}px)${rotationTransform} scale(calc(${size} / var(--pixelSize)))`,
+      transform: `translate(${point2.x}px, ${point2.y}px)${rotationTransform} scale(calc(${size}  * var(--uiScale)))`,
       ...strokeWidth !== void 0 ? { strokeWidth: `calc(${strokeWidth}px / ${size})` } : {}
     };
     if (typeof shape === "string")
@@ -19899,7 +19917,7 @@ const _BSpline = class _BSpline {
   /** Render an SVG <path> chevron arrow at the given relative position `pos`. */
   renderArrow(pos = 0.5, {
     direction = "forward",
-    size = 10,
+    size = 7,
     strokeWidth,
     key = "arrow",
     stroke,
@@ -19943,7 +19961,9 @@ const GraphNodesSchema = {
   color: fieldDiscreteColorScale(() => new DiscreteColorScale(["white"])),
   stroke_color: fieldDiscreteColorScale(() => new DiscreteColorScale(["white"])),
   size: field(10),
-  line_width: field(2)
+  line_width: field(2),
+  highlighted: field(null),
+  onPulseHighlight: command()
 };
 const GraphEdgesSchema = {
   adj_list: field([]),
@@ -19953,7 +19973,9 @@ const GraphEdgesSchema = {
   mode: field("auto"),
   color: fieldDiscreteColorScale(() => new DiscreteColorScale(["white"])),
   line_width: field(3),
-  mid_arrow: field(0)
+  mid_arrow: field(0),
+  highlighted: field(null),
+  onPulseHighlight: command()
 };
 const GraphSchema = {
   ...BaseLayer2DSchema,
@@ -19968,169 +19990,161 @@ function resolveLabelText(labelField, index) {
 const GraphLayer = memoLayer(
   ({ model }) => {
     const { nodes, edges } = model;
-    const [edgePaths, edgeLabels] = reactExports.useMemo(() => {
-      const edgePaths2 = [];
-      const edgeLabels2 = [];
-      const edgeCount = edges.adj_list.length;
-      const lineWidth = edges.line_width;
-      const midArrow = edges.mid_arrow;
-      for (let i = 0; i < edgeCount; i++) {
-        let spline = null;
-        if ((edges.mode === "auto" || edges.mode === "bspline") && edges.bspline?.[i]) {
-          spline = edges.bspline[i];
-        } else if ((edges.mode === "auto" || edges.mode === "curve") && edges.curve?.[i]) {
-          spline = BSpline.fromPolyline(edges.curve[i]);
-        } else if (edges.adj_list[i]) {
-          const [uIdx, vIdx] = edges.adj_list[i];
-          const p0 = nodes.pos[uIdx];
-          const p1 = nodes.pos[vIdx];
-          if (p0 && p1) spline = BSpline.fromPolyline([p0, p1]);
-        }
-        if (!spline || spline.length === 0) continue;
-        const strokeColor = edges.color.get(i);
-        const strokeHexColor = strokeColor.toHex();
-        const width = Array.isArray(lineWidth) ? lineWidth[i] ?? 3 : lineWidth;
-        const arrowDir = Array.isArray(midArrow) ? midArrow[i] ?? 0 : midArrow;
-        let arrow = void 0;
-        if (arrowDir !== 0) {
-          arrow = {
-            relativePos: 0.5,
-            direction: arrowDir === 1 ? "forward" : "reverse",
-            size: 8 + width,
-            strokeWidth: width
-          };
-        }
-        edgePaths2.push(
-          ...spline.renderPaths({
-            keyPrefix: `e-${i}`,
-            stroke: strokeHexColor,
-            style: { strokeWidth: `calc(${width}px / var(--pixelSize))` },
-            arrow
-          })
-        );
-        const labelText = resolveLabelText(edges.label, i);
-        if (labelText !== null && labelText !== "") {
-          const u = spline.relativePosToT(0.5);
-          const mid = spline.evaluate(u);
-          const delta = spline.evaluateTangent(u).rot90().normalized().multiply(10);
-          if (mid) {
-            edgeLabels2.push(
-              /* @__PURE__ */ jsxRuntimeExports.jsx(
-                "text",
-                {
-                  x: delta.x,
-                  y: delta.y,
-                  fill: strokeHexColor,
-                  style: {
-                    transform: `translate(${mid.x}px, ${mid.y}px) scale(calc(1 / var(--pixelSize)))`,
-                    textAnchor: "middle",
-                    dominantBaseline: "middle",
-                    fontSize: "13px",
-                    fontFamily: "sans-serif",
-                    fontWeight: "bold",
-                    filter: strokeColor.isDark() ? "url(#neoscope-label-halo-light)" : "url(#neoscope-label-halo-dark)",
-                    pointerEvents: "none",
-                    userSelect: "none",
-                    textDecoration: "overline"
-                  },
-                  children: labelText
-                },
-                `el-${i}`
-              )
-            );
-          }
-        }
-      }
-      return [edgePaths2, edgeLabels2];
-    }, [
-      edges.mode,
-      edges.adj_list,
-      edges.curve,
-      edges.bspline,
-      edges.color,
-      edges.label,
-      edges.line_width,
-      edges.mid_arrow,
-      nodes.pos
-    ]);
+    const pulsedNodes = usePulseHighlight(nodes.onPulseHighlight);
+    const pulsedEdges = usePulseHighlight(edges.onPulseHighlight);
     const symbolPathCache = reactExports.useMemo(() => {
       const cache = /* @__PURE__ */ new Map();
       const generator = Symbol$1().size(1);
-      for (const [name, symType] of Object.entries(D3_SYMBOL_MAP)) {
+      for (const [name, symType] of Object.entries(D3_SYMBOL_MAP))
         cache.set(name, generator.type(symType)() ?? "");
-      }
       return cache;
     }, []);
-    const [nodePaths, nodeLabels] = reactExports.useMemo(() => {
-      const symbol = nodes.symbol;
-      const nodePaths2 = [];
-      const nodeLabels2 = [];
-      nodes.pos.forEach((pos, i) => {
-        const [y, x] = pos;
-        const symName = Array.isArray(symbol) ? symbol[i] ?? "circle" : symbol;
-        const pathData = symbolPathCache.get(symName) ?? symbolPathCache.get("circle");
-        const nodeSize = Array.isArray(nodes.size) ? nodes.size[i] ?? 10 : nodes.size;
-        const fillColor = nodes.color.get(i).toHex();
-        const strokeColor = nodes.stroke_color.get(i);
-        const strokeHexColor = strokeColor.toHex();
-        const offsetPx = Math.sqrt(nodeSize) + nodes.line_width + 2;
-        nodePaths2.push(
-          /* @__PURE__ */ jsxRuntimeExports.jsx(
-            "path",
-            {
-              d: pathData,
-              fill: fillColor,
-              stroke: strokeHexColor,
-              style: {
-                // Place the node at (x, y) in scene space, then apply a constant screen-pixel size
-                transform: `translate(${x}px, ${y}px) scale(calc(${nodeSize} / var(--pixelSize)))`,
-                // Compensate node scaling so nodes.line_width stays exact in screen pixels
-                strokeWidth: `calc(${nodes.line_width}px / ${nodeSize})`
-              }
-            },
-            `n-${i}`
-          )
-        );
-        const labelText = resolveLabelText(nodes.label, i);
-        if (labelText !== null && labelText !== "") {
-          nodeLabels2.push(
-            /* @__PURE__ */ jsxRuntimeExports.jsx(
-              "text",
-              {
-                x: offsetPx,
-                y: -offsetPx,
-                fill: strokeHexColor,
-                style: {
-                  transform: `translate(${x}px, ${y}px) scale(calc(1 / var(--pixelSize)))`,
-                  textAnchor: "start",
-                  dominantBaseline: "alphabetic",
-                  fontSize: "13px",
-                  fontFamily: "sans-serif",
-                  fontWeight: "bold",
-                  filter: strokeColor.isDark() ? "url(#neoscope-label-halo-light)" : "url(#neoscope-label-halo-dark)",
-                  pointerEvents: "none",
-                  userSelect: "none"
-                },
-                children: labelText
-              },
-              `nl-${i}`
-            )
-          );
+    const nodeData = reactExports.useMemo(() => {
+      return nodes.pos.map((pos, i) => ({
+        pos: new Point(pos[0], pos[1]),
+        symbol: Array.isArray(nodes.symbol) ? nodes.symbol[i] ?? "circle" : nodes.symbol,
+        size: Array.isArray(nodes.size) ? nodes.size[i] ?? 10 : nodes.size,
+        lineWidth: nodes.line_width,
+        fillColor: nodes.color.get(i),
+        strokeColor: nodes.stroke_color.get(i)
+      }));
+    }, [nodes.pos, nodes.symbol, nodes.color, nodes.stroke_color, nodes.size, nodes.line_width]);
+    const nodePaths = reactExports.useMemo(() => {
+      return nodeData.map((n, i) => /* @__PURE__ */ jsxRuntimeExports.jsx(
+        "path",
+        {
+          d: symbolPathCache.get(n.symbol) ?? symbolPathCache.get("circle"),
+          fill: n.fillColor.toHex(),
+          stroke: n.strokeColor.toHex(),
+          style: {
+            // Place the node at (x, y) in scene space, then apply a constant screen-pixel size
+            transform: `translate(${n.pos.x}px, ${n.pos.y}px) scale(calc(${n.size} * var(--uiScale)))`,
+            // Compensate node scaling so nodes.line_width stays exact in screen pixels
+            strokeWidth: `calc(${n.lineWidth}px / ${n.size})`
+          }
+        },
+        `n-${i}`
+      ));
+    }, [nodeData, symbolPathCache]);
+    const nodeHighlighter = (i) => {
+      const n = nodeData[i];
+      if (!n) return null;
+      const haloSize = n.size + 10;
+      const pathData = symbolPathCache.get(n.symbol) ?? symbolPathCache.get("circle");
+      return /* @__PURE__ */ jsxRuntimeExports.jsx(
+        "path",
+        {
+          className: "graph-node-halo",
+          d: pathData,
+          fill: n.fillColor.toHex(),
+          stroke: n.strokeColor.toHex(),
+          style: {
+            transform: `translate(${n.pos.x}px, ${n.pos.y}px) scale(calc(${haloSize}  * var(--uiScale)))`,
+            strokeWidth: `calc(${n.lineWidth + 3}px / ${haloSize})`
+          }
         }
+      );
+    };
+    const nodeLabels = reactExports.useMemo(() => {
+      if (!nodes.label) return [];
+      return nodeData.flatMap((n, i) => {
+        const text = resolveLabelText(nodes.label, i);
+        if (!text) return [];
+        const o = Math.sqrt(n.size) + n.lineWidth;
+        const offset = new Point(-o, o);
+        return [renderLabel({ key: `nl-${i}`, text, pos: n.pos, offset, color: n.fillColor, variant: "node" })];
       });
-      return [nodePaths2, nodeLabels2];
-    }, [
-      nodes.pos,
-      nodes.symbol,
-      nodes.color,
-      nodes.stroke_color,
-      nodes.size,
-      nodes.line_width,
-      nodes.label,
-      symbolPathCache
-    ]);
+    }, [nodeData, nodes.label]);
+    let edgesMode = edges.mode;
+    if (edgesMode === "auto") edgesMode = (edges.bspline && "bspline") ?? (edges.curve && "curve") ?? "line";
+    const edgesSourceDep = { bspline: edges.bspline, curve: edges.curve, line: nodes.pos }[edgesMode];
+    const edgeData = reactExports.useMemo(() => {
+      return edges.adj_list.map((pair, i) => {
+        let curve = null;
+        if (edgesMode === "bspline" && edges.bspline?.[i]) {
+          curve = edges.bspline[i];
+        } else if (edgesMode === "curve" && edges.curve?.[i]) {
+          curve = BSpline.fromPolyline(edges.curve[i]);
+        } else if (pair) {
+          const [uIdx, vIdx] = pair;
+          const p0 = nodes.pos[uIdx];
+          const p1 = nodes.pos[vIdx];
+          if (p0 && p1) curve = BSpline.fromPolyline([p0, p1]);
+        }
+        if (!curve || curve.length === 0) return null;
+        const lineWidth = Array.isArray(edges.line_width) ? edges.line_width[i] ?? 3 : edges.line_width;
+        const dir = Array.isArray(edges.mid_arrow) ? edges.mid_arrow[i] ?? 0 : edges.mid_arrow;
+        return { curve, color: edges.color.get(i), lineWidth, dir };
+      });
+    }, [edgesMode, edgesSourceDep, edges.color, edges.line_width, edges.mid_arrow, nodes.pos]);
+    const edgePaths = reactExports.useMemo(() => {
+      return edgeData.flatMap((e, i) => {
+        if (!e) return [];
+        let arrow = void 0;
+        if (e.dir !== 0)
+          arrow = {
+            relativePos: 0.5,
+            direction: e.dir === 1 ? "forward" : "reverse",
+            size: 8 + e.lineWidth,
+            strokeWidth: e.lineWidth
+          };
+        return [
+          e.curve.renderPaths({
+            keyPrefix: `e-${i}`,
+            stroke: e.color.toHex(),
+            style: { strokeWidth: `calc(${e.lineWidth}px  * var(--viewScale))` },
+            arrow,
+            className: "graph-edge"
+          })
+        ];
+      });
+    }, [edgeData]);
+    const edgeHighlighter = (i) => {
+      const e = edgeData[i];
+      if (!e) return null;
+      return e.curve.renderPaths({
+        keyPrefix: `eh-${i}`,
+        className: "graph-edge-halo",
+        stroke: e.color.lighten(0.3).toHex(),
+        style: { strokeWidth: `calc(${e.lineWidth + 8}px  * var(--uiScale))` },
+        ignoreDashArrays: true
+      });
+    };
+    const edgeLabels = reactExports.useMemo(() => {
+      if (!edges.label) return [];
+      return edgeData.flatMap((e, i) => {
+        if (!e) return [];
+        const text = resolveLabelText(edges.label, i);
+        if (!text) return [];
+        const u = e.curve.relativePosToT(0.5);
+        const mid = e.curve.evaluate(u);
+        if (!mid) return [];
+        const offset = e.curve.evaluateTangent(u).rot90().normalized().multiply(10);
+        return [renderLabel({ key: `el-${i}`, text, pos: mid, offset, color: e.color, variant: "edge" })];
+      });
+    }, [edgeData, edges.label]);
     return /* @__PURE__ */ jsxRuntimeExports.jsxs("g", { className: "graph-layer", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx(
+        Highlighter,
+        {
+          className: "graph-edge-highlights",
+          highlighted: edges.highlighted,
+          pulsing: pulsedEdges,
+          deps: [edgeData],
+          createHighlight: edgeHighlighter
+        }
+      ),
       /* @__PURE__ */ jsxRuntimeExports.jsx("g", { className: "graph-edges", children: edgePaths }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx(
+        Highlighter,
+        {
+          className: "graph-node-highlights",
+          highlighted: nodes.highlighted,
+          pulsing: pulsedNodes,
+          deps: [nodeData, symbolPathCache],
+          createHighlight: nodeHighlighter
+        }
+      ),
       /* @__PURE__ */ jsxRuntimeExports.jsx("g", { className: "graph-nodes", children: nodePaths }),
       /* @__PURE__ */ jsxRuntimeExports.jsx("g", { className: "graph-edge-labels", children: edgeLabels }),
       /* @__PURE__ */ jsxRuntimeExports.jsx("g", { className: "graph-node-labels", children: nodeLabels })
@@ -20142,6 +20156,163 @@ const GraphLayer = memoLayer(
     // pixelSize is updated via CSS only
   }
 );
+function renderLabel({
+  key,
+  text,
+  pos,
+  offset,
+  color: color2,
+  variant,
+  className,
+  extraStyle
+}) {
+  const haloClass = color2.isDark(0.2) ? "graph-label--on-light" : "graph-label--on-dark";
+  const classes = ["graph-label", haloClass, variant && `graph-label--${variant}`, className].filter(Boolean).join(" ");
+  const style = {
+    transform: `translate(${pos.x}px, ${pos.y}px) scale(var(--uiScale)) translate(${offset.x}px, ${offset.y}px)`,
+    ...extraStyle
+  };
+  return /* @__PURE__ */ jsxRuntimeExports.jsx("text", { className: classes, fill: color2.toHex(), style, children: text }, key);
+}
+function usePulseHighlight(registerCommand) {
+  const [pulsedSet, setPulsedSet] = reactExports.useState(() => /* @__PURE__ */ new Set());
+  const timersRef = reactExports.useRef(/* @__PURE__ */ new Map());
+  registerCommand((indices, timeout = 1) => {
+    if (!indices || indices.length === 0) return;
+    setPulsedSet((prev) => {
+      const next = new Set(prev);
+      indices.forEach((idx) => next.add(idx));
+      return next;
+    });
+    const durationMs = Math.max(50, timeout * 1e3);
+    indices.forEach((idx) => {
+      const existing = timersRef.current.get(idx);
+      if (existing) clearTimeout(existing);
+      if (timeout <= 0) return;
+      const timer = setTimeout(() => {
+        timersRef.current.delete(idx);
+        setPulsedSet((prev) => {
+          if (!prev.has(idx)) return prev;
+          const next = new Set(prev);
+          next.delete(idx);
+          return next;
+        });
+      }, durationMs);
+      timersRef.current.set(idx, timer);
+    });
+  });
+  reactExports.useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      timers.forEach((t) => clearTimeout(t));
+      timers.clear();
+    };
+  }, []);
+  return pulsedSet;
+}
+function Highlighter({ highlighted, pulsing, createHighlight, deps, className }) {
+  const permanentSet = reactExports.useMemo(() => new Set(highlighted ?? []), [highlighted]);
+  const pulsingSet = reactExports.useMemo(() => new Set(pulsing ?? []), [pulsing]);
+  const cacheRef = reactExports.useRef({
+    deps,
+    map: /* @__PURE__ */ new Map()
+  });
+  if (cacheRef.current.deps.length !== deps.length || deps.some((d, i) => !Object.is(d, cacheRef.current.deps[i]))) {
+    cacheRef.current = { deps, map: /* @__PURE__ */ new Map() };
+  }
+  const [trackedIds, setTrackedIds] = reactExports.useState(() => /* @__PURE__ */ new Set([...permanentSet, ...pulsingSet]));
+  const [enteredIds, setEnteredIds] = reactExports.useState(() => /* @__PURE__ */ new Set());
+  const [pulsingIds, setPulsingIds] = reactExports.useState(() => new Set(pulsingSet));
+  let ids = trackedIds;
+  let newPulsingIds = pulsingIds;
+  for (const id of permanentSet) {
+    if (!ids.has(id)) {
+      if (ids === trackedIds) ids = new Set(trackedIds);
+      ids.add(id);
+    }
+  }
+  for (const id of pulsingSet) {
+    if (!ids.has(id)) {
+      if (ids === trackedIds) ids = new Set(trackedIds);
+      ids.add(id);
+    }
+    if (!newPulsingIds.has(id)) {
+      if (newPulsingIds === pulsingIds) newPulsingIds = new Set(pulsingIds);
+      newPulsingIds.add(id);
+    }
+  }
+  if (ids !== trackedIds) setTrackedIds(ids);
+  if (newPulsingIds !== pulsingIds) setPulsingIds(newPulsingIds);
+  reactExports.useEffect(() => {
+    const missing = Array.from(ids).filter((id) => !enteredIds.has(id));
+    if (missing.length === 0) return;
+    const raf = requestAnimationFrame(() => {
+      setEnteredIds((prev) => {
+        const next = new Set(prev);
+        missing.forEach((id) => next.add(id));
+        return next;
+      });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [ids, enteredIds]);
+  const stopPulsing = reactExports.useCallback((id) => {
+    setPulsingIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+  }, []);
+  const removeId = reactExports.useCallback(
+    (id) => {
+      cacheRef.current.map.delete(id);
+      setTrackedIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      setEnteredIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      stopPulsing(id);
+    },
+    [stopPulsing]
+  );
+  if (ids.size === 0) return null;
+  return /* @__PURE__ */ jsxRuntimeExports.jsx("g", { className, children: Array.from(ids).map((id) => {
+    const isPulsingRequested = pulsingSet.has(id);
+    const isPulsing = newPulsingIds.has(id);
+    const isActive = isPulsingRequested || permanentSet.has(id);
+    const isVisible = isActive && enteredIds.has(id);
+    if (!cacheRef.current.map.has(id)) cacheRef.current.map.set(id, createHighlight(id));
+    const content = cacheRef.current.map.get(id);
+    if (!content) return null;
+    return /* @__PURE__ */ jsxRuntimeExports.jsx(
+      "g",
+      {
+        className: `neoscope-halo-group${isVisible ? " is-visible" : ""}`,
+        onTransitionEnd: (e) => {
+          if (e.target === e.currentTarget && e.propertyName === "opacity" && !isActive) removeId(id);
+        },
+        children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+          "g",
+          {
+            className: `neoscope-halo-pulse${isPulsing ? " is-pulsing" : ""}`,
+            onAnimationIteration: () => {
+              if (!isPulsingRequested) stopPulsing(id);
+            },
+            children: content
+          }
+        )
+      },
+      id
+    );
+  }) });
+}
 const LayerSchemas = {
   ColorMap: ColorMapSchema,
   LabelMap: LabelMapSchema,
@@ -20158,6 +20329,8 @@ function LayersRenderer({ layersStore, sceneDomain, pixelSize }) {
     (layers) => Object.keys(layers).sort((a2, b) => layers[a2].z_index - layers[b].z_index),
     shallow
   );
+  const UI_MIN_SCALE = 0.4, UI_MAX_SCALE = 2.5, UI_SCALE_EXP = 0.2;
+  const uiScale = Math.min(Math.max(Math.pow(pixelSize, UI_SCALE_EXP), UI_MIN_SCALE), UI_MAX_SCALE) / pixelSize;
   return /* @__PURE__ */ jsxRuntimeExports.jsxs(
     "svg",
     {
@@ -20168,7 +20341,9 @@ function LayersRenderer({ layersStore, sceneDomain, pixelSize }) {
         left: 0,
         width: "100%",
         height: "100%",
-        "--pixelSize": pixelSize
+        "--pixelSize": pixelSize,
+        "--viewScale": 1 / pixelSize,
+        "--uiScale": uiScale
       },
       viewBox: `${sceneDomain.left - 0.5} ${sceneDomain.top - 0.5} ${sceneDomain.width + 0.5} ${sceneDomain.height + 0.5}`,
       preserveAspectRatio: "none",
@@ -20230,7 +20405,7 @@ const View2DSchema = {
   topRuler: field(true),
   onClick: event(),
   resetView: command(),
-  ensureVisible: command()
+  onShowRect: command()
 };
 const [createView2DStore, view2DStore] = createNeoscopeStore(View2DSchema);
 const useCursorStore = createInstanciatedStore("ImageViewer.cursor", (set) => ({
@@ -20239,7 +20414,7 @@ const useCursorStore = createInstanciatedStore("ImageViewer.cursor", (set) => ({
 }));
 const View2D = () => {
   const syncCursor = 0;
-  const { onClick, resetView, ensureVisible, leftRuler, topRuler } = view2DStore.use();
+  const { onClick, resetView, onShowRect, leftRuler, topRuler } = view2DStore.use();
   const domain = view2DStore.use(
     (s2) => {
       let d = asRectOrNull(s2.domain);
@@ -20260,7 +20435,7 @@ const View2D = () => {
     useCursorStore.getState(syncCursor).setCursorPos
   );
   resetView(() => zoomController.setZoom(0));
-  ensureVisible((rect, animate) => {
+  onShowRect((rect, animate) => {
     zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : void 0);
   });
   const t = zoomState;
@@ -20279,6 +20454,8 @@ const View2D = () => {
     zoomController,
     cursorInstance: syncCursor
   };
+  const bRad = rulerProps.thickness / 2;
+  const anyRuler = leftRuler || topRuler;
   return /* @__PURE__ */ jsxRuntimeExports.jsxs(
     "div",
     {
@@ -20296,7 +20473,12 @@ const View2D = () => {
           {
             ref,
             className: "ImageViewportContainer",
-            style: { gridRow: topRuler ? 2 : 1, gridColumn: leftRuler ? 2 : 1, cursor: "crosshair" },
+            style: {
+              gridRow: topRuler ? 2 : 1,
+              gridColumn: leftRuler ? 2 : 1,
+              cursor: "crosshair",
+              borderRadius: `${anyRuler ? 0 : bRad}px ${topRuler ? 0 : bRad}px ${bRad}px ${leftRuler ? 0 : bRad}px`
+            },
             children: [
               /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "ImageViewport", children: [
                 /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: sceneTransform, children: /* @__PURE__ */ jsxRuntimeExports.jsx(

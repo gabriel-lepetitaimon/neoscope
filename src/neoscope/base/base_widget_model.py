@@ -17,6 +17,12 @@ if TYPE_CHECKING:
     from .anywidget import NeoscopeAnyWidget
 
 
+@pydantic.dataclasses.dataclass
+class ChangeWatcherOptions:
+    silenceable: bool = True
+    partial_dict_update: bool = False
+
+
 class BaseWidgetModel(BaseModel):
     def __init_subclass__(cls, widget: str, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -25,7 +31,7 @@ class BaseWidgetModel(BaseModel):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self._change_watchers: list[tuple[bool, Callable[[str, Any], None]]] = []
+        self._change_watchers: list[tuple[ChangeWatcherOptions, Callable[[str, Any], None]]] = []
         self._command_watchers: list[Callable[[str, list[Any]], None]] = []
         self._pending_commands: list[dict[str, Any]] = []
         self._silence_change_notifications = ContextFlag()
@@ -43,15 +49,17 @@ class BaseWidgetModel(BaseModel):
 
     ### WIDGET STATE WATCHERS & PROPAGATION ###
     def on_change(self, callback: Callable[[str, Any], None], silenceable: bool = False) -> None:
-        self._change_watchers.append((silenceable, callback))
+        options = ChangeWatcherOptions(silenceable=silenceable)
+        self._change_watchers.append((options, callback))
+
+    def _notify_change(self, field: str, value: Any) -> None:
+        for options, watcher in self._change_watchers:
+            if not options.silenceable or not self._silence_change_notifications:
+                watcher(field, value)
+        super()._notify_change(field, value)
 
     def on_command(self, callback: Callable[[str, list[Any]], None]) -> None:
         self._command_watchers.append(callback)
-
-    def _notify_change(self, field: str, value: Any) -> None:
-        for silenceable, watcher in self._change_watchers:
-            if not silenceable or not self._silence_change_notifications:
-                watcher(field, value)
 
     def _notify_command(self, cmd_name: str, args: list[Any]) -> None:
         if self._command_watchers:
@@ -60,6 +68,7 @@ class BaseWidgetModel(BaseModel):
         else:
             # Queue command when no live socket watcher is attached (Streamlit)
             self._pending_commands.append({"id": uuid.uuid4().hex, "type": cmd_name, "args": args})
+        super()._notify_command(cmd_name, args)
 
     def drain_pending_commands(self) -> list[dict[str, Any]]:
         """Consume and clear queued imperative commands (used by Streamlit renderer)."""
@@ -68,19 +77,16 @@ class BaseWidgetModel(BaseModel):
         return cmds
 
     ### STATE SYNCHRONIZATION ###
-    def on_frontend_change(self, keys: str | Sequence[str], value: Any) -> bool:
+    def on_frontend_change(self, key: str | Sequence[str], value: Any) -> bool:
         """Update the model when a state patch is received from the frontend."""
-        if self._silence_change_notifications:
-            return False
 
-        if isinstance(keys, str):
-            keys = keys.split(".")
+        if isinstance(key, str):
+            key = key.split(".")
 
         curr: Any = self
-        for k in keys[:-1]:
+        for k in key[:-1]:
             curr = curr[k] if isinstance(curr, dict) else getattr(curr, k)
-
-        last_key = keys[-1]
+        last_key = key[-1]
 
         if value == _DELETED:
             if isinstance(curr, dict) and last_key in curr:

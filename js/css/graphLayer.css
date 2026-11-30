@@ -1,0 +1,60 @@
+/* === GRAPH LABELS === */
+
+.graph-label {
+  font-size: 10px;
+  font-family: sans-serif;
+  font-weight: bold;
+  pointer-events: none;
+  user-select: none;
+}
+
+.graph-label--on-dark {
+  filter: url(#neoscope-label-halo-dark);
+}
+
+.graph-label--on-light {
+  filter: url(#neoscope-label-halo-light);
+}
+
+.graph-label--edge {
+  text-anchor: middle;
+  dominant-baseline: middle;
+  text-decoration: overline;
+}
+
+.graph-label--node {
+  text-anchor: start;
+  dominant-baseline: alphabetic;
+}
+
+
+/* === HIGHLIGHTS === */
+.graph-node-halo {
+  fill-opacity: 0.35;
+  stroke-opacity: 0.45;
+}
+
+.graph-edge-halo {
+  stroke-opacity: 0.35;
+  stroke-linecap: round;
+}
+
+/* Highlight Animations */
+@keyframes neoscope-halo-pulse {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.3; }
+}
+
+.neoscope-halo-group {
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+.neoscope-halo-group.is-visible {
+  opacity: 1;
+}
+
+.neoscope-halo-pulse.is-pulsing {
+  animation: neoscope-halo-pulse 1.5s ease-in-out infinite;
+}

@@ -1,11 +1,13 @@
 import * as React from "react";
 import * as d3 from "d3";
-import { field, subModel } from "../framework-glue/base";
+import { command, CommandHook, field, subModel } from "../framework-glue/base";
 import { BaseLayer2DSchema, memoLayer } from "./base-layer";
 import { fieldDiscreteColorScale } from "../framework-glue/basic-fields";
-import { DiscreteColorScale } from "../utils/color";
-import { PointTuple } from "../utils/geometry";
+import { Color, DiscreteColorScale } from "../utils/color";
+import { Point, PointTuple } from "../utils/geometry";
 import { BSpline, BSplineRenderOptions, fieldBSpline } from "../utils/bezier";
+
+import "../css/graphLayer.css";
 
 // Mapping of Python symbol names to D3 symbol types
 const D3_SYMBOL_MAP: Record<string, d3.SymbolType> = {
@@ -37,6 +39,8 @@ export const GraphNodesSchema = {
   stroke_color: fieldDiscreteColorScale(() => new DiscreteColorScale(["white"])),
   size: field<number | number[]>(10.0),
   line_width: field<number>(2.0),
+  highlighted: field<number[] | null>(null),
+  onPulseHighlight: command<(nodes: number[], timeout?: number) => void>(),
 };
 
 export const GraphEdgesSchema = {
@@ -48,6 +52,8 @@ export const GraphEdgesSchema = {
   color: fieldDiscreteColorScale(() => new DiscreteColorScale(["white"])),
   line_width: field<number | number[]>(3.0),
   mid_arrow: field<ArrowDirection | ArrowDirection[]>(0),
+  highlighted: field<number[] | null>(null),
+  onPulseHighlight: command<(edges: number[], timeout?: number) => void>(),
 };
 
 export const GraphSchema = {
@@ -61,187 +67,208 @@ function resolveLabelText(labelField: string[] | "index" | null, index: number):
   if (labelField === "index") return String(index);
   return labelField[index] ?? null;
 }
+
 // ==========================================
 //   --- GRAPH LAYER COMPONENT ---
 // ==========================================
+interface ComputedNode {
+  pos: Point;
+  fillColor: Color;
+  strokeColor: Color;
+  symbol: SymbolName;
+  size: number;
+  lineWidth: number;
+}
+
+interface ComputedEdge {
+  curve: BSpline;
+  color: Color;
+  lineWidth: number;
+  dir: ArrowDirection;
+}
+
 export const GraphLayer = memoLayer<typeof GraphSchema>(
   ({ model }) => {
     const { nodes, edges } = model;
 
-    // 1. Pre-compute edge paths and optional mid-arrows
-    const [edgePaths, edgeLabels] = React.useMemo(() => {
-      const edgePaths: React.ReactNode[] = [];
-      const edgeLabels: React.ReactNode[] = [];
-      const edgeCount = edges.adj_list.length;
-      const lineWidth = edges.line_width;
-      const midArrow = edges.mid_arrow;
+    // 0. Pulse highlight commands
+    const pulsedNodes = usePulseHighlight(nodes.onPulseHighlight);
+    const pulsedEdges = usePulseHighlight(edges.onPulseHighlight);
 
-      for (let i = 0; i < edgeCount; i++) {
-        let spline: BSpline | null = null;
-
-        if ((edges.mode === "auto" || edges.mode === "bspline") && edges.bspline?.[i]) {
-          spline = edges.bspline[i];
-        } else if ((edges.mode === "auto" || edges.mode === "curve") && edges.curve?.[i]) {
-          spline = BSpline.fromPolyline(edges.curve[i]);
-        } else if (edges.adj_list[i]) {
-          const [uIdx, vIdx] = edges.adj_list[i];
-          const p0 = nodes.pos[uIdx];
-          const p1 = nodes.pos[vIdx];
-          if (p0 && p1) spline = BSpline.fromPolyline([p0, p1]);
-        }
-
-        if (!spline || spline.length === 0) continue;
-
-        const strokeColor = edges.color.get(i);
-        const strokeHexColor = strokeColor.toHex();
-        const width = Array.isArray(lineWidth) ? (lineWidth[i] ?? 3.0) : lineWidth;
-        const arrowDir: ArrowDirection = Array.isArray(midArrow) ? (midArrow[i] ?? 0) : midArrow;
-        let arrow: BSplineRenderOptions["arrow"] | undefined = undefined;
-        if (arrowDir !== 0) {
-          arrow = {
-            relativePos: 0.5,
-            direction: arrowDir === 1 ? "forward" : "reverse",
-            size: 8 + width,
-            strokeWidth: width,
-          };
-        }
-
-        edgePaths.push(
-          ...spline.renderPaths({
-            keyPrefix: `e-${i}`,
-            stroke: strokeHexColor,
-            style: { strokeWidth: `calc(${width}px / var(--pixelSize))` },
-            arrow,
-          }),
-        );
-
-        const labelText = resolveLabelText(edges.label, i);
-        if (labelText !== null && labelText !== "") {
-          const u = spline.relativePosToT(0.5);
-          const mid = spline.evaluate(u);
-          const delta = spline.evaluateTangent(u).rot90().normalized().multiply(10);
-          if (mid) {
-            edgeLabels.push(
-              <text
-                key={`el-${i}`}
-                x={delta.x}
-                y={delta.y}
-                fill={strokeHexColor}
-                style={{
-                  transform: `translate(${mid.x}px, ${mid.y}px) scale(calc(1 / var(--pixelSize)))`,
-                  textAnchor: "middle",
-                  dominantBaseline: "middle",
-                  fontSize: "13px",
-                  fontFamily: "sans-serif",
-                  fontWeight: "bold",
-                  filter: strokeColor.isDark() ? "url(#neoscope-label-halo-light)" : "url(#neoscope-label-halo-dark)",
-                  pointerEvents: "none",
-                  userSelect: "none",
-                  textDecoration: "overline",
-                }}
-              >
-                {labelText}
-              </text>,
-            );
-          }
-        }
-      }
-      return [edgePaths, edgeLabels];
-    }, [
-      edges.mode,
-      edges.adj_list,
-      edges.curve,
-      edges.bspline,
-      edges.color,
-      edges.label,
-      edges.line_width,
-      edges.mid_arrow,
-      nodes.pos,
-    ]);
-
-    // 2. Pre-compute node symbols with unit area (size = 1), scaled in screen pixels via CSS
+    // 1. Pre-compute node symbols with unit area (size = 1), scaled in screen pixels via CSS
     const symbolPathCache = React.useMemo(() => {
       const cache = new Map<SymbolName, string>();
       const generator = d3.symbol().size(1);
-      for (const [name, symType] of Object.entries(D3_SYMBOL_MAP) as [SymbolName, d3.SymbolType][]) {
+      for (const [name, symType] of Object.entries(D3_SYMBOL_MAP) as [SymbolName, d3.SymbolType][])
         cache.set(name, generator.type(symType)() ?? "");
-      }
+
       return cache;
     }, []);
 
-    const [nodePaths, nodeLabels] = React.useMemo(() => {
-      const symbol = nodes.symbol;
+    // 2. Compute node attributes
+    const nodeData = React.useMemo<ComputedNode[]>(() => {
+      return nodes.pos.map((pos, i) => ({
+        pos: new Point(pos[0], pos[1]),
+        symbol: Array.isArray(nodes.symbol) ? (nodes.symbol[i] ?? "circle") : nodes.symbol,
+        size: Array.isArray(nodes.size) ? (nodes.size[i] ?? 10.0) : nodes.size,
+        lineWidth: nodes.line_width,
+        fillColor: nodes.color.get(i),
+        strokeColor: nodes.stroke_color.get(i),
+      }));
+    }, [nodes.pos, nodes.symbol, nodes.color, nodes.stroke_color, nodes.size, nodes.line_width]);
 
-      const nodePaths: React.ReactNode[] = [];
-      const nodeLabels: React.ReactNode[] = [];
+    // 3. Render nodes
+    const nodePaths = React.useMemo(() => {
+      return nodeData.map((n, i) => (
+        <path
+          key={`n-${i}`}
+          d={symbolPathCache.get(n.symbol) ?? symbolPathCache.get("circle")!}
+          fill={n.fillColor.toHex()}
+          stroke={n.strokeColor.toHex()}
+          style={{
+            // Place the node at (x, y) in scene space, then apply a constant screen-pixel size
+            transform: `translate(${n.pos.x}px, ${n.pos.y}px) scale(calc(${n.size} * var(--uiScale)))`,
+            // Compensate node scaling so nodes.line_width stays exact in screen pixels
+            strokeWidth: `calc(${n.lineWidth}px / ${n.size})`,
+          }}
+        />
+      ));
+    }, [nodeData, symbolPathCache]);
 
-      nodes.pos.forEach((pos, i) => {
-        const [y, x] = pos;
-        const symName = Array.isArray(symbol) ? (symbol[i] ?? "circle") : symbol;
-        const pathData = symbolPathCache.get(symName) ?? symbolPathCache.get("circle")!;
-        const nodeSize = Array.isArray(nodes.size) ? (nodes.size[i] ?? 10.0) : nodes.size;
-        const fillColor = nodes.color.get(i).toHex();
-        const strokeColor = nodes.stroke_color.get(i);
-        const strokeHexColor = strokeColor.toHex();
+    const nodeHighlighter = (i: number) => {
+      const n = nodeData[i];
+      if (!n) return null;
 
-        const offsetPx = Math.sqrt(nodeSize) + nodes.line_width + 2;
+      const haloSize = n.size + 10;
+      const pathData = symbolPathCache.get(n.symbol) ?? symbolPathCache.get("circle")!;
+      return (
+        <path
+          className="graph-node-halo"
+          d={pathData}
+          fill={n.fillColor.toHex()}
+          stroke={n.strokeColor.toHex()}
+          style={{
+            transform: `translate(${n.pos.x}px, ${n.pos.y}px) scale(calc(${haloSize}  * var(--uiScale)))`,
+            strokeWidth: `calc(${n.lineWidth + 3}px / ${haloSize})`,
+          }}
+        />
+      );
+    };
 
-        nodePaths.push(
-          <path
-            key={`n-${i}`}
-            d={pathData}
-            fill={fillColor}
-            stroke={strokeHexColor}
-            style={{
-              // Place the node at (x, y) in scene space, then apply a constant screen-pixel size
-              transform: `translate(${x}px, ${y}px) scale(calc(${nodeSize} / var(--pixelSize)))`,
-              // Compensate node scaling so nodes.line_width stays exact in screen pixels
-              strokeWidth: `calc(${nodes.line_width}px / ${nodeSize})`,
-            }}
-          />,
-        );
+    // 4. Render node labels
+    const nodeLabels = React.useMemo(() => {
+      if (!nodes.label) return [];
 
-        const labelText = resolveLabelText(nodes.label, i);
-        if (labelText !== null && labelText !== "") {
-          nodeLabels.push(
-            <text
-              key={`nl-${i}`}
-              x={offsetPx}
-              y={-offsetPx}
-              fill={strokeHexColor}
-              style={{
-                transform: `translate(${x}px, ${y}px) scale(calc(1 / var(--pixelSize)))`,
-                textAnchor: "start",
-                dominantBaseline: "alphabetic",
-                fontSize: "13px",
-                fontFamily: "sans-serif",
-                fontWeight: "bold",
-                filter: strokeColor.isDark() ? "url(#neoscope-label-halo-light)" : "url(#neoscope-label-halo-dark)",
-                pointerEvents: "none",
-                userSelect: "none",
-              }}
-            >
-              {labelText}
-            </text>,
-          );
-        }
+      return nodeData.flatMap((n, i) => {
+        const text = resolveLabelText(nodes.label, i);
+        if (!text) return [];
+
+        const o = Math.sqrt(n.size) + n.lineWidth;
+        const offset = new Point(-o, o);
+        return [renderLabel({ key: `nl-${i}`, text, pos: n.pos, offset, color: n.fillColor, variant: "node" })];
       });
+    }, [nodeData, nodes.label]);
 
-      return [nodePaths, nodeLabels];
-    }, [
-      nodes.pos,
-      nodes.symbol,
-      nodes.color,
-      nodes.stroke_color,
-      nodes.size,
-      nodes.line_width,
-      nodes.label,
-      symbolPathCache,
-    ]);
+    // 5. Compute edge attributes
+    let edgesMode = edges.mode;
+    if (edgesMode === "auto") edgesMode = (edges.bspline && "bspline") ?? (edges.curve && "curve") ?? "line";
+    const edgesSourceDep = { bspline: edges.bspline, curve: edges.curve, line: nodes.pos }[edgesMode];
+
+    const edgeData = React.useMemo<(ComputedEdge | null)[]>(() => {
+      return edges.adj_list.map((pair, i) => {
+        let curve: BSpline | null = null;
+        if (edgesMode === "bspline" && edges.bspline?.[i]) {
+          curve = edges.bspline[i];
+        } else if (edgesMode === "curve" && edges.curve?.[i]) {
+          curve = BSpline.fromPolyline(edges.curve[i]);
+        } else if (pair) {
+          const [uIdx, vIdx] = pair;
+          const p0 = nodes.pos[uIdx];
+          const p1 = nodes.pos[vIdx];
+          if (p0 && p1) curve = BSpline.fromPolyline([p0, p1]);
+        }
+        if (!curve || curve.length === 0) return null;
+
+        const lineWidth = Array.isArray(edges.line_width) ? (edges.line_width[i] ?? 3.0) : edges.line_width;
+        const dir: ArrowDirection = Array.isArray(edges.mid_arrow) ? (edges.mid_arrow[i] ?? 0) : edges.mid_arrow;
+
+        return { curve, color: edges.color.get(i), lineWidth, dir };
+      });
+    }, [edgesMode, edgesSourceDep, edges.color, edges.line_width, edges.mid_arrow, nodes.pos]);
+
+    // 6. Render edges
+    const edgePaths = React.useMemo(() => {
+      return edgeData.flatMap((e, i) => {
+        if (!e) return [];
+        let arrow: BSplineRenderOptions["arrow"] | undefined = undefined;
+        if (e.dir !== 0)
+          arrow = {
+            relativePos: 0.5,
+            direction: e.dir === 1 ? "forward" : "reverse",
+            size: 8 + e.lineWidth,
+            strokeWidth: e.lineWidth,
+          };
+
+        return [
+          e.curve.renderPaths({
+            keyPrefix: `e-${i}`,
+            stroke: e.color.toHex(),
+            style: { strokeWidth: `calc(${e.lineWidth}px  * var(--viewScale))` },
+            arrow,
+            className: "graph-edge",
+          }),
+        ];
+      });
+    }, [edgeData]);
+
+    const edgeHighlighter = (i: number) => {
+      const e = edgeData[i];
+      if (!e) return null;
+
+      return e.curve.renderPaths({
+        keyPrefix: `eh-${i}`,
+        className: "graph-edge-halo",
+        stroke: e.color.lighten(0.3).toHex(),
+        style: { strokeWidth: `calc(${e.lineWidth + 8}px  * var(--uiScale))` },
+        ignoreDashArrays: true,
+      });
+    };
+
+    // 7. Render edge labels
+    const edgeLabels = React.useMemo(() => {
+      if (!edges.label) return [];
+
+      return edgeData.flatMap((e, i) => {
+        if (!e) return [];
+        const text = resolveLabelText(edges.label, i);
+        if (!text) return [];
+
+        const u = e.curve.relativePosToT(0.5);
+        const mid = e.curve.evaluate(u);
+        if (!mid) return [];
+
+        const offset = e.curve.evaluateTangent(u).rot90().normalized().multiply(10);
+        return [renderLabel({ key: `el-${i}`, text, pos: mid, offset, color: e.color, variant: "edge" })];
+      });
+    }, [edgeData, edges.label]);
 
     return (
       <g className="graph-layer">
+        <Highlighter
+          className="graph-edge-highlights"
+          highlighted={edges.highlighted}
+          pulsing={pulsedEdges}
+          deps={[edgeData]}
+          createHighlight={edgeHighlighter}
+        />
         <g className="graph-edges">{edgePaths}</g>
+        <Highlighter
+          className="graph-node-highlights"
+          highlighted={nodes.highlighted}
+          pulsing={pulsedNodes}
+          deps={[nodeData, symbolPathCache]}
+          createHighlight={nodeHighlighter}
+        />
         <g className="graph-nodes">{nodePaths}</g>
         <g className="graph-edge-labels">{edgeLabels}</g>
         <g className="graph-node-labels">{nodeLabels}</g>
@@ -253,3 +280,218 @@ export const GraphLayer = memoLayer<typeof GraphSchema>(
     rerenderOnPixelSizeChange: () => false, // pixelSize is updated via CSS only
   },
 );
+
+interface GraphLabelSpec {
+  key: string;
+  text: string;
+  pos: Point;
+  offset: Point;
+  color: Color;
+  variant?: "node" | "edge";
+  className?: string;
+  extraStyle?: React.CSSProperties;
+}
+
+function renderLabel({
+  key,
+  text,
+  pos,
+  offset,
+  color,
+  variant,
+  className,
+  extraStyle,
+}: GraphLabelSpec): React.ReactNode {
+  const haloClass = color.isDark(0.2) ? "graph-label--on-light" : "graph-label--on-dark";
+  const classes = ["graph-label", haloClass, variant && `graph-label--${variant}`, className].filter(Boolean).join(" ");
+  const style = {
+    transform: `translate(${pos.x}px, ${pos.y}px) scale(var(--uiScale)) translate(${offset.x}px, ${offset.y}px)`,
+    ...extraStyle,
+  };
+
+  return (
+    <text key={key} className={classes} fill={color.toHex()} style={style}>
+      {text}
+    </text>
+  );
+}
+
+// ==========================================
+//   --- HIGHLIGHTER & PULSE HOOK ---
+// ==========================================
+function usePulseHighlight(registerCommand: CommandHook<(indices: number[], timeout?: number) => void>): Set<number> {
+  const [pulsedSet, setPulsedSet] = React.useState<Set<number>>(() => new Set());
+  const timersRef = React.useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
+
+  registerCommand((indices, timeout = 1.0) => {
+    if (!indices || indices.length === 0) return;
+
+    setPulsedSet((prev) => {
+      const next = new Set(prev);
+      indices.forEach((idx) => next.add(idx));
+      return next;
+    });
+
+    const durationMs = Math.max(50, timeout * 1000);
+    indices.forEach((idx) => {
+      const existing = timersRef.current.get(idx);
+      if (existing) clearTimeout(existing);
+      if (timeout <= 0) return;
+
+      const timer = setTimeout(() => {
+        timersRef.current.delete(idx);
+        setPulsedSet((prev) => {
+          if (!prev.has(idx)) return prev;
+          const next = new Set(prev);
+          next.delete(idx);
+          return next;
+        });
+      }, durationMs);
+      timersRef.current.set(idx, timer);
+    });
+  });
+
+  React.useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      timers.forEach((t) => clearTimeout(t));
+      timers.clear();
+    };
+  }, []);
+
+  return pulsedSet;
+}
+
+export interface HighlighterProps {
+  highlighted?: number[] | null;
+  pulsing?: Iterable<number> | null;
+  createHighlight: (id: number) => React.ReactNode;
+  deps: React.DependencyList;
+  className?: string;
+}
+
+export function Highlighter({ highlighted, pulsing, createHighlight, deps, className }: HighlighterProps) {
+  const permanentSet = React.useMemo(() => new Set(highlighted ?? []), [highlighted]);
+  const pulsingSet = React.useMemo(() => new Set(pulsing ?? []), [pulsing]);
+
+  // Cache per ID invalidated whenever `deps` change
+  const cacheRef = React.useRef<{ deps: React.DependencyList; map: Map<number, React.ReactNode> }>({
+    deps,
+    map: new Map(),
+  });
+  if (cacheRef.current.deps.length !== deps.length || deps.some((d, i) => !Object.is(d, cacheRef.current.deps[i]))) {
+    cacheRef.current = { deps, map: new Map() };
+  }
+
+  // Keep track of all IDs currently active or finishing their exit transition
+  const [trackedIds, setTrackedIds] = React.useState<Set<number>>(() => new Set([...permanentSet, ...pulsingSet]));
+
+  // Track which IDs have already painted at opacity: 0 so CSS transition triggers on mount
+  const [enteredIds, setEnteredIds] = React.useState<Set<number>>(() => new Set());
+
+  // Track IDs whose CSS pulse animation is currently running (stopped only at cycle end)
+  const [pulsingIds, setPulsingIds] = React.useState<Set<number>>(() => new Set(pulsingSet));
+
+  // Add newly activated IDs and start their pulse animation immediately during render
+  let ids = trackedIds;
+  let newPulsingIds = pulsingIds;
+  for (const id of permanentSet) {
+    if (!ids.has(id)) {
+      if (ids === trackedIds) ids = new Set(trackedIds);
+      ids.add(id);
+    }
+  }
+  for (const id of pulsingSet) {
+    if (!ids.has(id)) {
+      if (ids === trackedIds) ids = new Set(trackedIds);
+      ids.add(id);
+    }
+    if (!newPulsingIds.has(id)) {
+      if (newPulsingIds === pulsingIds) newPulsingIds = new Set(pulsingIds);
+      newPulsingIds.add(id);
+    }
+  }
+  if (ids !== trackedIds) setTrackedIds(ids);
+  if (newPulsingIds !== pulsingIds) setPulsingIds(newPulsingIds);
+
+  // Trigger fade-in on next animation frame for newly mounted IDs
+  React.useEffect(() => {
+    const missing = Array.from(ids).filter((id) => !enteredIds.has(id));
+    if (missing.length === 0) return;
+
+    const raf = requestAnimationFrame(() => {
+      setEnteredIds((prev) => {
+        const next = new Set(prev);
+        missing.forEach((id) => next.add(id));
+        return next;
+      });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [ids, enteredIds]);
+
+  const stopPulsing = React.useCallback((id: number) => {
+    setPulsingIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+  }, []);
+
+  const removeId = React.useCallback(
+    (id: number) => {
+      cacheRef.current.map.delete(id);
+      setTrackedIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      setEnteredIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      stopPulsing(id);
+    },
+    [stopPulsing],
+  );
+
+  if (ids.size === 0) return null;
+
+  return (
+    <g className={className}>
+      {Array.from(ids).map((id) => {
+        const isPulsingRequested = pulsingSet.has(id);
+        const isPulsing = newPulsingIds.has(id);
+        const isActive = isPulsingRequested || permanentSet.has(id);
+        const isVisible = isActive && enteredIds.has(id);
+
+        if (!cacheRef.current.map.has(id)) cacheRef.current.map.set(id, createHighlight(id));
+
+        const content = cacheRef.current.map.get(id);
+        if (!content) return null;
+
+        return (
+          <g
+            key={id}
+            className={`neoscope-halo-group${isVisible ? " is-visible" : ""}`}
+            onTransitionEnd={(e) => {
+              if (e.target === e.currentTarget && e.propertyName === "opacity" && !isActive) removeId(id);
+            }}
+          >
+            <g
+              className={`neoscope-halo-pulse${isPulsing ? " is-pulsing" : ""}`}
+              onAnimationIteration={() => {
+                if (!isPulsingRequested) stopPulsing(id);
+              }}
+            >
+              {content}
+            </g>
+          </g>
+        );
+      })}
+    </g>
+  );
+}

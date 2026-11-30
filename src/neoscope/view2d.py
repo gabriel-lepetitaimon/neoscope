@@ -2,11 +2,10 @@ from __future__ import annotations
 
 from typing import Literal
 
+from glakit.geometry import IntRect
 from pydantic import Field
 
-from glakit.geometry import IntRect
-
-from .base import BaseWidgetModel, event
+from .base import BaseWidgetModel, command, event
 from .layers2d.layer2d_base import Layer2D
 
 
@@ -38,6 +37,10 @@ class View2D(BaseWidgetModel, widget="View2D"):
             x (int): The x-coordinate of the click event.
             modifiers (list[Literal['alt', 'ctrl', 'shift', 'meta']]): The modifier keys pressed during the click event.
         """
+
+    @command("onShowRect")
+    def show_rect(self, rect: IntRect, animate: bool = True) -> None:
+        """Zoom the view to the specified scene rectangular region."""
 
     def add_layer(self, name: str, layer: Layer2D) -> None:
         """Add a layer to the image viewer.

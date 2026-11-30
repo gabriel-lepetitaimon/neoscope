@@ -99,12 +99,14 @@ export interface BSplineRenderOptions {
   keyPrefix?: string;
   stroke?: string;
   style?: React.CSSProperties;
+  className?: string;
   arrow?: {
     relativePos?: number;
     direction?: "forward" | "reverse";
     size?: number;
     strokeWidth?: number;
   };
+  ignoreDashArrays?: boolean;
 }
 
 export interface RenderOnCurveOptions {
@@ -163,7 +165,7 @@ export class BSpline {
           .split(/[\s,]+/)
           .map(Number)
           .filter((n) => !Number.isNaN(n));
-    return values.length > 0 ? values.map((v) => `calc(${v}px / var(--pixelSize))`).join(" ") : undefined;
+    return values.length > 0 ? values.map((v) => `calc(${v}px  * var(--uiScale))`).join(" ") : undefined;
   }
 
   /**
@@ -214,12 +216,22 @@ export class BSpline {
   }
 
   /** Render SVG <path> elements, merging consecutive segments that share the same dasharray. */
-  renderPaths({ keyPrefix = "bspline", stroke, style, arrow }: BSplineRenderOptions = {}): React.ReactNode[] {
+  renderPaths({
+    keyPrefix = "bspline",
+    stroke,
+    className,
+    style,
+    arrow,
+    ignoreDashArrays = false,
+  }: BSplineRenderOptions = {}): React.ReactNode[] {
     const elements: React.ReactNode[] = [];
 
-    this.dasharrays.forEach(([indices, dash], groupIdx) => {
+    const dashGroups = ignoreDashArrays ? [[this.segments.map((_, i) => i), undefined]] : this.dasharrays;
+
+    dashGroups.forEach(([indices, dash], groupIdx) => {
       const commands: string[] = [];
       let prevEnd: Point | null = null;
+      if (!indices) return;
 
       for (const idx of indices) {
         const seg = this.segments[idx];
@@ -236,6 +248,7 @@ export class BSpline {
             d: commands.join(" "),
             fill: "none",
             stroke,
+            className,
             style: {
               ...style,
               ...(dash !== undefined ? { strokeDasharray: dash } : {}),
@@ -248,7 +261,7 @@ export class BSpline {
     if (arrow) {
       const arrowEl = this.renderArrow(arrow.relativePos ?? 0.5, {
         direction: arrow.direction ?? "forward",
-        size: arrow.size ?? 10,
+        size: arrow.size ?? 7,
         strokeWidth: arrow.strokeWidth,
         key: `${keyPrefix}-arrow`,
         stroke,
@@ -327,7 +340,7 @@ export class BSpline {
     pos = 0.5,
     {
       orientation = "forward",
-      size = 10,
+      size = 7,
       strokeWidth,
       key = "on-curve",
       stroke,
@@ -350,7 +363,7 @@ export class BSpline {
 
     const computedStyle: React.CSSProperties = {
       ...style,
-      transform: `translate(${point.x}px, ${point.y}px)${rotationTransform} scale(calc(${size} / var(--pixelSize)))`,
+      transform: `translate(${point.x}px, ${point.y}px)${rotationTransform} scale(calc(${size}  * var(--uiScale)))`,
       ...(strokeWidth !== undefined ? { strokeWidth: `calc(${strokeWidth}px / ${size})` } : {}),
     };
 
@@ -366,7 +379,7 @@ export class BSpline {
     pos = 0.5,
     {
       direction = "forward",
-      size = 10,
+      size = 7,
       strokeWidth,
       key = "arrow",
       stroke,
