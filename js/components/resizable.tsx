@@ -10,55 +10,63 @@ interface HandleProps {
 
 export const ResizeHeightHandle = ({ defaultHeight, onHeightChange, minHeight, maxHeight, className }: HandleProps) => {
   const [height, setHeight] = useState<number>(defaultHeight);
-  const [isHighligted, setIsHighligted] = useState<boolean>(false);
-  const isResizingRef = useRef(false);
+  const [isHighlighted, setIsHighlighted] = useState<boolean>(false);
+  const dragStateRef = useRef<{ pointerId: number; startY: number; startHeight: number } | null>(null);
   const isHoveredRef = useRef(false);
-  const startResizing = (e: React.MouseEvent) => {
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
     e.preventDefault();
-    isResizingRef.current = true;
-
-    const startY = e.clientY;
-    const startHeight = height;
-
-    const onMouseUp = () => {
-      isResizingRef.current = false;
-      if (isHighligted && !isHoveredRef.current) setIsHighligted(false);
-      window.removeEventListener("mousemove", onMouseMove);
-      window.removeEventListener("mouseup", onMouseUp);
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startY: e.clientY,
+      startHeight: height,
     };
+    setIsHighlighted(true);
+  };
 
-    const onMouseMove = (moveEvent: MouseEvent) => {
-      if (!isResizingRef.current) return;
-      if (moveEvent.buttons === 0) {
-        // Si le bouton de la souris est relâché, arrêter le redimensionnement
-        onMouseUp();
-        return;
-      }
-      // En bas à gauche : descendre la souris augmente la hauteur
-      const deltaY = moveEvent.clientY - startY;
-      let newHeight = startHeight + deltaY;
-      if (minHeight !== undefined) newHeight = Math.max(newHeight, minHeight);
-      else newHeight = Math.max(newHeight, 10); // Valeur minimale par défaut
-      if (maxHeight !== undefined) newHeight = Math.min(newHeight, maxHeight);
-      setHeight(newHeight);
-      onHeightChange(newHeight);
-    };
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragStateRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
 
-    window.addEventListener("mousemove", onMouseMove);
-    window.addEventListener("mouseup", onMouseUp);
+    const deltaY = e.clientY - drag.startY;
+    let newHeight = drag.startHeight + deltaY;
+    newHeight = Math.max(newHeight, minHeight ?? 10);
+    if (maxHeight !== undefined) newHeight = Math.min(newHeight, maxHeight);
+
+    setHeight(newHeight);
+    onHeightChange(newHeight);
+  };
+
+  const endResizing = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragStateRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    dragStateRef.current = null;
+    if (!isHoveredRef.current) {
+      setIsHighlighted(false);
+    }
   };
 
   return (
     <div
       className={className}
-      onMouseDown={startResizing}
-      onMouseEnter={() => {
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={endResizing}
+      onPointerCancel={endResizing}
+      onLostPointerCapture={endResizing}
+      onPointerEnter={() => {
         isHoveredRef.current = true;
-        setIsHighligted(true);
+        setIsHighlighted(true);
       }}
-      onMouseLeave={() => {
+      onPointerLeave={() => {
         isHoveredRef.current = false;
-        if (!isResizingRef.current) setIsHighligted(false);
+        if (!dragStateRef.current) setIsHighlighted(false);
       }}
       style={{
         position: "absolute",
@@ -66,7 +74,8 @@ export const ResizeHeightHandle = ({ defaultHeight, onHeightChange, minHeight, m
         right: "4px",
         width: "12px",
         height: "12px",
-        cursor: "ns-resize", // Curseur vertical uniquement (nord-sud)
+        cursor: "ns-resize",
+        touchAction: "none",
         zIndex: 10,
         display: "flex",
         alignItems: "flex-end",
@@ -74,16 +83,17 @@ export const ResizeHeightHandle = ({ defaultHeight, onHeightChange, minHeight, m
       }}
       title="Drag to adjust height"
     >
-      {/* SVG d'une icône de redimensionnement à 3 lignes (Grip) */}
+      {/* SVG d'une icône de redimensionnement à 2 lignes (Grip) */}
       <svg
         width="100%"
         height="100%"
         viewBox="0 0 10 10"
         style={{
           overflow: "visible",
-          stroke: isHighligted ? "var(--neoscope-highlight-color)" : "var(--neoscope-dim-foreground-color)",
+          stroke: isHighlighted ? "var(--neoscope-highlight-color)" : "var(--neoscope-dim-foreground-color)",
           strokeWidth: 1.5,
           strokeLinecap: "round",
+          pointerEvents: "none",
         }}
       >
         <line x1="8" y1="2" x2="2" y2="8" />
