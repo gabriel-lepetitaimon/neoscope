@@ -3,7 +3,7 @@ import warnings
 import streamlit as st
 
 from neoscope import ImageViewer, neoscope_routes, render_streamlit
-from neoscope.base.streamlit import _HTTP_ENDPOINT_ENABLED
+from neoscope.base.streamlit import _is_http_enabled
 from neoscope.utils.image import checkerboard
 
 
@@ -12,7 +12,7 @@ def main() -> None:
     st.title("Test CachedResource : ImageViewer")
 
     # Indicateur visuel du mode actif (HTTP streaming vs Inline fallback)
-    if _HTTP_ENDPOINT_ENABLED:
+    if _is_http_enabled():
         st.success("Mode actif : **Streaming binaire HTTP (`st.App` + `neoscope_routes`)**")
     else:
         st.warning("Mode actif : **Fallback inline (`streamlit run` sans routes HTTP)**")
