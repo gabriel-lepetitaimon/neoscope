@@ -60,6 +60,7 @@ export const GraphSchema = {
   ...BaseLayer2DSchema,
   nodes: subModel(GraphNodesSchema),
   edges: subModel(GraphEdgesSchema),
+  only_highlight: field<boolean>(false),
 };
 
 function resolveLabelText(labelField: string[] | "index" | null, index: number): string | null {
@@ -89,7 +90,7 @@ interface ComputedEdge {
 
 export const GraphLayer = memoLayer<typeof GraphSchema>(
   ({ model }) => {
-    const { nodes, edges } = model;
+    const { nodes, edges, only_highlight } = model;
 
     // 0. Pulse highlight commands
     const pulsedNodes = usePulseHighlight(nodes.onPulseHighlight);
@@ -119,6 +120,7 @@ export const GraphLayer = memoLayer<typeof GraphSchema>(
 
     // 3. Render nodes
     const nodePaths = React.useMemo(() => {
+      if (only_highlight) return [];
       return nodeData.map((n, i) => (
         <path
           key={`n-${i}`}
@@ -133,7 +135,7 @@ export const GraphLayer = memoLayer<typeof GraphSchema>(
           }}
         />
       ));
-    }, [nodeData, symbolPathCache]);
+    }, [nodeData, symbolPathCache, only_highlight]);
 
     const nodeHighlighter = (i: number) => {
       const n = nodeData[i];
@@ -198,6 +200,7 @@ export const GraphLayer = memoLayer<typeof GraphSchema>(
 
     // 6. Render edges
     const edgePaths = React.useMemo(() => {
+      if (only_highlight) return [];
       return edgeData.flatMap((e, i) => {
         if (!e) return [];
         let arrow: BSplineRenderOptions["arrow"] | undefined = undefined;
@@ -219,7 +222,7 @@ export const GraphLayer = memoLayer<typeof GraphSchema>(
           }),
         ];
       });
-    }, [edgeData]);
+    }, [edgeData, only_highlight]);
 
     const edgeHighlighter = (i: number) => {
       const e = edgeData[i];

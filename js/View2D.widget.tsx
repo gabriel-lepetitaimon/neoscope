@@ -28,7 +28,7 @@ export const View2DSchema = {
   topRuler: field(true),
   cursorGroup: field<string | number | null>(null),
   transformGroup: field<string | number | null>(null),
-  onClick: event<(y: number, x: number, modifiers: Set<ModifierKey>) => void>(),
+  click: event<(y: number, x: number, modifiers: Set<ModifierKey>) => void>(),
   resetView: command<() => void>(),
   onShowRect: command<(rect: RectLike, animate?: boolean) => void>(),
 } satisfies ModelSchema;
@@ -40,7 +40,7 @@ const [createView2DStore, view2DStore] = createNeoscopeStore(View2DSchema);
  *************************************************************************/
 export const View2D: ViewerWidgetComponent<typeof View2DSchema> = ({ store }) => {
   // === UNPACK STATE ===
-  const { onClick, resetView, onShowRect, leftRuler, topRuler, cursorGroup, transformGroup } = store.use();
+  const { click, resetView, onShowRect, leftRuler, topRuler, cursorGroup, transformGroup } = store.use();
 
   const fallbackCursorId = React.useId();
   const activeCursorGroup = cursorGroup ?? fallbackCursorId;
@@ -64,7 +64,7 @@ export const View2D: ViewerWidgetComponent<typeof View2DSchema> = ({ store }) =>
   const [zoomState, zoomController, ref] = useZoomTransform(domain, 50, undefined, transformGroup);
   useSceneMouseEventListener(
     zoomController,
-    { onClick: (ev) => onClick(ev.cursor.y, ev.cursor.x, ev.modifiers) },
+    { onClick: (ev) => click(ev.cursor.y, ev.cursor.x, ev.modifiers) },
     useCursorStore.getState(activeCursorGroup).setCursorPos,
   );
   resetView(() => zoomController.setZoom(0));

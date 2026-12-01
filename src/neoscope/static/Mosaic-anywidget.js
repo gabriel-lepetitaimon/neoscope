@@ -19521,7 +19521,8 @@ const GraphEdgesSchema = {
 const GraphSchema = {
   ...BaseLayer2DSchema,
   nodes: subModel(GraphNodesSchema),
-  edges: subModel(GraphEdgesSchema)
+  edges: subModel(GraphEdgesSchema),
+  only_highlight: field(false)
 };
 function resolveLabelText(labelField, index) {
   if (!labelField) return null;
@@ -19530,7 +19531,7 @@ function resolveLabelText(labelField, index) {
 }
 const GraphLayer = memoLayer(
   ({ model }) => {
-    const { nodes, edges } = model;
+    const { nodes, edges, only_highlight } = model;
     const pulsedNodes = usePulseHighlight(nodes.onPulseHighlight);
     const pulsedEdges = usePulseHighlight(edges.onPulseHighlight);
     const symbolPathCache = reactExports.useMemo(() => {
@@ -19551,6 +19552,7 @@ const GraphLayer = memoLayer(
       }));
     }, [nodes.pos, nodes.symbol, nodes.color, nodes.stroke_color, nodes.size, nodes.line_width]);
     const nodePaths = reactExports.useMemo(() => {
+      if (only_highlight) return [];
       return nodeData.map((n, i) => /* @__PURE__ */ jsxRuntimeExports.jsx(
         "path",
         {
@@ -19566,7 +19568,7 @@ const GraphLayer = memoLayer(
         },
         `n-${i}`
       ));
-    }, [nodeData, symbolPathCache]);
+    }, [nodeData, symbolPathCache, only_highlight]);
     const nodeHighlighter = (i) => {
       const n = nodeData[i];
       if (!n) return null;
@@ -19619,6 +19621,7 @@ const GraphLayer = memoLayer(
       });
     }, [edgesMode, edgesSourceDep, edges.color, edges.line_width, edges.mid_arrow, nodes.pos]);
     const edgePaths = reactExports.useMemo(() => {
+      if (only_highlight) return [];
       return edgeData.flatMap((e, i) => {
         if (!e) return [];
         let arrow = void 0;
@@ -19639,7 +19642,7 @@ const GraphLayer = memoLayer(
           })
         ];
       });
-    }, [edgeData]);
+    }, [edgeData, only_highlight]);
     const edgeHighlighter = (i) => {
       const e = edgeData[i];
       if (!e) return null;
@@ -20557,12 +20560,12 @@ const View2DSchema = {
   topRuler: field(true),
   cursorGroup: field(null),
   transformGroup: field(null),
-  onClick: event(),
+  click: event(),
   resetView: command(),
   onShowRect: command()
 };
 const View2D = ({ store }) => {
-  const { onClick, resetView, onShowRect, leftRuler, topRuler, cursorGroup, transformGroup } = store.use();
+  const { click, resetView, onShowRect, leftRuler, topRuler, cursorGroup, transformGroup } = store.use();
   const fallbackCursorId = reactExports.useId();
   const activeCursorGroup = cursorGroup ?? fallbackCursorId;
   const domain = store.use(
@@ -20581,7 +20584,7 @@ const View2D = ({ store }) => {
   const [zoomState, zoomController, ref] = useZoomTransform(domain, 50, void 0, transformGroup);
   useSceneMouseEventListener(
     zoomController,
-    { onClick: (ev) => onClick(ev.cursor.y, ev.cursor.x, ev.modifiers) },
+    { onClick: (ev) => click(ev.cursor.y, ev.cursor.x, ev.modifiers) },
     useCursorStore.getState(activeCursorGroup).setCursorPos
   );
   resetView(() => zoomController.setZoom(0));

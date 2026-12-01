@@ -7,10 +7,9 @@ from pathlib import Path
 from typing import Annotated, Literal, TypeAlias, overload
 
 import numpy as np
+from glakit.color import RGB, ColorLike
 from pydantic import BeforeValidator, PlainSerializer, PlainValidator, WithJsonSchema
 from pydantic_core import PydanticSerializationError, core_schema
-
-from glakit.color import RGB, ColorLike
 
 
 def load_image_from_url(url: str | Path):

@@ -157,6 +157,8 @@ class GraphLayer(BaseLayer2D, layer_type="Graph"):
     nodes: GraphNodes
     edges: GraphEdges
 
+    only_highlight: bool = False
+
     Nodes: ClassVar[type[GraphNodes]] = GraphNodes
     Edges: ClassVar[type[GraphEdges]] = GraphEdges
 

@@ -2,11 +2,10 @@ from __future__ import annotations
 
 from typing import Literal
 
+from glakit.geometry import IntRect
 from pydantic import Field
 
-from glakit.geometry import IntRect
-
-from .base import ViewerWidget, command, event
+from .base import ViewerWidget, command, event_subscribe
 from .layers2d.layer2d_base import Layer2D
 
 
@@ -34,7 +33,7 @@ class View2D(ViewerWidget, widget="View2D"):
     cursorGroup: str | int | None = None
     """ The cursor group for the view. This allows multiple widgets to share the same cursor state. If not set, the view will have its own independent cursor state. """
 
-    @event("click")
+    @event_subscribe("click")
     def on_click(self, y: int, x: int, modifiers: list[Literal["alt", "ctrl", "shift", "meta"]]) -> None:
         """Event handler for click events on the image.
 

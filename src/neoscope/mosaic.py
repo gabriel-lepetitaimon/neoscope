@@ -38,3 +38,11 @@ class Mosaic(ViewerWidget, widget="Mosaic"):
     def __delitem__(self, key: str | tuple[int, int]) -> None:
         k = f"{key[0]},{key[1]}" if isinstance(key, tuple) else key
         del self.widgets[k]
+
+    def sync(self, view: bool = True, cursor: bool = True) -> None:
+        """Sync all child widgets."""
+        for widget in self.widgets.values():
+            if hasattr(widget, "transformGroup"):
+                widget.transformGroup = "MosaicTransformGroup" if view else None
+            if hasattr(widget, "cursorGroup"):
+                widget.cursorGroup = "MosaicCursorGroup" if cursor else None
