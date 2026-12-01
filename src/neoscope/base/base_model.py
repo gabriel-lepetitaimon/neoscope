@@ -441,9 +441,10 @@ class BaseModel(pydantic.BaseModel):
             raise AttributeError(f"'{type(self).__name__}' has no field '{field_name}'")
 
         cached_ann = to_cached_annotation(field_info)
-        if cached_ann is None or not hasattr(cached_ann, "_preload"):
+        if cached_ann is None:
             raise TypeError(f"Field '{field_name}' is not annotated with CachedResource")
 
+        # Extract the inner type argument T from CachedResource[T]
         args = get_args(field_info.annotation)
         source_type = args[0] if args else field_info.annotation
 
@@ -508,7 +509,7 @@ def _extract_model_dict_value_type(annotation: Any) -> Any | None:
 
 
 def _format_validation_error(exc: pydantic.ValidationError, full_path: str) -> pydantic.ValidationError:
-    """Re-crée une ValidationError en préfixant chaque erreur par le chemin complet dans l'arbre neoscope."""
+    """Re-create a ValidationError prefixing each error with the full path in the neoscope tree."""
     line_errors: list[pydantic_core.InitErrorDetails] = []
     prefix = f"[{full_path}] " if full_path else ""
     for err in exc.errors():

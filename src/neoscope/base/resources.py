@@ -209,10 +209,10 @@ class _CachedResourceMarker:
     def preload_for_type(self, source_type: Any, raw_val: Any, owner: Any) -> _CachedValue | None:
         preload_fn = self._preload_fns.get(source_type)
         if preload_fn is None:
-            # Fallback if source_type is a TypeAliasType:
-            # check the underlying value type for a registered preload function
+            # Unwrap PEP 695 TypeAliasType on both the queried type and registered keys
+            unwrapped_query = getattr(source_type, "__value__", source_type)
             preload_fn = next(
-                (fn for tp, fn in self._preload_fns.items() if getattr(tp, "__value__", tp) == source_type),
+                (fn for tp, fn in self._preload_fns.items() if getattr(tp, "__value__", tp) == unwrapped_query),
                 None,
             )
         if preload_fn is None:
