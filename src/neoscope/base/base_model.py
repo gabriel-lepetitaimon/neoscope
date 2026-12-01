@@ -444,7 +444,10 @@ class BaseModel(pydantic.BaseModel):
         if cached_ann is None or not hasattr(cached_ann, "_preload"):
             raise TypeError(f"Field '{field_name}' is not annotated with CachedResource")
 
-        cached_val: _CachedValue | None = cached_ann._preload(obj, owner=self)
+        args = get_args(field_info.annotation)
+        source_type = args[0] if args else field_info.annotation
+
+        cached_val: _CachedValue | None = cached_ann.preload_for_type(source_type, obj, owner=self)
         if cached_val is None:
             return None
 

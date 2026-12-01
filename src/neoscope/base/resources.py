@@ -146,6 +146,10 @@ class _CachedValue:
 class _CachedResourceMarker:
     """Pydantic v2 metadata hook wrapping any type T into a ResourceManager-backed field."""
 
+    def __init__(self) -> None:
+        # Map source_type -> preload_fn to support shared instances via PEP 695 TypeAliasType
+        self._preload_fns: dict[Any, Callable[[Any, Any], _CachedValue | None]] = {}
+
     def __get_pydantic_core_schema__(self, source_type: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
         inner_schema = handler(source_type)
         inner_adapter: pydantic.TypeAdapter[Any] | None = None
@@ -153,7 +157,6 @@ class _CachedResourceMarker:
         def _get_adapter() -> pydantic.TypeAdapter[Any]:
             nonlocal inner_adapter
             if inner_adapter is None:
-                # Built lazily after model construction so all TypeAliasType definitions are resolved
                 inner_adapter = pydantic.TypeAdapter(source_type)
             return inner_adapter
 
@@ -184,7 +187,7 @@ class _CachedResourceMarker:
             handle = ResourceManager.get().preload(typed_val, owner, _to_bytes)
             return _CachedValue(typed_val, handle)
 
-        self._preload = _preload
+        self._preload_fns[source_type] = _preload
 
         def _serialize(wrapper: _CachedValue | None, info: core_schema.SerializationInfo) -> Any:
             if wrapper is None:
@@ -202,6 +205,19 @@ class _CachedResourceMarker:
                 when_used="json",
             ),
         )
+
+    def preload_for_type(self, source_type: Any, raw_val: Any, owner: Any) -> _CachedValue | None:
+        preload_fn = self._preload_fns.get(source_type)
+        if preload_fn is None:
+            # Fallback if source_type is a TypeAliasType:
+            # check the underlying value type for a registered preload function
+            preload_fn = next(
+                (fn for tp, fn in self._preload_fns.items() if getattr(tp, "__value__", tp) == source_type),
+                None,
+            )
+        if preload_fn is None:
+            raise TypeError(f"No preload handler registered for type {source_type!r}")
+        return preload_fn(raw_val, owner)
 
 
 type CachedResource[T] = Annotated[T, _CachedResourceMarker()]
