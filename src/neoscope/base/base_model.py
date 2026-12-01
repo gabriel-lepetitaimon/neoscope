@@ -394,7 +394,14 @@ class BaseModel(pydantic.BaseModel):
 
             new_value = getattr(self, name)
 
-            self._preloaded_handles.pop(name, None)
+            # Remove the handle matching the newly assigned value (it is now held by _CachedValue),
+            # while keeping other preloaded handles alive until consumed or evicted.
+            if isinstance(self.__dict__.get(name), _CachedValue):
+                assigned_key = self.__dict__[name].key
+                handles = self._preloaded_handles.get(name)
+                if handles:
+                    self._preloaded_handles[name] = [h for h in handles if h.key != assigned_key]
+
             self._bind_child(name, new_value, recursive=True)
             if old_value is not new_value:
                 self._notify_change(name, new_value)
