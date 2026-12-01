@@ -29,11 +29,19 @@ class BaseWidgetModel(BaseModel):
         if widget is not None and not hasattr(cls, _WIDGET_KEY):
             setattr(cls, _WIDGET_KEY, widget)
 
+    _change_watchers: list[tuple[ChangeWatcherOptions, Callable[[str, Any], None]]]
+    _command_watchers: list[Callable[[str, list[Any]], None]]
+    _pending_commands: list[dict[str, Any]]
+    _silence_change_notifications: ContextFlag
+
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self._change_watchers: list[tuple[ChangeWatcherOptions, Callable[[str, Any], None]]] = []
-        self._command_watchers: list[Callable[[str, list[Any]], None]] = []
-        self._pending_commands: list[dict[str, Any]] = []
+
+    def _init_private_state(self) -> None:
+        super()._init_private_state()
+        self._change_watchers = []
+        self._command_watchers = []
+        self._pending_commands = []
         self._silence_change_notifications = ContextFlag()
 
     @classmethod
@@ -151,7 +159,7 @@ def validate_viewer_widget(value: Any, handler: Any) -> ViewerWidget:
         if type(value) is not target_cls:
             # ... re-instantiate properly with the new class without copying the large arrays
             data = {field: getattr(value, field) for field in type(value).model_fields}
-            return target_cls.model_construct(**data)
+            return target_cls.reconstruct_from(**data)
 
     # 1. For dictionaries, we check for the 'widget_type' key and delegate validation to the appropriate subclass
     if isinstance(value, dict):

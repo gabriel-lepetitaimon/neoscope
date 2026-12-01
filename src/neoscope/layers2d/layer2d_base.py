@@ -61,7 +61,7 @@ def validate_layer(value: Any, handler: Any) -> BaseLayer2D:
         if type(value) is not target_cls:
             # ... re-instantiate properly with the new class without copying the large arrays
             data = {field: getattr(value, field) for field in type(value).model_fields}
-            return target_cls.model_construct(**data)
+            return target_cls.reconstruct_from(**data)
 
     # 1. For dictionaries, we check for the 'layer_type' key and delegate validation to the appropriate subclass
     if isinstance(value, dict):

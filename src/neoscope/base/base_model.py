@@ -208,14 +208,34 @@ class BaseModel(pydantic.BaseModel):
 
         cls._dependent_fields = dependent_fields
 
+    _parent_ref: weakref.ref[BaseModel] | None
+    _name: str
+    _preloaded_handles: dict[str, list[ResourceHandle]]
+    _event_listeners: dict[str, list[Callable[..., Any]]]
+
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self._parent_ref: weakref.ref[BaseModel] | None = None
-        self._name: str = ""
-        self._preloaded_handles: dict[str, list[ResourceHandle]] = {}
-        self._event_listeners: dict[str, list[Callable[..., Any]]] = {}
-        for field_name in type(self).model_fields:
-            self._bind_child(field_name, getattr(self, field_name), recursive=True)
+        self._init_private_state()
+        self._rebind_self(recursive=False)  # Bind all children to this model
+
+    def _init_private_state(self) -> None:
+        """Initialize private runtime attributes bypassed by `model_construct()`."""
+        self._parent_ref = None
+        self._name = ""
+        self._preloaded_handles = {}
+        self._event_listeners = {}
+
+    @classmethod
+    def reconstruct_from(cls, old_instance: Any) -> Self:
+        """Rebuild an instance of `cls` from an existing object (e.g. after module hot-reload)
+        without re-validating heavy fields, while initializing all internal reactive state.
+        """
+        raw_dict = object.__getattribute__(old_instance, "__dict__")
+        data = {field: raw_dict[field] for field in type(old_instance).model_fields if field in raw_dict}
+        rebuilt = cls.model_construct(**data)
+        rebuilt._init_private_state()
+        rebuilt._rebind_self(recursive=True)
+        return rebuilt
 
     def _set_parent(self, parent: BaseModel, name: str) -> None:
         self._parent_ref = weakref.ref(parent)
