@@ -50,9 +50,18 @@ class BaseLayer2D(BaseModel):
 
 def validate_layer(value: Any, handler: Any) -> BaseLayer2D:
     """Validate that the provided value is a valid BaseLayer2D instance or a dictionary that can be deserialized into one."""
-    # 0. If it's already a BaseLayer2D instance (or subclass), return it directly
+    # 0a. If it's already a BaseLayer2D instance (or subclass), return it directly
     if isinstance(value, BaseLayer2D) and type(value) is not BaseLayer2D:
         return value
+
+    # 0b. If neoscope have been reloaded and value uses a previous version of BaseLayer2D ...
+    layer_type = getattr(value, "layer_type", None)
+    if isinstance(layer_type, str) and layer_type in BaseLayer2D._layer_types_registry:
+        target_cls = BaseLayer2D._layer_types_registry[layer_type]
+        if type(value) is not target_cls:
+            # ... re-instantiate properly with the new class without copying the large arrays
+            data = {field: getattr(value, field) for field in type(value).model_fields}
+            return target_cls.model_construct(**data)
 
     # 1. For dictionaries, we check for the 'layer_type' key and delegate validation to the appropriate subclass
     if isinstance(value, dict):

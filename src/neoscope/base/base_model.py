@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from typing import Annotated, Any, Concatenate, Self, Union, get_args, get_origin, get_type_hints
 
 import pydantic
+import pydantic_core
 
 from .resources import ResourceHandle, _CachedValue, to_cached_annotation
 
@@ -229,6 +230,16 @@ class BaseModel(pydantic.BaseModel):
         parent = self._parent_ref() if self._parent_ref is not None else None
         return parent.root_parent() if parent is not None else self
 
+    def _get_full_path(self, field_name: str | None = None) -> str:
+        self_path = self._name
+        if self._parent_ref is not None and (parent := self._parent_ref()) is not None:
+            p_path = parent._get_full_path()
+            if p_path:
+                self_path = f"{p_path}.{self._name}"
+        if field_name:
+            self_path = f"{self_path}.{field_name}" if self_path else field_name
+        return self_path
+
     def __getattribute__(self, name: str) -> Any:
         val = super().__getattribute__(name)
         if isinstance(val, _CachedValue):
@@ -356,7 +367,11 @@ class BaseModel(pydantic.BaseModel):
     def __setattr__(self, name: str, value: Any) -> None:
         if name in type(self).model_fields:
             old_value = getattr(self, name, None)
-            super().__setattr__(name, value)
+            try:
+                super().__setattr__(name, value)
+            except pydantic.ValidationError as exc:
+                raise _format_validation_error(exc, self._get_full_path(name)) from exc
+
             new_value = getattr(self, name)
 
             self._preloaded_handles.pop(name, None)
@@ -489,6 +504,26 @@ def _extract_model_dict_value_type(annotation: Any) -> Any | None:
     return None
 
 
+def _format_validation_error(exc: pydantic.ValidationError, full_path: str) -> pydantic.ValidationError:
+    """Re-crée une ValidationError en préfixant chaque erreur par le chemin complet dans l'arbre neoscope."""
+    line_errors: list[pydantic_core.InitErrorDetails] = []
+    prefix = f"[{full_path}] " if full_path else ""
+    for err in exc.errors():
+        loc = (full_path, *err["loc"]) if full_path else err["loc"]
+        line_errors.append(
+            {
+                "type": pydantic_core.PydanticCustomError(
+                    err["type"],
+                    "{prefix}{message}",
+                    {"prefix": prefix, "message": err["msg"]},
+                ),
+                "loc": loc,
+                "input": err["input"],
+            }
+        )
+    return pydantic.ValidationError.from_exception_data(title=exc.title, line_errors=line_errors)
+
+
 class _WatchedDict(dict):
     """Observable dictionary assigning full dotted paths (`field_name.key`) to child BaseModels."""
 
@@ -508,7 +543,15 @@ class _WatchedDict(dict):
 
     def _validate_and_bind(self, key: str, value: Any) -> Any:
         if self._value_adapter is not None:
-            value = self._value_adapter.validate_python(value)
+            try:
+                value = self._value_adapter.validate_python(value)
+            except pydantic.ValidationError as exc:
+                parent = self._parent_ref()
+                if parent is not None:
+                    full_path = f"{parent._get_full_path(self._field_name)}.{key}"
+                else:
+                    full_path = f"{self._field_name}.{key}"
+                raise _format_validation_error(exc, full_path) from exc
         if isinstance(value, BaseModel) and (parent := self._parent_ref()) is not None:
             parent._bind_child(f"{self._field_name}.{key}", value, recursive=True)
         return value

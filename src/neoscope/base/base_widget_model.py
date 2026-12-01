@@ -143,6 +143,17 @@ class ViewerWidget(BaseWidgetModel):
 def validate_viewer_widget(value: Any, handler: Any) -> ViewerWidget:
     if isinstance(value, ViewerWidget) and type(value) is not ViewerWidget:
         return value
+
+    # 0b. If neoscope have been reloaded and value uses a previous version of BaseLayer2D ...
+    widget_type = getattr(value, "widget_type", None)
+    if isinstance(widget_type, str) and widget_type in ViewerWidget._widget_types_registry:
+        target_cls = ViewerWidget._widget_types_registry[widget_type]
+        if type(value) is not target_cls:
+            # ... re-instantiate properly with the new class without copying the large arrays
+            data = {field: getattr(value, field) for field in type(value).model_fields}
+            return target_cls.model_construct(**data)
+
+    # 1. For dictionaries, we check for the 'widget_type' key and delegate validation to the appropriate subclass
     if isinstance(value, dict):
         widget_type = value.get("widget_type")
         target_cls = ViewerWidget._widget_types_registry.get(widget_type) if isinstance(widget_type, str) else None
@@ -152,6 +163,8 @@ def validate_viewer_widget(value: Any, handler: Any) -> ViewerWidget:
                 f"Available types: {list(ViewerWidget._widget_types_registry.keys())}"
             )
         return target_cls.model_validate(value)
+
+    # 2. Otherwise we delegate to the default handler, which will raise an error if the value is not valid
     return handler(value)
 
 
