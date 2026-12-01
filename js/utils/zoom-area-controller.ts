@@ -1,27 +1,78 @@
-import { useCallback, useLayoutEffect, useReducer, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef } from "react";
 import { Animation, Animator, EasingFunction } from "./animator";
-import { ORIGIN, Point, Rect, Transform, isSameTransform } from "./geometry";
+import { ORIGIN, Point, Rect, Transform, asPoint, isSameTransform } from "./geometry";
+import { createInstanciatedStore } from "./zustand";
+
+type SyncedTransformStore = {
+  transform: Transform | null;
+  sourceId: symbol | null;
+  setSyncedTransform: (transform: Transform, sourceId: symbol) => void;
+};
+
+export const useSyncedTransformStore = createInstanciatedStore<SyncedTransformStore>("Viewer2D.transform", (set) => ({
+  transform: null,
+  sourceId: null,
+  setSyncedTransform: (transform, sourceId) => set({ transform, sourceId }),
+}));
 
 export function useZoomTransform(
   sceneDomain: Rect,
   maxScale: number,
   sceneOuterRect?: Rect,
+  syncGroup?: string | number | null,
 ): [ZoomAreaState, ZoomAreaController, (node: HTMLElement | null) => void] {
-  // === INITIALIZE STATE AND CONTROLLER ===
-  // Trigger to manually redraw the area
   const [, redraw] = useReducer((c) => c + 1, 0);
-  // Internal controller and state (as ref to manually control when re-render should occur)
+  const instanceSymbolRef = useRef<symbol>(Symbol("zoom-view"));
+
+  const syncGroupRef = useRef(syncGroup);
+  syncGroupRef.current = syncGroup;
+
   const controllerRef = useRef<ZoomAreaController | null>(null);
   if (controllerRef.current === null) {
-    // Initialize the controller only once
     controllerRef.current = new ZoomAreaController(
       new ZoomAreaState(new ZoomAreaCalculator(sceneDomain, maxScale, sceneOuterRect)),
-      redraw,
+      () => {
+        redraw();
+        const currentGroup = syncGroupRef.current;
+        if (currentGroup != null && controllerRef.current) {
+          const ctrl = controllerRef.current;
+          const relT = ctrl.state.zoomArea.relativeTransform(ctrl.state.transform);
+          useSyncedTransformStore.getState(currentGroup).setSyncedTransform(relT, instanceSymbolRef.current);
+        }
+      },
     );
   }
   const controller = controllerRef.current;
 
-  // === SETUP AREA  ===
+  // Initial synchronisation + subscription upon syncGroup change
+  useEffect(() => {
+    if (syncGroup == null) return;
+
+    const applyIncoming = (t: Transform) => {
+      const incoming: Transform = { ...t, center: asPoint(t.center) };
+      const constrained = controller.state.zoomArea.constraintTransform(incoming);
+      if (controller.state.setTransform(constrained)) redraw();
+    };
+
+    // Subscribe to the shared transform store for the given syncGroup
+    const syncTransformStore = useSyncedTransformStore.getStore(syncGroup);
+    const currentShared = syncTransformStore.getState();
+
+    // 1. Initial synchronisation upon syncGroup change
+    if (currentShared.transform && currentShared.sourceId !== instanceSymbolRef.current) {
+      applyIncoming(currentShared.transform);
+    } else if (!currentShared.transform) {
+      const relT = controller.state.zoomArea.relativeTransform(controller.state.transform);
+      currentShared.setSyncedTransform(relT, instanceSymbolRef.current);
+    }
+
+    // 2. Listen for subsequent updates from other views in the group
+    return syncTransformStore.subscribe((state) => {
+      if (!state.transform || state.sourceId === instanceSymbolRef.current) return;
+      applyIncoming(state.transform);
+    });
+  }, [syncGroup, controller]);
+
   controller.setAreaProperties(sceneDomain, maxScale, sceneOuterRect, false);
   const areaRefCallback = useCallback(
     (node: HTMLElement | null) => {
@@ -30,22 +81,16 @@ export function useZoomTransform(
     [controller],
   );
 
-  // Setup ResizeObserver to update the clientRect of the zoom area when the area size changes
   useLayoutEffect(() => {
     if (!controller.areaNode) return;
 
     const updateRect = () => controller.updateClientRect();
-
-    // 1. Observe les changements de taille de l'élément lui-même
     const resizeObserver = new ResizeObserver(updateRect);
     resizeObserver.observe(controller.areaNode);
 
-    // 2. Observe le défilement (scroll) global
-    // Le paramètre { capture: true } permet de détecter le scroll même dans les conteneurs parents
     window.addEventListener("scroll", updateRect, { capture: true, passive: true });
     window.addEventListener("resize", updateRect);
 
-    // Nettoyage des écouteurs à la destruction du composant
     return () => {
       resizeObserver.disconnect();
       window.removeEventListener("scroll", updateRect, { capture: true });

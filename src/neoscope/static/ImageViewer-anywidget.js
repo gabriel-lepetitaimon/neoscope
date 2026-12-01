@@ -15668,29 +15668,6 @@ const ResizeHeightHandle = ({ defaultHeight, onHeightChange, minHeight, maxHeigh
     }
   );
 };
-function useCache(cacheKey) {
-  const ctx = React.useContext(NeoscopeStoreContext);
-  const key = cacheKey.hasInlineValue ? "" : cacheKey.key;
-  const tracker = React.useContext(ResourceLoadingContext);
-  React.useEffect(() => {
-    if (!key) return;
-    resourceCache.retain(key);
-    resourceCache.fetch(cacheKey, ctx?.transport.fetchResource, tracker);
-    return () => resourceCache.release(key);
-  }, [key, cacheKey, ctx?.transport.fetchResource]);
-  React.useSyncExternalStore(
-    React.useCallback((onStoreChange) => resourceCache.subscribe(key, onStoreChange), [key]),
-    () => {
-      const s = resourceCache.getSnapshot(key);
-      return s.status === "ready" ? s.data : s.progress;
-    }
-  );
-  if (cacheKey.hasInlineValue) return [cacheKey.inlineValue, 1];
-  const entry = resourceCache.getSnapshot(key);
-  if (entry.status === "ready") return [entry.data, 1];
-  const defaultVal = typeof cacheKey.schema.default === "function" ? cacheKey.schema.default() : cacheKey.schema.default;
-  return [defaultVal, entry.progress];
-}
 function createNeoscopeRenderer(render, createStore2, opts) {
   const renderWithStore = (store, transport = {}) => /* @__PURE__ */ jsxRuntimeExports.jsx(NeoscopeWidgetContainer, { store, transport, opts, children: render() });
   return {
@@ -15720,6 +15697,32 @@ function NeoscopeWidgetContainer({ store, transport, opts, children }) {
     children,
     resizeHandle
   ] }) }) });
+}
+const ViewerWidgetSchema = {
+  widget_type: field("")
+};
+function useCache(cacheKey) {
+  const ctx = React.useContext(NeoscopeStoreContext);
+  const key = cacheKey.hasInlineValue ? "" : cacheKey.key;
+  const tracker = React.useContext(ResourceLoadingContext);
+  React.useEffect(() => {
+    if (!key) return;
+    resourceCache.retain(key);
+    resourceCache.fetch(cacheKey, ctx?.transport.fetchResource, tracker);
+    return () => resourceCache.release(key);
+  }, [key, cacheKey, ctx?.transport.fetchResource]);
+  React.useSyncExternalStore(
+    React.useCallback((onStoreChange) => resourceCache.subscribe(key, onStoreChange), [key]),
+    () => {
+      const s = resourceCache.getSnapshot(key);
+      return s.status === "ready" ? s.data : s.progress;
+    }
+  );
+  if (cacheKey.hasInlineValue) return [cacheKey.inlineValue, 1];
+  const entry = resourceCache.getSnapshot(key);
+  if (entry.status === "ready") return [entry.data, 1];
+  const defaultVal = typeof cacheKey.schema.default === "function" ? cacheKey.schema.default() : cacheKey.schema.default;
+  return [defaultVal, entry.progress];
 }
 const ResourceLoadingContext = React.createContext(null);
 function ResourceLoadingProvider({
@@ -16331,16 +16334,76 @@ function ease(t, start, stop, f) {
     return start.interpolate(stop, t);
   }
 }
-function useZoomTransform(sceneDomain, maxScale, sceneOuterRect) {
+function createInstanciatedStore(storeName, initializer) {
+  const globalObj2 = globalThis;
+  const STORE_KEY = /* @__PURE__ */ Symbol.for("neoscope.shared_stores." + storeName);
+  if (!globalObj2[STORE_KEY]) {
+    globalObj2[STORE_KEY] = {};
+  }
+  const stores = globalObj2[STORE_KEY];
+  const getVanillaStore = (instance) => {
+    let store = stores[instance];
+    if (!store) {
+      store = createStore(initializer);
+      stores[instance] = store;
+    }
+    return store;
+  };
+  function useInstanciatedStore(instance, selector = (state) => state) {
+    const store = getVanillaStore(instance);
+    return useStore(store, selector);
+  }
+  useInstanciatedStore.getStore = getVanillaStore;
+  useInstanciatedStore.getState = (instance) => getVanillaStore(instance).getState();
+  useInstanciatedStore.subscribe = (instance, listener) => getVanillaStore(instance).subscribe(listener);
+  return useInstanciatedStore;
+}
+const useSyncedTransformStore = createInstanciatedStore("Viewer2D.transform", (set) => ({
+  transform: null,
+  sourceId: null,
+  setSyncedTransform: (transform, sourceId) => set({ transform, sourceId })
+}));
+function useZoomTransform(sceneDomain, maxScale, sceneOuterRect, syncGroup) {
   const [, redraw] = reactExports.useReducer((c) => c + 1, 0);
+  const instanceSymbolRef = reactExports.useRef(/* @__PURE__ */ Symbol("zoom-view"));
+  const syncGroupRef = reactExports.useRef(syncGroup);
+  syncGroupRef.current = syncGroup;
   const controllerRef = reactExports.useRef(null);
   if (controllerRef.current === null) {
     controllerRef.current = new ZoomAreaController(
       new ZoomAreaState(new ZoomAreaCalculator(sceneDomain, maxScale, sceneOuterRect)),
-      redraw
+      () => {
+        redraw();
+        const currentGroup = syncGroupRef.current;
+        if (currentGroup != null && controllerRef.current) {
+          const ctrl = controllerRef.current;
+          const relT = ctrl.state.zoomArea.relativeTransform(ctrl.state.transform);
+          useSyncedTransformStore.getState(currentGroup).setSyncedTransform(relT, instanceSymbolRef.current);
+        }
+      }
     );
   }
   const controller = controllerRef.current;
+  reactExports.useEffect(() => {
+    if (syncGroup == null) return;
+    const applyIncoming = (t) => {
+      const incoming = { ...t, center: asPoint(t.center) };
+      const constrained = controller.state.zoomArea.constraintTransform(incoming);
+      if (controller.state.setTransform(constrained)) redraw();
+    };
+    const syncTransformStore = useSyncedTransformStore.getStore(syncGroup);
+    const currentShared = syncTransformStore.getState();
+    if (currentShared.transform && currentShared.sourceId !== instanceSymbolRef.current) {
+      applyIncoming(currentShared.transform);
+    } else if (!currentShared.transform) {
+      const relT = controller.state.zoomArea.relativeTransform(controller.state.transform);
+      currentShared.setSyncedTransform(relT, instanceSymbolRef.current);
+    }
+    return syncTransformStore.subscribe((state) => {
+      if (!state.transform || state.sourceId === instanceSymbolRef.current) return;
+      applyIncoming(state.transform);
+    });
+  }, [syncGroup, controller]);
   controller.setAreaProperties(sceneDomain, maxScale, sceneOuterRect, false);
   const areaRefCallback = reactExports.useCallback(
     (node) => {
@@ -16925,66 +16988,79 @@ class ZoomAreaController {
     else this._setTransform(nextTr);
   }
 }
+const useCursorStore = createInstanciatedStore("Viewer2D.cursor", (set) => ({
+  cursorPos: null,
+  setCursorPos: (pos) => set({ cursorPos: pos })
+}));
 function useSceneMouseEventListener(zoomController, userEvents, onCursorChange) {
+  const userEventsRef = reactExports.useRef(userEvents);
+  userEventsRef.current = userEvents;
+  const onCursorChangeRef = reactExports.useRef(onCursorChange);
+  onCursorChangeRef.current = onCursorChange;
+  reactExports.useEffect(() => {
+    return () => {
+      onCursorChange?.(null);
+    };
+  }, [onCursorChange]);
   reactExports.useEffect(() => {
     const area = zoomController.areaNode;
     if (!area) return;
     const zoomCtrls = new ZoomControls(zoomController, area);
     const zoomState = zoomController.state;
-    userEvents = {
-      ...{
-        onMouseDown: (ev, ctrls) => {
-          if (ev.button === 0 || ev.button === 1) {
-            ctrls.startPan(ev);
-            onCursorChange?.(null);
-          }
-        },
-        onWheel: (ev, ctrls) => {
-          const delta = -ev.deltaY / 200;
-          const zoomState2 = zoomController.state;
-          if (delta < 0 && zoomState2.isMinZoom()) {
-            const pan = zoomState2.relativeCenter.subtract(0.5).clip_norm(-delta * 0.5);
-            zoomController.panBy(pan.neg(), "relative", { duration: 200, cancelable: false });
-          } else {
-            ctrls.zoom(delta, ev.viewCursor, Math.abs(delta) >= 1);
-          }
+    const getUserEvents = () => ({
+      onMouseDown: (ev, ctrls) => {
+        if (ev.button === 0 || ev.button === 1) {
+          ctrls.startPan(ev);
+          onCursorChangeRef.current?.(null);
         }
       },
-      ...userEvents
-    };
+      onWheel: (ev, ctrls) => {
+        const delta = -ev.deltaY / 200;
+        const zoomState2 = zoomController.state;
+        if (delta < 0 && zoomState2.isMinZoom()) {
+          const pan = zoomState2.relativeCenter.subtract(0.5).clip_norm(-delta * 0.5);
+          zoomController.panBy(pan.neg(), "relative", { duration: 200, cancelable: false });
+        } else {
+          ctrls.zoom(delta, ev.viewCursor, Math.abs(delta) >= 1);
+        }
+      },
+      ...userEventsRef.current
+    });
     const events = {
       onMouseDown: (ev, ctrls) => {
-        userEvents?.onMouseDown?.(ev, ctrls);
-        userEvents?.withMouseDownOrClick?.(ev, ctrls);
+        const userEvents2 = getUserEvents();
+        userEvents2.onMouseDown?.(ev, ctrls);
+        userEvents2.withMouseDownOrClick?.(ev, ctrls);
       },
       onMouseMove: (ev, ctrls) => {
         if (ctrls.panning && ctrls.lastEvent) ctrls.pan(ev.movementView.neg(), false, "view");
         else {
-          onCursorChange?.(ev.cursor);
-          userEvents?.onMouseMove?.(ev, ctrls);
+          onCursorChangeRef.current?.(ev.cursor);
+          getUserEvents().onMouseMove?.(ev, ctrls);
         }
       },
       onMouseUp: (ev, ctrls) => {
         if (ctrls.panning && ev.button === ctrls.initialEvent?.button) {
           ctrls.endPan();
-          onCursorChange?.(ev.cursor);
-        } else userEvents?.onMouseUp?.(ev, ctrls);
+          onCursorChangeRef.current?.(ev.cursor);
+        } else getUserEvents().onMouseUp?.(ev, ctrls);
       },
       onClick: (ev, ctrls) => {
+        const userEvents2 = getUserEvents();
         if (ctrls.panning && ev.button === ctrls.initialEvent?.button) ctrls.endPan();
-        else userEvents?.onClick?.(ev, ctrls);
-        userEvents?.withMouseDownOrClick?.(ev, ctrls);
+        else userEvents2.onClick?.(ev, ctrls);
+        userEvents2.withMouseDownOrClick?.(ev, ctrls);
       },
       onMouseEnter: (ev, ctrls) => {
-        userEvents?.onMouseEnter?.(ev, ctrls);
-        onCursorChange?.(ev.cursor);
+        getUserEvents().onMouseEnter?.(ev, ctrls);
+        onCursorChangeRef.current?.(ev.cursor);
       },
       onMouseLeave: (ev, ctrls) => {
         if (ctrls.panning) ctrls.endPan();
-        userEvents?.onMouseLeave?.(ev, ctrls);
-        onCursorChange?.(null);
+        getUserEvents().onMouseLeave?.(ev, ctrls);
+        onCursorChangeRef.current?.(null);
       },
-      onWheel: userEvents?.onWheel
+      onWheel: getUserEvents().onWheel
     };
     const wheelEL = (ev) => {
       if (events?.onWheel) {
@@ -17159,6 +17235,15 @@ const parseImageString = textDeserializer((imageString) => {
   const data = `data:image/${ext};base64,` + imageString.slice(headerIndex + 1);
   return { height, width, data };
 });
+function fieldRect(defaultValue = () => new Rect(new Point(0, 0), new Point(0, 0))) {
+  return field(defaultValue, {
+    serialize: (rect) => rect?.toTuple() || null,
+    deserialize: jsonDeserializer((tuple) => {
+      if (tuple == null) return typeof defaultValue === "function" ? defaultValue() : defaultValue;
+      return new Rect(new Point(tuple[0][0], tuple[0][1]), new Point(tuple[1][0], tuple[1][1]));
+    })
+  });
+}
 const usePassiveLayoutEffect = React[typeof document !== "undefined" && document.createElement !== void 0 ? "useLayoutEffect" : "useEffect"];
 const useLatest = (current) => {
   const storedValue = reactExports.useRef(current);
@@ -17320,6 +17405,38 @@ function optiLog10Step(scale, minStepSize = 30) {
 function inInterval(i, interval, margin = 0) {
   return interval.start - margin <= i && i <= interval.end + margin;
 }
+function HorizontalRuler({ thickness, zoomController, cursorGroup, style }) {
+  return /* @__PURE__ */ jsxRuntimeExports.jsx(
+    RulerAxis,
+    {
+      orientation: "horizontal",
+      center: () => zoomController.state.center.x,
+      cursorPos: () => cursorGroup != null ? useCursorStore(cursorGroup, (state) => state.cursorPos ? Math.round(state.cursorPos.x) : null) : null,
+      onPanCenter: (delta) => zoomController.panHorizontallyBy(delta),
+      onSetCenter: (x) => zoomController.setCenterX(x),
+      axisInterval: { start: zoomController.state.sceneDomain.left, end: zoomController.state.sceneDomain.right },
+      style,
+      thickness,
+      scale: () => zoomController.state.scale
+    }
+  );
+}
+function VerticalRuler({ thickness, zoomController, cursorGroup, style }) {
+  return /* @__PURE__ */ jsxRuntimeExports.jsx(
+    RulerAxis,
+    {
+      orientation: "vertical",
+      center: () => zoomController.state.center.y,
+      cursorPos: () => cursorGroup != null ? useCursorStore(cursorGroup, (state) => state.cursorPos ? Math.round(state.cursorPos.y) : null) : null,
+      onPanCenter: (delta) => zoomController.panVerticallyBy(delta),
+      onSetCenter: (y) => zoomController.setCenterY(y),
+      axisInterval: { start: zoomController.state.sceneDomain.top, end: zoomController.state.sceneDomain.bottom },
+      style,
+      thickness,
+      scale: () => zoomController.state.scale
+    }
+  );
+}
 function RulerAxis(props) {
   const hor = props.orientation === "horizontal";
   const thickness = props.thickness ?? 20;
@@ -17466,7 +17583,7 @@ function RulerAxis(props) {
     });
     const minRadius = Math.min((tickMin - domainMin) * scale, thickness / 2);
     const maxRadius = Math.min((domainMax - tickMax) * scale, thickness / 2);
-    const borderRadius2 = hor ? `${minRadius}px ${maxRadius}px ${maxRadius}px ${minRadius}px` : `${minRadius}px ${minRadius}px ${maxRadius}px ${maxRadius}px`;
+    const borderRadius2 = hor ? `${minRadius}px ${maxRadius}px 0 0` : `${minRadius}px 0 0 ${maxRadius}px`;
     return [preEmptyArea2, postEmptyArea2, firstLabel, endLabel, labels, ticks, borderRadius2];
   }, [axisSize, domainMin, domainMax, center, scale]);
   [preShadowArea, postShadowArea] = reactExports.useMemo(() => {
@@ -17658,18 +17775,6 @@ function TickLabel(props) {
     /* @__PURE__ */ jsxRuntimeExports.jsx(Tick, { ...tickProps })
   ] });
 }
-function WidgetLoadingBar() {
-  let { loading } = useResourceLoading();
-  if (loading === null) return null;
-  const isComplete = loading >= 1;
-  return /* @__PURE__ */ jsxRuntimeExports.jsx(
-    "div",
-    {
-      className: `neoscope-loading-bar${isComplete ? " is-complete" : ""} WidgetLoadingBar`,
-      style: { width: `${loading * 100}%` }
-    }
-  );
-}
 function CursorOverlay(props) {
   let relCursorPos = typeof props.cursorPos === "function" ? props.cursorPos() : props.cursorPos;
   const cursorPos = relCursorPos != null ? props.transform.scene2view(asPoint(relCursorPos)) : null;
@@ -17683,69 +17788,34 @@ function CursorOverlay(props) {
   const cursor = cursorPos != null ? /* @__PURE__ */ jsxRuntimeExports.jsx("rect", { x: cursorPos.x, y: cursorPos.y, width: 3, height: 3, fill: "white", stroke: "grey", strokeWidth: 1 }) : null;
   return /* @__PURE__ */ jsxRuntimeExports.jsx(jsxRuntimeExports.Fragment, { children: /* @__PURE__ */ jsxRuntimeExports.jsx("svg", { style: svgStyle, children: cursor }) });
 }
-function createInstanciatedStore(storeName, initializer) {
-  const globalObj2 = globalThis;
-  const STORE_KEY = /* @__PURE__ */ Symbol.for("neoscope.shared_stores." + storeName);
-  if (!globalObj2[STORE_KEY]) {
-    globalObj2[STORE_KEY] = {};
-  }
-  const stores = globalObj2[STORE_KEY];
-  const getVanillaStore = (instance) => {
-    let store = stores[instance];
-    if (!store) {
-      store = createStore(initializer);
-      stores[instance] = store;
-    }
-    return store;
-  };
-  function useInstanciatedStore(instance, selector = (state) => state) {
-    const store = getVanillaStore(instance);
-    return useStore(store, selector);
-  }
-  useInstanciatedStore.getStore = getVanillaStore;
-  useInstanciatedStore.getState = (instance) => getVanillaStore(instance).getState();
-  return useInstanciatedStore;
-}
-function fieldRect(defaultValue = () => new Rect(new Point(0, 0), new Point(0, 0))) {
-  return field(defaultValue, {
-    serialize: (rect) => rect?.toTuple() || null,
-    deserialize: jsonDeserializer((tuple) => {
-      if (tuple == null) return typeof defaultValue === "function" ? defaultValue() : defaultValue;
-      return new Rect(new Point(tuple[0][0], tuple[0][1]), new Point(tuple[1][0], tuple[1][1]));
-    })
-  });
-}
-const Model = {
-  image: cachedField({ width: 0, height: 0, data: "" }, { deserialize: (bytes) => parseImageString(bytes) }),
-  domain: fieldRect(() => new Rect(new Point(0, 0), new Point(1, 1))),
-  click: event(),
-  onResetView: command(),
-  onEnsureVisible: command()
-};
-const [createImageViewerStore, imgViewStore] = createNeoscopeStore(Model);
-const useCursorStore = createInstanciatedStore("ImageViewer.cursor", (set) => ({
-  cursorPos: null,
-  setCursorPos: (pos) => set({ cursorPos: pos })
-}));
-const ImageViewer = () => {
-  const { image, click, onResetView, onEnsureVisible, domain } = imgViewStore.use();
-  const [{ data }, loading] = useCache(image);
-  const cursorInstance = 0;
-  const [zoomState, zoomController, ref] = useZoomTransform(domain, 50);
-  useSceneMouseEventListener(
-    zoomController,
+function WidgetLoadingBar() {
+  let { loading } = useResourceLoading();
+  if (loading === null) return null;
+  const isComplete = loading >= 1;
+  return /* @__PURE__ */ jsxRuntimeExports.jsx(
+    "div",
     {
-      onClick: (ev) => click(ev.cursor.y, ev.cursor.x, ev.modifiers)
-    },
-    useCursorStore.getState(cursorInstance).setCursorPos
+      className: `neoscope-loading-bar${isComplete ? " is-complete" : ""} WidgetLoadingBar`,
+      style: { width: `${loading * 100}%` }
+    }
   );
-  onResetView((animate) => zoomController.resetTransform(animate ? { duration: 500 } : void 0));
-  onEnsureVisible(
-    (rect, animate) => zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : void 0)
-  );
-  const t = zoomState;
-  const sceneSize = t.sceneDomain.size.multiply(zoomState.scale);
-  const viewTopLeft = t.zoomArea.viewSize.half().subtract(t.center.subtract(t.sceneDomain.topLeft).multiply(t.scale));
+}
+function ZoomViewport({
+  zoomState,
+  zoomController,
+  viewportRef,
+  pixelSize,
+  leftRuler = true,
+  topRuler = true,
+  cursorGroup,
+  roundViewportCorners = false,
+  children
+}) {
+  const thickness = 15;
+  const bRad = thickness / 2;
+  const anyRuler = leftRuler || topRuler;
+  const sceneSize = zoomState.sceneDomain.size.multiply(zoomState.scale);
+  const viewTopLeft = zoomState.zoomArea.viewSize.half().subtract(zoomState.center.subtract(zoomState.sceneDomain.topLeft).multiply(zoomState.scale));
   const sceneTransform = {
     width: `${sceneSize.x}px`,
     height: `${sceneSize.y}px`,
@@ -17753,46 +17823,40 @@ const ImageViewer = () => {
     left: `${viewTopLeft.x}px`,
     top: `${viewTopLeft.y}px`
   };
-  const pixelSize = zoomState.scale * domain.width / zoomState.sceneDomain.width;
-  const rulerProps = {
-    thickness: 15,
-    zoomController,
-    cursorInstance
-  };
+  const rulerProps = { thickness, zoomController, cursorGroup };
   return /* @__PURE__ */ jsxRuntimeExports.jsxs(
     "div",
     {
-      className: "ImageViewerWidget",
+      className: "Viewport2DWidget",
       style: {
         display: "grid",
-        gridTemplateColumns: `${rulerProps.thickness}px 1fr`,
-        gridTemplateRows: `${rulerProps.thickness}px 1fr`
+        gridTemplateColumns: leftRuler ? `${thickness}px 1fr` : "1fr",
+        gridTemplateRows: topRuler ? `${thickness}px 1fr` : "1fr"
       },
       children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx(VerticalRuler, { style: { gridRow: 2, gridColumn: 1 }, ...rulerProps }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx(HorizontalRuler, { style: { gridRow: 1, gridColumn: 2 }, ...rulerProps }),
+        leftRuler && /* @__PURE__ */ jsxRuntimeExports.jsx(VerticalRuler, { style: { gridRow: topRuler ? 2 : 1, gridColumn: 1 }, ...rulerProps }),
+        topRuler && /* @__PURE__ */ jsxRuntimeExports.jsx(HorizontalRuler, { style: { gridRow: 1, gridColumn: leftRuler ? 2 : 1 }, ...rulerProps }),
         /* @__PURE__ */ jsxRuntimeExports.jsxs(
           "div",
           {
-            ref,
-            className: "ImageViewportContainer",
-            style: { gridRow: 2, gridColumn: 2, cursor: "crosshair" },
+            ref: viewportRef,
+            className: "Viewport2DContainer",
+            style: {
+              gridRow: topRuler ? 2 : 1,
+              gridColumn: leftRuler ? 2 : 1,
+              cursor: "crosshair",
+              borderRadius: roundViewportCorners ? `${anyRuler ? 0 : bRad}px ${topRuler ? 0 : bRad}px ${bRad}px ${leftRuler ? 0 : bRad}px` : void 0
+            },
             children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "ImageViewport", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: sceneTransform, children: loading >= 1 ? /* @__PURE__ */ jsxRuntimeExports.jsx(
-                  "img",
-                  {
-                    src: data,
-                    style: { width: "100%", height: "100%", imageRendering: pixelSize < 7 ? "auto" : "pixelated" }
-                  }
-                ) : null }),
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "Viewport2D", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: sceneTransform, children: children({ pixelSize, zoomState }) }),
                 /* @__PURE__ */ jsxRuntimeExports.jsx(WidgetLoadingBar, {})
               ] }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx(
+              cursorGroup != null && /* @__PURE__ */ jsxRuntimeExports.jsx(
                 CursorOverlay,
                 {
                   sceneDomain: zoomState.sceneDomain,
-                  cursorPos: () => useCursorStore(cursorInstance, (state) => state.cursorPos || null),
+                  cursorPos: () => useCursorStore(cursorGroup, (state) => state.cursorPos || null),
                   transform: zoomState
                 }
               )
@@ -17802,43 +17866,72 @@ const ImageViewer = () => {
       ]
     }
   );
+}
+const ImageViewerSchema = {
+  ...ViewerWidgetSchema,
+  image: cachedField({ width: 0, height: 0, data: "" }, { deserialize: (bytes) => parseImageString(bytes) }),
+  domain: fieldRect(() => new Rect(new Point(0, 0), new Point(1, 1))),
+  leftRuler: field(true),
+  topRuler: field(true),
+  cursorGroup: field(null),
+  transformGroup: field(null),
+  click: event(),
+  onResetView: command(),
+  onEnsureVisible: command()
 };
-const ImageViewer_widget = createNeoscopeRenderer(() => /* @__PURE__ */ jsxRuntimeExports.jsx(ImageViewer, {}), createImageViewerStore, {
+const [createImageViewerStore, imgViewStore] = createNeoscopeStore(ImageViewerSchema);
+const ImageViewer = ({ store }) => {
+  const {
+    image,
+    click,
+    onResetView,
+    onEnsureVisible,
+    domain,
+    leftRuler,
+    topRuler,
+    cursorGroup: cursor_group,
+    transformGroup: transform_group
+  } = store.use();
+  const [{ data }, loading] = useCache(image);
+  const fallbackId = reactExports.useId();
+  const activeCursorGroup = cursor_group ?? fallbackId;
+  const [zoomState, zoomController, ref] = useZoomTransform(domain, 50, void 0, transform_group);
+  useSceneMouseEventListener(
+    zoomController,
+    { onClick: (ev) => click(ev.cursor.y, ev.cursor.x, ev.modifiers) },
+    useCursorStore.getState(activeCursorGroup).setCursorPos
+  );
+  onResetView((animate) => zoomController.resetTransform(animate ? { duration: 500 } : void 0));
+  onEnsureVisible(
+    (rect, animate) => zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : void 0)
+  );
+  const pixelSize = zoomState.scale * domain.width / zoomState.sceneDomain.width;
+  return /* @__PURE__ */ jsxRuntimeExports.jsx(
+    ZoomViewport,
+    {
+      zoomState,
+      zoomController,
+      viewportRef: ref,
+      pixelSize,
+      leftRuler,
+      topRuler,
+      cursorGroup: activeCursorGroup,
+      children: ({ pixelSize: pixelSize2 }) => loading >= 1 ? /* @__PURE__ */ jsxRuntimeExports.jsx(
+        "img",
+        {
+          src: data,
+          style: { width: "100%", height: "100%", imageRendering: pixelSize2 < 7 ? "auto" : "pixelated" }
+        }
+      ) : null
+    }
+  );
+};
+const ImageViewer_widget = createNeoscopeRenderer(() => /* @__PURE__ */ jsxRuntimeExports.jsx(ImageViewer, { store: imgViewStore }), createImageViewerStore, {
   maximizableHeight: true,
   resizeableHeight: 400
 });
-function HorizontalRuler({ thickness, zoomController, cursorInstance, style }) {
-  return /* @__PURE__ */ jsxRuntimeExports.jsx(
-    RulerAxis,
-    {
-      orientation: "horizontal",
-      center: () => zoomController.state.center.x,
-      cursorPos: () => useCursorStore(cursorInstance, (state) => state.cursorPos ? Math.round(state.cursorPos.x) : null),
-      onPanCenter: (delta) => zoomController.panHorizontallyBy(delta),
-      onSetCenter: (x) => zoomController.setCenterX(x),
-      axisInterval: { start: zoomController.state.sceneDomain.left, end: zoomController.state.sceneDomain.right },
-      style,
-      thickness,
-      scale: () => zoomController.state.scale
-    }
-  );
-}
-function VerticalRuler({ thickness, zoomController, cursorInstance, style }) {
-  return /* @__PURE__ */ jsxRuntimeExports.jsx(
-    RulerAxis,
-    {
-      orientation: "vertical",
-      center: () => zoomController.state.center.y,
-      cursorPos: () => useCursorStore(cursorInstance, (state) => state.cursorPos ? Math.round(state.cursorPos.y) : null),
-      onPanCenter: (delta) => zoomController.panVerticallyBy(delta),
-      onSetCenter: (y) => zoomController.setCenterY(y),
-      axisInterval: { start: zoomController.state.sceneDomain.top, end: zoomController.state.sceneDomain.bottom },
-      style,
-      thickness,
-      scale: () => zoomController.state.scale
-    }
-  );
-}
 export {
+  ImageViewer,
+  ImageViewerSchema,
   ImageViewer_widget as default
 };

@@ -15732,29 +15732,6 @@ function shallow(valueA, valueB) {
     { entries: () => Object.entries(valueB) }
   );
 }
-function useCache(cacheKey) {
-  const ctx = React.useContext(NeoscopeStoreContext);
-  const key = cacheKey.hasInlineValue ? "" : cacheKey.key;
-  const tracker = React.useContext(ResourceLoadingContext);
-  React.useEffect(() => {
-    if (!key) return;
-    resourceCache.retain(key);
-    resourceCache.fetch(cacheKey, ctx?.transport.fetchResource, tracker);
-    return () => resourceCache.release(key);
-  }, [key, cacheKey, ctx?.transport.fetchResource]);
-  React.useSyncExternalStore(
-    React.useCallback((onStoreChange) => resourceCache.subscribe(key, onStoreChange), [key]),
-    () => {
-      const s2 = resourceCache.getSnapshot(key);
-      return s2.status === "ready" ? s2.data : s2.progress;
-    }
-  );
-  if (cacheKey.hasInlineValue) return [cacheKey.inlineValue, 1];
-  const entry = resourceCache.getSnapshot(key);
-  if (entry.status === "ready") return [entry.data, 1];
-  const defaultVal = typeof cacheKey.schema.default === "function" ? cacheKey.schema.default() : cacheKey.schema.default;
-  return [defaultVal, entry.progress];
-}
 function createNeoscopeRenderer(render, createStore2, opts) {
   const renderWithStore = (store, transport = {}) => /* @__PURE__ */ jsxRuntimeExports.jsx(NeoscopeWidgetContainer, { store, transport, opts, children: render() });
   return {
@@ -15784,6 +15761,32 @@ function NeoscopeWidgetContainer({ store, transport, opts, children }) {
     children,
     resizeHandle
   ] }) }) });
+}
+const ViewerWidgetSchema = {
+  widget_type: field("")
+};
+function useCache(cacheKey) {
+  const ctx = React.useContext(NeoscopeStoreContext);
+  const key = cacheKey.hasInlineValue ? "" : cacheKey.key;
+  const tracker = React.useContext(ResourceLoadingContext);
+  React.useEffect(() => {
+    if (!key) return;
+    resourceCache.retain(key);
+    resourceCache.fetch(cacheKey, ctx?.transport.fetchResource, tracker);
+    return () => resourceCache.release(key);
+  }, [key, cacheKey, ctx?.transport.fetchResource]);
+  React.useSyncExternalStore(
+    React.useCallback((onStoreChange) => resourceCache.subscribe(key, onStoreChange), [key]),
+    () => {
+      const s2 = resourceCache.getSnapshot(key);
+      return s2.status === "ready" ? s2.data : s2.progress;
+    }
+  );
+  if (cacheKey.hasInlineValue) return [cacheKey.inlineValue, 1];
+  const entry = resourceCache.getSnapshot(key);
+  if (entry.status === "ready") return [entry.data, 1];
+  const defaultVal = typeof cacheKey.schema.default === "function" ? cacheKey.schema.default() : cacheKey.schema.default;
+  return [defaultVal, entry.progress];
 }
 const ResourceLoadingContext = React.createContext(null);
 function ResourceLoadingProvider({
@@ -16444,16 +16447,76 @@ function ease(t, start, stop, f) {
     return start.interpolate(stop, t);
   }
 }
-function useZoomTransform(sceneDomain, maxScale, sceneOuterRect) {
+function createInstanciatedStore(storeName, initializer) {
+  const globalObj2 = globalThis;
+  const STORE_KEY = /* @__PURE__ */ Symbol.for("neoscope.shared_stores." + storeName);
+  if (!globalObj2[STORE_KEY]) {
+    globalObj2[STORE_KEY] = {};
+  }
+  const stores = globalObj2[STORE_KEY];
+  const getVanillaStore = (instance) => {
+    let store = stores[instance];
+    if (!store) {
+      store = createStore(initializer);
+      stores[instance] = store;
+    }
+    return store;
+  };
+  function useInstanciatedStore(instance, selector = (state) => state) {
+    const store = getVanillaStore(instance);
+    return useStore(store, selector);
+  }
+  useInstanciatedStore.getStore = getVanillaStore;
+  useInstanciatedStore.getState = (instance) => getVanillaStore(instance).getState();
+  useInstanciatedStore.subscribe = (instance, listener) => getVanillaStore(instance).subscribe(listener);
+  return useInstanciatedStore;
+}
+const useSyncedTransformStore = createInstanciatedStore("Viewer2D.transform", (set) => ({
+  transform: null,
+  sourceId: null,
+  setSyncedTransform: (transform, sourceId) => set({ transform, sourceId })
+}));
+function useZoomTransform(sceneDomain, maxScale, sceneOuterRect, syncGroup) {
   const [, redraw] = reactExports.useReducer((c2) => c2 + 1, 0);
+  const instanceSymbolRef = reactExports.useRef(/* @__PURE__ */ Symbol("zoom-view"));
+  const syncGroupRef = reactExports.useRef(syncGroup);
+  syncGroupRef.current = syncGroup;
   const controllerRef = reactExports.useRef(null);
   if (controllerRef.current === null) {
     controllerRef.current = new ZoomAreaController(
       new ZoomAreaState(new ZoomAreaCalculator(sceneDomain, maxScale, sceneOuterRect)),
-      redraw
+      () => {
+        redraw();
+        const currentGroup = syncGroupRef.current;
+        if (currentGroup != null && controllerRef.current) {
+          const ctrl = controllerRef.current;
+          const relT = ctrl.state.zoomArea.relativeTransform(ctrl.state.transform);
+          useSyncedTransformStore.getState(currentGroup).setSyncedTransform(relT, instanceSymbolRef.current);
+        }
+      }
     );
   }
   const controller = controllerRef.current;
+  reactExports.useEffect(() => {
+    if (syncGroup == null) return;
+    const applyIncoming = (t) => {
+      const incoming = { ...t, center: asPoint(t.center) };
+      const constrained = controller.state.zoomArea.constraintTransform(incoming);
+      if (controller.state.setTransform(constrained)) redraw();
+    };
+    const syncTransformStore = useSyncedTransformStore.getStore(syncGroup);
+    const currentShared = syncTransformStore.getState();
+    if (currentShared.transform && currentShared.sourceId !== instanceSymbolRef.current) {
+      applyIncoming(currentShared.transform);
+    } else if (!currentShared.transform) {
+      const relT = controller.state.zoomArea.relativeTransform(controller.state.transform);
+      currentShared.setSyncedTransform(relT, instanceSymbolRef.current);
+    }
+    return syncTransformStore.subscribe((state) => {
+      if (!state.transform || state.sourceId === instanceSymbolRef.current) return;
+      applyIncoming(state.transform);
+    });
+  }, [syncGroup, controller]);
   controller.setAreaProperties(sceneDomain, maxScale, sceneOuterRect, false);
   const areaRefCallback = reactExports.useCallback(
     (node) => {
@@ -17038,66 +17101,79 @@ class ZoomAreaController {
     else this._setTransform(nextTr);
   }
 }
+const useCursorStore = createInstanciatedStore("Viewer2D.cursor", (set) => ({
+  cursorPos: null,
+  setCursorPos: (pos) => set({ cursorPos: pos })
+}));
 function useSceneMouseEventListener(zoomController, userEvents, onCursorChange) {
+  const userEventsRef = reactExports.useRef(userEvents);
+  userEventsRef.current = userEvents;
+  const onCursorChangeRef = reactExports.useRef(onCursorChange);
+  onCursorChangeRef.current = onCursorChange;
+  reactExports.useEffect(() => {
+    return () => {
+      onCursorChange?.(null);
+    };
+  }, [onCursorChange]);
   reactExports.useEffect(() => {
     const area = zoomController.areaNode;
     if (!area) return;
     const zoomCtrls = new ZoomControls(zoomController, area);
     const zoomState = zoomController.state;
-    userEvents = {
-      ...{
-        onMouseDown: (ev, ctrls) => {
-          if (ev.button === 0 || ev.button === 1) {
-            ctrls.startPan(ev);
-            onCursorChange?.(null);
-          }
-        },
-        onWheel: (ev, ctrls) => {
-          const delta = -ev.deltaY / 200;
-          const zoomState2 = zoomController.state;
-          if (delta < 0 && zoomState2.isMinZoom()) {
-            const pan = zoomState2.relativeCenter.subtract(0.5).clip_norm(-delta * 0.5);
-            zoomController.panBy(pan.neg(), "relative", { duration: 200, cancelable: false });
-          } else {
-            ctrls.zoom(delta, ev.viewCursor, Math.abs(delta) >= 1);
-          }
+    const getUserEvents = () => ({
+      onMouseDown: (ev, ctrls) => {
+        if (ev.button === 0 || ev.button === 1) {
+          ctrls.startPan(ev);
+          onCursorChangeRef.current?.(null);
         }
       },
-      ...userEvents
-    };
+      onWheel: (ev, ctrls) => {
+        const delta = -ev.deltaY / 200;
+        const zoomState2 = zoomController.state;
+        if (delta < 0 && zoomState2.isMinZoom()) {
+          const pan = zoomState2.relativeCenter.subtract(0.5).clip_norm(-delta * 0.5);
+          zoomController.panBy(pan.neg(), "relative", { duration: 200, cancelable: false });
+        } else {
+          ctrls.zoom(delta, ev.viewCursor, Math.abs(delta) >= 1);
+        }
+      },
+      ...userEventsRef.current
+    });
     const events = {
       onMouseDown: (ev, ctrls) => {
-        userEvents?.onMouseDown?.(ev, ctrls);
-        userEvents?.withMouseDownOrClick?.(ev, ctrls);
+        const userEvents2 = getUserEvents();
+        userEvents2.onMouseDown?.(ev, ctrls);
+        userEvents2.withMouseDownOrClick?.(ev, ctrls);
       },
       onMouseMove: (ev, ctrls) => {
         if (ctrls.panning && ctrls.lastEvent) ctrls.pan(ev.movementView.neg(), false, "view");
         else {
-          onCursorChange?.(ev.cursor);
-          userEvents?.onMouseMove?.(ev, ctrls);
+          onCursorChangeRef.current?.(ev.cursor);
+          getUserEvents().onMouseMove?.(ev, ctrls);
         }
       },
       onMouseUp: (ev, ctrls) => {
         if (ctrls.panning && ev.button === ctrls.initialEvent?.button) {
           ctrls.endPan();
-          onCursorChange?.(ev.cursor);
-        } else userEvents?.onMouseUp?.(ev, ctrls);
+          onCursorChangeRef.current?.(ev.cursor);
+        } else getUserEvents().onMouseUp?.(ev, ctrls);
       },
       onClick: (ev, ctrls) => {
+        const userEvents2 = getUserEvents();
         if (ctrls.panning && ev.button === ctrls.initialEvent?.button) ctrls.endPan();
-        else userEvents?.onClick?.(ev, ctrls);
-        userEvents?.withMouseDownOrClick?.(ev, ctrls);
+        else userEvents2.onClick?.(ev, ctrls);
+        userEvents2.withMouseDownOrClick?.(ev, ctrls);
       },
       onMouseEnter: (ev, ctrls) => {
-        userEvents?.onMouseEnter?.(ev, ctrls);
-        onCursorChange?.(ev.cursor);
+        getUserEvents().onMouseEnter?.(ev, ctrls);
+        onCursorChangeRef.current?.(ev.cursor);
       },
       onMouseLeave: (ev, ctrls) => {
         if (ctrls.panning) ctrls.endPan();
-        userEvents?.onMouseLeave?.(ev, ctrls);
-        onCursorChange?.(null);
+        getUserEvents().onMouseLeave?.(ev, ctrls);
+        onCursorChangeRef.current?.(null);
       },
-      onWheel: userEvents?.onWheel
+      onWheel: getUserEvents().onWheel
     };
     const wheelEL = (ev) => {
       if (events?.onWheel) {
@@ -17264,541 +17340,6 @@ function createSceneWheelEvent(ev, zoomAreaState) {
     deltaX,
     deltaY
   };
-}
-const usePassiveLayoutEffect = React[typeof document !== "undefined" && document.createElement !== void 0 ? "useLayoutEffect" : "useEffect"];
-const useLatest = (current) => {
-  const storedValue = reactExports.useRef(current);
-  reactExports.useEffect(() => {
-    storedValue.current = current;
-  });
-  return storedValue;
-};
-function _ref() {
-}
-function useResizeObserver(target, callback, options = {}) {
-  const resizeObserver = getResizeObserver(options.polyfill);
-  const storedCallback = useLatest(callback);
-  usePassiveLayoutEffect(() => {
-    let didUnsubscribe = false;
-    const targetEl = target && "current" in target ? target.current : target;
-    if (!targetEl) return _ref;
-    function cb(entry, observer) {
-      if (didUnsubscribe) return;
-      storedCallback.current(entry, observer);
-    }
-    resizeObserver.subscribe(targetEl, cb);
-    return () => {
-      didUnsubscribe = true;
-      resizeObserver.unsubscribe(targetEl, cb);
-    };
-  }, [target, resizeObserver, storedCallback]);
-  return resizeObserver.observer;
-}
-function createResizeObserver(polyfill) {
-  let ticking = false;
-  let allEntries = [];
-  const callbacks = /* @__PURE__ */ new Map();
-  const observer = new (polyfill || window.ResizeObserver)((entries, obs) => {
-    allEntries = allEntries.concat(entries);
-    function _ref2() {
-      const triggered = /* @__PURE__ */ new Set();
-      for (let i = 0; i < allEntries.length; i++) {
-        if (triggered.has(allEntries[i].target)) continue;
-        triggered.add(allEntries[i].target);
-        const cbs = callbacks.get(allEntries[i].target);
-        cbs === null || cbs === void 0 ? void 0 : cbs.forEach((cb) => cb(allEntries[i], obs));
-      }
-      allEntries = [];
-      ticking = false;
-    }
-    if (!ticking) {
-      window.requestAnimationFrame(_ref2);
-    }
-    ticking = true;
-  });
-  return {
-    observer,
-    subscribe(target, callback) {
-      var _callbacks$get;
-      observer.observe(target);
-      const cbs = (_callbacks$get = callbacks.get(target)) !== null && _callbacks$get !== void 0 ? _callbacks$get : [];
-      cbs.push(callback);
-      callbacks.set(target, cbs);
-    },
-    unsubscribe(target, callback) {
-      var _callbacks$get2;
-      const cbs = (_callbacks$get2 = callbacks.get(target)) !== null && _callbacks$get2 !== void 0 ? _callbacks$get2 : [];
-      if (cbs.length === 1) {
-        observer.unobserve(target);
-        callbacks.delete(target);
-        return;
-      }
-      const cbIndex = cbs.indexOf(callback);
-      if (cbIndex !== -1) cbs.splice(cbIndex, 1);
-      callbacks.set(target, cbs);
-    }
-  };
-}
-let _resizeObserver;
-const getResizeObserver = (polyfill) => !_resizeObserver ? _resizeObserver = createResizeObserver(polyfill) : _resizeObserver;
-function useSize(target) {
-  const [size, setSize] = React.useState(new Point(0, 0));
-  React.useLayoutEffect(() => {
-    const width = target.current?.getBoundingClientRect().width;
-    const height = target.current?.getBoundingClientRect().height;
-    setSize(new Point(height, width));
-  }, [target]);
-  useResizeObserver(target.current, (entry) => {
-    const { width, height } = entry.contentRect;
-    setSize(new Point(height, width));
-  });
-  return size;
-}
-function useEventListener(ref, event2, listener, options) {
-  reactExports.useEffect(() => {
-    const node = ref.current;
-    if (!node) {
-      return;
-    }
-    const listenerWrapper = ((e) => listener(e));
-    node.addEventListener(event2, listenerWrapper, options);
-    return () => node.removeEventListener(event2, listenerWrapper);
-  }, [ref, event2, listener, options]);
-}
-const EventListenerMode = { capture: true };
-function captureMouseEvents(e, onMousemove, onMouseup) {
-  const mouseupListener = (e2) => {
-    onMouseup(e2);
-    e2.preventDefault();
-    e2.stopPropagation();
-    restoreGlobalMouseEvents();
-    document.removeEventListener("mouseup", mouseupListener, EventListenerMode);
-    document.removeEventListener("mousemove", mousemoveListener, EventListenerMode);
-  };
-  const mousemoveListener = (e2) => {
-    onMousemove(e2);
-    e2.preventDefault();
-    e2.stopPropagation();
-  };
-  preventGlobalMouseEvents();
-  document.addEventListener("mouseup", mouseupListener, EventListenerMode);
-  document.addEventListener("mousemove", mousemoveListener, EventListenerMode);
-  e.preventDefault();
-  e.stopPropagation();
-}
-function preventGlobalMouseEvents() {
-  document.body.style.pointerEvents = "none";
-}
-function restoreGlobalMouseEvents() {
-  document.body.style.pointerEvents = "auto";
-}
-function isValidNumber(n) {
-  return n !== void 0 && n !== null && typeof n === "number" && !isNaN(n);
-}
-function validNumber(n, defaultN) {
-  return isValidNumber(n) ? n : defaultN;
-}
-function linspace(start, end, step, roundStart = false, skipStep) {
-  const a2 = new Array();
-  let i = roundStart ? Math.ceil(start / step) * step : start;
-  while (i <= end) {
-    if (skipStep === void 0 ? true : i % skipStep) {
-      a2.push(i);
-    }
-    i += step;
-  }
-  return a2;
-}
-function optiLog10Step(scale, minStepSize = 30) {
-  const log10 = Math.log10(minStepSize / scale);
-  const a2 = Math.trunc(log10);
-  const b = log10 - a2;
-  if (a2 >= 0 && b > 0.69897) {
-    return 10 ** (a2 + 1);
-  } else if (a2 > 0 && b <= 0.39794) {
-    return 10 ** a2 * 2.5;
-  } else if (log10 >= 0) {
-    return 10 ** a2 * 5;
-  } else {
-    return 1;
-  }
-}
-function inInterval(i, interval, margin = 0) {
-  return interval.start - margin <= i && i <= interval.end + margin;
-}
-function RulerAxis(props) {
-  const hor = props.orientation === "horizontal";
-  const thickness = props.thickness ?? 20;
-  const style = props.style ?? {};
-  const ref = reactExports.useRef(null);
-  const size = useSize(ref);
-  const axisSize = hor ? size.x : size.y;
-  let highlightArea = null;
-  const [forceOverview, setForceOverview] = reactExports.useState(false);
-  let preEmptyArea, postEmptyArea, preShadowArea, postShadowArea, ticks;
-  let borderRadius = `${thickness / 2} px`;
-  let labels, minDomainLabel, maxDomainLabel;
-  let cursorTick;
-  const domainMin = validNumber(props.axisInterval.start, 0);
-  const domainMax = validNumber(props.axisInterval.end, 1);
-  let scale = validNumber(props.scale?.(), 1);
-  let center = validNumber(props.center?.(), (domainMin + domainMax) / 2);
-  if (forceOverview) {
-    const halfRange = axisSize / scale / 2;
-    highlightArea = { start: Math.round(center - halfRange), end: Math.round(center + halfRange) };
-    scale = axisSize / (domainMax - domainMin);
-    center = (domainMin + domainMax) / 2;
-  }
-  const axisRange = axisSize / scale;
-  const rangeMin = center - axisRange / 2;
-  const rangeMax = center + axisRange / 2;
-  const highlightMin = highlightArea?.start;
-  const highlightMax = highlightArea?.end;
-  const cursorPos = typeof props.cursorPos === "function" ? props.cursorPos() : props.cursorPos;
-  if (cursorPos != null) {
-    const cursorTickPos = (cursorPos - rangeMin + 0.5) * scale;
-    cursorTick = /* @__PURE__ */ jsxRuntimeExports.jsxs("g", { transform: translateAlong(cursorTickPos, hor), className: "cursorTick", children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx(
-        "rect",
-        {
-          x: hor ? -18 : 0,
-          y: hor ? 0 : -18,
-          width: hor ? 36 : thickness,
-          height: hor ? thickness : 36,
-          rx: thickness / 5,
-          ry: thickness / 5
-        }
-      ),
-      /* @__PURE__ */ jsxRuntimeExports.jsx(TickLabel, { length: thickness, horizontal: hor, label: cursorPos.toString() })
-    ] });
-  }
-  const preEmptyAreaSize = Math.max(0, (domainMin - rangeMin) * scale - 1);
-  const postEmptyAreaSize = Math.max(0, (rangeMax - domainMax) * scale - 1);
-  [preEmptyArea, postEmptyArea, minDomainLabel, maxDomainLabel, labels, ticks, borderRadius] = reactExports.useMemo(() => {
-    const textWidth = (text, pad = 3) => {
-      if (typeof text == "number") {
-        text = text.toString();
-      }
-      return text.toString().length * thickness / 2.5 + pad;
-    };
-    const preEmptyArea2 = /* @__PURE__ */ jsxRuntimeExports.jsx(
-      "rect",
-      {
-        className: "out-of-domain",
-        x: 0,
-        y: 0,
-        height: hor ? thickness : preEmptyAreaSize,
-        width: !hor ? thickness : preEmptyAreaSize
-      }
-    );
-    const postEmptyArea2 = /* @__PURE__ */ jsxRuntimeExports.jsx(
-      "rect",
-      {
-        className: "out-of-domain",
-        x: hor ? axisSize - postEmptyAreaSize : 0,
-        y: !hor ? axisSize - postEmptyAreaSize : 0,
-        height: hor ? thickness : postEmptyAreaSize,
-        width: !hor ? thickness : postEmptyAreaSize
-      }
-    );
-    const skipIntervals = new Array();
-    const firstTickPos = (domainMin - rangeMin) * scale;
-    const firstLabel = /* @__PURE__ */ jsxRuntimeExports.jsx(
-      TickLabel,
-      {
-        className: "BoundariesLabelTick",
-        length: thickness,
-        tickLength: 1,
-        horizontal: hor,
-        label: domainMin.toString(),
-        labelAnchor: "after",
-        pos: firstTickPos
-      }
-    );
-    const firstTickInterval = {
-      start: firstTickPos,
-      end: firstTickPos + textWidth(domainMin)
-    };
-    if (firstTickInterval.end >= 0) {
-      skipIntervals.push(firstTickInterval);
-    }
-    const endTickPos = (domainMax - rangeMin) * scale;
-    const endLabel = /* @__PURE__ */ jsxRuntimeExports.jsx(
-      TickLabel,
-      {
-        className: "BoundariesLabelTick",
-        length: thickness,
-        tickLength: 1,
-        horizontal: hor,
-        label: domainMax.toString(),
-        labelAnchor: "before",
-        pos: endTickPos
-      }
-    );
-    const endTickInterval = {
-      start: endTickPos - textWidth(domainMax),
-      end: endTickPos
-    };
-    if (endTickInterval.start <= axisSize) {
-      skipIntervals.push(endTickInterval);
-    }
-    const labelStep = optiLog10Step(scale, 80);
-    const tickStep = optiLog10Step(scale, 12);
-    const tickMin = Math.max(domainMin, rangeMin);
-    const tickMax = Math.min(domainMax, rangeMax);
-    labels = linspace(tickMin, tickMax, labelStep, true).map((pos, i, { length }) => {
-      const tickPos = (pos - rangeMin + 0.5) * scale;
-      if (skipIntervals.findIndex((v) => inInterval(tickPos, v, 10)) >= 0) {
-        return;
-      }
-      return /* @__PURE__ */ jsxRuntimeExports.jsx(
-        TickLabel,
-        {
-          className: "BoundariesLabelTick",
-          length: thickness,
-          horizontal: hor,
-          label: Math.round(pos).toString(),
-          pos: tickPos
-        },
-        pos
-      );
-    });
-    ticks = linspace(tickMin, tickMax, tickStep, true, labelStep).map((pos, i, { length }) => {
-      const tickPos = (pos - rangeMin + 0.5) * scale;
-      if (skipIntervals.findIndex((v) => inInterval(tickPos, v, 2)) >= 0) {
-        return;
-      }
-      return /* @__PURE__ */ jsxRuntimeExports.jsx("g", { transform: translateAlong(tickPos, hor), children: /* @__PURE__ */ jsxRuntimeExports.jsx(Tick, { length: thickness, horizontal: hor }) }, pos);
-    });
-    const minRadius = Math.min((tickMin - domainMin) * scale, thickness / 2);
-    const maxRadius = Math.min((domainMax - tickMax) * scale, thickness / 2);
-    const borderRadius2 = hor ? `${minRadius}px ${maxRadius}px ${maxRadius}px ${minRadius}px` : `${minRadius}px ${minRadius}px ${maxRadius}px ${maxRadius}px`;
-    return [preEmptyArea2, postEmptyArea2, firstLabel, endLabel, labels, ticks, borderRadius2];
-  }, [axisSize, domainMin, domainMax, center, scale]);
-  [preShadowArea, postShadowArea] = reactExports.useMemo(() => {
-    const highlightAreaSize = highlightArea ? (highlightArea.end - highlightArea.start) * scale : 0;
-    const preShadowAreaSize = highlightMin ? Math.max(0, (highlightMin - rangeMin) * scale - 1) : 0;
-    const labelInside = highlightAreaSize > thickness * 5;
-    const preShadowArea2 = highlightAreaSize ? /* @__PURE__ */ jsxRuntimeExports.jsxs("g", { transform: translateAlong(preEmptyAreaSize, hor), children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx(
-        "rect",
-        {
-          className: "shadow",
-          x: 0,
-          y: 0,
-          height: hor ? thickness : preShadowAreaSize,
-          width: !hor ? thickness : preShadowAreaSize
-        }
-      ),
-      /* @__PURE__ */ jsxRuntimeExports.jsx(
-        TickLabel,
-        {
-          className: "BoundariesLabelTick HighlightLabelTick",
-          length: thickness,
-          tickLength: 1,
-          horizontal: hor,
-          label: highlightMin?.toString() ?? "",
-          labelAnchor: labelInside ? "after" : "before",
-          pos: preShadowAreaSize,
-          labelBackground: labelInside ? "light" : "dark"
-        }
-      )
-    ] }) : /* @__PURE__ */ jsxRuntimeExports.jsx("g", {});
-    const postShadowAreaSize = highlightMax ? Math.max(0, (rangeMax - highlightMax) * scale - 1) : 0;
-    const postShadowArea2 = highlightAreaSize ? /* @__PURE__ */ jsxRuntimeExports.jsxs("g", { transform: translateAlong(axisSize - postEmptyAreaSize - postShadowAreaSize, hor), children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx(
-        "rect",
-        {
-          className: "shadow",
-          x: 0,
-          y: 0,
-          height: hor ? thickness : postShadowAreaSize,
-          width: !hor ? thickness : postShadowAreaSize
-        }
-      ),
-      /* @__PURE__ */ jsxRuntimeExports.jsx(
-        TickLabel,
-        {
-          className: "BoundariesLabelTick HighlightLabelTick",
-          length: thickness,
-          tickLength: 1,
-          horizontal: hor,
-          label: highlightMax?.toString() ?? "",
-          labelAnchor: labelInside ? "before" : "after",
-          labelBackground: labelInside ? "light" : "dark"
-        }
-      )
-    ] }) : /* @__PURE__ */ jsxRuntimeExports.jsx("g", {});
-    return [preShadowArea2, postShadowArea2];
-  }, [axisSize, domainMin, domainMax, center, scale, highlightMin, highlightMax]);
-  const mouseDown = reactExports.useRef(false);
-  useEventListener(ref, "wheel", (e) => {
-    if (props.onPanCenter === void 0) return;
-    e.preventDefault();
-    props.onPanCenter(e.deltaY / scale);
-  });
-  useEventListener(ref, "mouseenter", (e) => {
-    const isDomainOutOfRange = domainMin - rangeMin < 0 || domainMax - rangeMax > 0;
-    if (props.onSetCenter === void 0 || !isDomainOutOfRange) return;
-    e.preventDefault();
-    if (!mouseDown.current) setForceOverview(true);
-  });
-  useEventListener(ref, "mouseleave", (e) => {
-    if (props.onSetCenter === void 0) return;
-    e.preventDefault();
-    if (!mouseDown.current) setForceOverview(false);
-  });
-  useEventListener(ref, "mousedown", (e) => {
-    if (ref.current === null || props.onSetCenter === void 0 || !forceOverview) return;
-    let startPos = ((hor ? e.clientX : e.clientY) - ref.current.getBoundingClientRect()[hor ? "left" : "top"] + rangeMin) / scale;
-    const startCenter = props.center?.() ?? center;
-    if (!highlightArea || !inInterval(startPos, highlightArea)) startPos = void 0;
-    const onMouseMove = (e2) => {
-      if (ref.current === null || props.onSetCenter === void 0) return;
-      const c2 = ((hor ? e2.clientX : e2.clientY) - ref.current.getBoundingClientRect()[hor ? "left" : "top"] + rangeMin) / scale;
-      if (startPos === void 0) {
-        props.onSetCenter(c2);
-      } else {
-        props.onSetCenter(startCenter + c2 - startPos);
-      }
-    };
-    const onMouseUp = (e2) => {
-      mouseDown.current = false;
-      if (ref.current === null) return;
-      const cursorPos2 = new Point(e2.clientX, e2.clientY);
-      const rect = Rect.fromDOMRect(ref.current.getBoundingClientRect());
-      if (!cursorPos2.in(rect)) setForceOverview(false);
-    };
-    mouseDown.current = true;
-    if (startPos === void 0) {
-      onMouseMove(e);
-    }
-    captureMouseEvents(e, onMouseMove, onMouseUp);
-  });
-  return /* @__PURE__ */ jsxRuntimeExports.jsx(
-    "div",
-    {
-      ref,
-      className: "RulerAxis",
-      style: {
-        height: hor ? thickness : "100%",
-        width: hor ? "100%" : thickness,
-        "--thickness": thickness,
-        ...style
-      },
-      children: /* @__PURE__ */ jsxRuntimeExports.jsxs("svg", { xmlns: "http://www.w3.org/2000/svg", style: { borderRadius }, children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("defs", { children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("filter", { x: "0", y: "0", width: "1", height: "1", id: "lightBackgroundFilter", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("feFlood", { result: "bg" }),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("feMerge", { children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("feMergeNode", { in: "bg" }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("feMergeNode", { in: "SourceGraphic" })
-            ] })
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("filter", { x: "0", y: "0", width: "1", height: "1", id: "darkBackgroundFilter", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("feFlood", { result: "bg" }),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("feMerge", { children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("feMergeNode", { in: "bg" }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("feMergeNode", { in: "SourceGraphic" })
-            ] })
-          ] })
-        ] }),
-        preEmptyArea,
-        postEmptyArea,
-        ticks,
-        labels,
-        minDomainLabel,
-        maxDomainLabel,
-        preShadowArea,
-        postShadowArea,
-        cursorTick
-      ] })
-    }
-  );
-}
-function translateAlong(pos, hor) {
-  return `translate(${hor ? pos : 0}, ${!hor ? pos : 0})`;
-}
-function Tick(props) {
-  const tickLength = props.length * (props.tickLength ?? 1 / 3);
-  if (props.horizontal) {
-    return /* @__PURE__ */ jsxRuntimeExports.jsx("line", { className: "tick", x1: 0, x2: 0, y1: props.length - tickLength, y2: props.length });
-  } else {
-    return /* @__PURE__ */ jsxRuntimeExports.jsx("line", { className: "tick", y1: 0, y2: 0, x1: props.length - tickLength, x2: props.length });
-  }
-}
-function TickLabel(props) {
-  const hor = props.horizontal;
-  const fontSize = props.length * (2 / 3);
-  props.length / 3 + 1;
-  const labelAnchor = props.labelAnchor ?? "middle";
-  const className = props.className ?? "";
-  const offset = props.pos ?? 0;
-  const labelBackground = props.labelBackground ?? null;
-  const tickProps = {
-    length: props.length,
-    horizontal: props.horizontal,
-    tickLength: props.tickLength
-  };
-  let style = {};
-  let labelOffset = 0;
-  if (labelAnchor === "before") {
-    style = { textAnchor: props.horizontal ? "end" : "start" };
-    labelOffset = -3;
-  } else if (labelAnchor === "after") {
-    style = { textAnchor: props.horizontal ? "start" : "end" };
-    labelOffset = 3;
-  }
-  const textElement = /* @__PURE__ */ jsxRuntimeExports.jsx(
-    "text",
-    {
-      fontSize,
-      filter: labelBackground ? labelBackground == "light" ? "url(#lightBackgroundFilter)" : "url(#darkBackgroundFilter)" : void 0,
-      transform: hor ? `translate(${labelOffset}, 0)` : `translate(0, ${labelOffset}) rotate(-90)`,
-      style,
-      children: props.label
-    }
-  );
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("g", { className: "labelTick " + className, transform: translateAlong(offset, hor), children: [
-    textElement,
-    /* @__PURE__ */ jsxRuntimeExports.jsx(Tick, { ...tickProps })
-  ] });
-}
-function CursorOverlay(props) {
-  let relCursorPos = typeof props.cursorPos === "function" ? props.cursorPos() : props.cursorPos;
-  const cursorPos = relCursorPos != null ? props.transform.scene2view(asPoint(relCursorPos)) : null;
-  const svgStyle = {
-    position: "absolute",
-    left: 0,
-    top: 0,
-    width: "100%",
-    height: "100%"
-  };
-  const cursor = cursorPos != null ? /* @__PURE__ */ jsxRuntimeExports.jsx("rect", { x: cursorPos.x, y: cursorPos.y, width: 3, height: 3, fill: "white", stroke: "grey", strokeWidth: 1 }) : null;
-  return /* @__PURE__ */ jsxRuntimeExports.jsx(jsxRuntimeExports.Fragment, { children: /* @__PURE__ */ jsxRuntimeExports.jsx("svg", { style: svgStyle, children: cursor }) });
-}
-function createInstanciatedStore(storeName, initializer) {
-  const globalObj2 = globalThis;
-  const STORE_KEY = /* @__PURE__ */ Symbol.for("neoscope.shared_stores." + storeName);
-  if (!globalObj2[STORE_KEY]) {
-    globalObj2[STORE_KEY] = {};
-  }
-  const stores = globalObj2[STORE_KEY];
-  const getVanillaStore = (instance) => {
-    let store = stores[instance];
-    if (!store) {
-      store = createStore(initializer);
-      stores[instance] = store;
-    }
-    return store;
-  };
-  function useInstanciatedStore(instance, selector = (state) => state) {
-    const store = getVanillaStore(instance);
-    return useStore(store, selector);
-  }
-  useInstanciatedStore.getStore = getVanillaStore;
-  useInstanciatedStore.getState = (instance) => getVanillaStore(instance).getState();
-  return useInstanciatedStore;
 }
 function ascending(a2, b) {
   return a2 == null || b == null ? NaN : a2 < b ? -1 : a2 > b ? 1 : a2 >= b ? 0 : NaN;
@@ -19297,6 +18838,14 @@ class Color {
   static clampByte(value) {
     return Math.min(255, Math.max(0, Math.round(value)));
   }
+  lighten(factor = 0.2) {
+    const lightenChannel = (c2) => Color.clampByte(c2 + (255 - c2) * factor);
+    return new Color(lightenChannel(this.r), lightenChannel(this.g), lightenChannel(this.b), this.a);
+  }
+  darken(factor = 0.2) {
+    const darkenChannel = (c2) => Color.clampByte(c2 * (1 - factor));
+    return new Color(darkenChannel(this.r), darkenChannel(this.g), darkenChannel(this.b), this.a);
+  }
   /**
    * Parse a Color, HEX string (#rgb, #rgba, #rrggbb, #rrggbbaa), CSS color name, or RGB/RGBA tuple.
    */
@@ -19732,7 +19281,7 @@ const _BSpline = class _BSpline {
   static formatDasharray(dash) {
     if (!dash || dash === "none") return void 0;
     const values = Array.isArray(dash) ? dash : dash.trim().split(/[\s,]+/).map(Number).filter((n) => !Number.isNaN(n));
-    return values.length > 0 ? values.map((v) => `calc(${v}px / var(--pixelSize))`).join(" ") : void 0;
+    return values.length > 0 ? values.map((v) => `calc(${v}px  * var(--uiScale))`).join(" ") : void 0;
   }
   /**
    * Deserialize a serialized edge path from `edges.paths[i]`:
@@ -19815,7 +19364,7 @@ const _BSpline = class _BSpline {
     if (arrow) {
       const arrowEl = this.renderArrow(arrow.relativePos ?? 0.5, {
         direction: arrow.direction ?? "forward",
-        size: arrow.size ?? 10,
+        size: arrow.size ?? 7,
         strokeWidth: arrow.strokeWidth,
         key: `${keyPrefix}-arrow`,
         stroke,
@@ -19880,7 +19429,7 @@ const _BSpline = class _BSpline {
    */
   renderOnCurve(shape, pos = 0.5, {
     orientation = "forward",
-    size = 10,
+    size = 7,
     strokeWidth,
     key = "on-curve",
     stroke,
@@ -19899,7 +19448,7 @@ const _BSpline = class _BSpline {
     }
     const computedStyle = {
       ...style,
-      transform: `translate(${point2.x}px, ${point2.y}px)${rotationTransform} scale(calc(${size} / var(--pixelSize)))`,
+      transform: `translate(${point2.x}px, ${point2.y}px)${rotationTransform} scale(calc(${size}  * var(--uiScale)))`,
       ...strokeWidth !== void 0 ? { strokeWidth: `calc(${strokeWidth}px / ${size})` } : {}
     };
     if (typeof shape === "string")
@@ -19909,7 +19458,7 @@ const _BSpline = class _BSpline {
   /** Render an SVG <path> chevron arrow at the given relative position `pos`. */
   renderArrow(pos = 0.5, {
     direction = "forward",
-    size = 10,
+    size = 7,
     strokeWidth,
     key = "arrow",
     stroke,
@@ -20010,7 +19559,7 @@ const GraphLayer = memoLayer(
           stroke: n.strokeColor.toHex(),
           style: {
             // Place the node at (x, y) in scene space, then apply a constant screen-pixel size
-            transform: `translate(${n.pos.x}px, ${n.pos.y}px) scale(calc(${n.size} / var(--pixelSize)))`,
+            transform: `translate(${n.pos.x}px, ${n.pos.y}px) scale(calc(${n.size} * var(--uiScale)))`,
             // Compensate node scaling so nodes.line_width stays exact in screen pixels
             strokeWidth: `calc(${n.lineWidth}px / ${n.size})`
           }
@@ -20031,7 +19580,7 @@ const GraphLayer = memoLayer(
           fill: n.fillColor.toHex(),
           stroke: n.strokeColor.toHex(),
           style: {
-            transform: `translate(${n.pos.x}px, ${n.pos.y}px) scale(calc(${haloSize} / var(--pixelSize)))`,
+            transform: `translate(${n.pos.x}px, ${n.pos.y}px) scale(calc(${haloSize}  * var(--uiScale)))`,
             strokeWidth: `calc(${n.lineWidth + 3}px / ${haloSize})`
           }
         }
@@ -20042,9 +19591,9 @@ const GraphLayer = memoLayer(
       return nodeData.flatMap((n, i) => {
         const text = resolveLabelText(nodes.label, i);
         if (!text) return [];
-        const o = Math.sqrt(n.size) + n.lineWidth + 2;
-        const offset = new Point(o, -o);
-        return [renderLabel({ key: `nl-${i}`, text, pos: n.pos, offset, color: n.strokeColor, variant: "node" })];
+        const o = Math.sqrt(n.size) + n.lineWidth;
+        const offset = new Point(-o, o);
+        return [renderLabel({ key: `nl-${i}`, text, pos: n.pos, offset, color: n.fillColor, variant: "node" })];
       });
     }, [nodeData, nodes.label]);
     let edgesMode = edges.mode;
@@ -20084,7 +19633,7 @@ const GraphLayer = memoLayer(
           e.curve.renderPaths({
             keyPrefix: `e-${i}`,
             stroke: e.color.toHex(),
-            style: { strokeWidth: `calc(${e.lineWidth}px / var(--pixelSize))` },
+            style: { strokeWidth: `calc(${e.lineWidth}px  * var(--viewScale))` },
             arrow,
             className: "graph-edge"
           })
@@ -20097,8 +19646,8 @@ const GraphLayer = memoLayer(
       return e.curve.renderPaths({
         keyPrefix: `eh-${i}`,
         className: "graph-edge-halo",
-        stroke: e.color.toHex(),
-        style: { strokeWidth: `calc(${e.lineWidth + 8}px / var(--pixelSize))` },
+        stroke: e.color.lighten(0.3).toHex(),
+        style: { strokeWidth: `calc(${e.lineWidth + 8}px  * var(--uiScale))` },
         ignoreDashArrays: true
       });
     };
@@ -20158,10 +19707,13 @@ function renderLabel({
   className,
   extraStyle
 }) {
-  const haloClass = color2.isDark() ? "graph-label--on-light" : "graph-label--on-dark";
+  const haloClass = color2.isDark(0.2) ? "graph-label--on-light" : "graph-label--on-dark";
   const classes = ["graph-label", haloClass, variant && `graph-label--${variant}`, className].filter(Boolean).join(" ");
-  const style = { transform: `translate(${pos.x}px, ${pos.y}px) scale(calc(1 / var(--pixelSize)))`, ...extraStyle };
-  return /* @__PURE__ */ jsxRuntimeExports.jsx("text", { className: classes, x: offset.x, y: offset.y, fill: color2.toHex(), style, children: text }, key);
+  const style = {
+    transform: `translate(${pos.x}px, ${pos.y}px) scale(var(--uiScale)) translate(${offset.x}px, ${offset.y}px)`,
+    ...extraStyle
+  };
+  return /* @__PURE__ */ jsxRuntimeExports.jsx("text", { className: classes, fill: color2.toHex(), style, children: text }, key);
 }
 function usePulseHighlight(registerCommand) {
   const [pulsedSet, setPulsedSet] = reactExports.useState(() => /* @__PURE__ */ new Set());
@@ -20177,6 +19729,7 @@ function usePulseHighlight(registerCommand) {
     indices.forEach((idx) => {
       const existing = timersRef.current.get(idx);
       if (existing) clearTimeout(existing);
+      if (timeout <= 0) return;
       const timer = setTimeout(() => {
         timersRef.current.delete(idx);
         setPulsedSet((prev) => {
@@ -20201,81 +19754,105 @@ function usePulseHighlight(registerCommand) {
 function Highlighter({ highlighted, pulsing, createHighlight, deps, className }) {
   const permanentSet = reactExports.useMemo(() => new Set(highlighted ?? []), [highlighted]);
   const pulsingSet = reactExports.useMemo(() => new Set(pulsing ?? []), [pulsing]);
-  const nodeCacheRef = reactExports.useRef({
+  const cacheRef = reactExports.useRef({
     deps,
     map: /* @__PURE__ */ new Map()
   });
-  const depsChanged = nodeCacheRef.current.deps.length !== deps.length || deps.some((d, i) => !Object.is(d, nodeCacheRef.current.deps[i]));
-  if (depsChanged) {
-    nodeCacheRef.current = { deps, map: /* @__PURE__ */ new Map() };
+  if (cacheRef.current.deps.length !== deps.length || deps.some((d, i) => !Object.is(d, cacheRef.current.deps[i]))) {
+    cacheRef.current = { deps, map: /* @__PURE__ */ new Map() };
   }
-  const [exitingIds, setExitingIds] = reactExports.useState([]);
-  const prevActiveRef = reactExports.useRef(/* @__PURE__ */ new Set());
-  const activeSet = reactExports.useMemo(() => /* @__PURE__ */ new Set([...permanentSet, ...pulsingSet]), [permanentSet, pulsingSet]);
+  const [trackedIds, setTrackedIds] = reactExports.useState(() => /* @__PURE__ */ new Set([...permanentSet, ...pulsingSet]));
+  const [enteredIds, setEnteredIds] = reactExports.useState(() => /* @__PURE__ */ new Set());
+  const [pulsingIds, setPulsingIds] = reactExports.useState(() => new Set(pulsingSet));
+  let ids = trackedIds;
+  let newPulsingIds = pulsingIds;
+  for (const id of permanentSet) {
+    if (!ids.has(id)) {
+      if (ids === trackedIds) ids = new Set(trackedIds);
+      ids.add(id);
+    }
+  }
+  for (const id of pulsingSet) {
+    if (!ids.has(id)) {
+      if (ids === trackedIds) ids = new Set(trackedIds);
+      ids.add(id);
+    }
+    if (!newPulsingIds.has(id)) {
+      if (newPulsingIds === pulsingIds) newPulsingIds = new Set(pulsingIds);
+      newPulsingIds.add(id);
+    }
+  }
+  if (ids !== trackedIds) setTrackedIds(ids);
+  if (newPulsingIds !== pulsingIds) setPulsingIds(newPulsingIds);
   reactExports.useEffect(() => {
-    const newlyInactive = [];
-    prevActiveRef.current.forEach((id) => {
-      if (!activeSet.has(id)) {
-        newlyInactive.push(id);
-      }
-    });
-    prevActiveRef.current = activeSet;
-    if (newlyInactive.length > 0 || exitingIds.some((id) => activeSet.has(id))) {
-      setExitingIds((prev) => {
-        const next = new Set(prev.filter((id) => !activeSet.has(id)));
-        newlyInactive.forEach((id) => next.add(id));
-        return Array.from(next);
+    const missing = Array.from(ids).filter((id) => !enteredIds.has(id));
+    if (missing.length === 0) return;
+    const raf = requestAnimationFrame(() => {
+      setEnteredIds((prev) => {
+        const next = new Set(prev);
+        missing.forEach((id) => next.add(id));
+        return next;
       });
-    }
-  }, [activeSet]);
-  const handleExited = reactExports.useCallback((id) => {
-    nodeCacheRef.current.map.delete(id);
-    setExitingIds((prev) => prev.includes(id) ? prev.filter((item) => item !== id) : prev);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [ids, enteredIds]);
+  const stopPulsing = reactExports.useCallback((id) => {
+    setPulsingIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
   }, []);
-  const allIds = reactExports.useMemo(() => {
-    const combined = new Set(activeSet);
-    exitingIds.forEach((id) => combined.add(id));
-    return Array.from(combined);
-  }, [activeSet, exitingIds]);
-  if (allIds.length === 0) return null;
-  return /* @__PURE__ */ jsxRuntimeExports.jsx("g", { className, children: allIds.map((id) => {
-    const isActive = activeSet.has(id);
-    const isPulsing = pulsingSet.has(id);
-    if (!nodeCacheRef.current.map.has(id)) {
-      nodeCacheRef.current.map.set(id, createHighlight(id));
-    }
-    return /* @__PURE__ */ jsxRuntimeExports.jsx(HighlighterItem, { id, active: isActive, pulsing: isPulsing, onExited: handleExited, children: nodeCacheRef.current.map.get(id) }, id);
-  }) });
-}
-function HighlighterItem({
-  id,
-  active,
-  pulsing,
-  onExited,
-  children
-}) {
-  const [visible, setVisible] = reactExports.useState(false);
-  reactExports.useEffect(() => {
-    if (active) {
-      const raf = requestAnimationFrame(() => setVisible(true));
-      return () => cancelAnimationFrame(raf);
-    } else {
-      setVisible(false);
-    }
-  }, [active]);
-  if (!children) return null;
-  return /* @__PURE__ */ jsxRuntimeExports.jsx(
-    "g",
-    {
-      className: `neoscope-halo-group${visible ? " is-visible" : ""}${pulsing && visible ? " is-pulsing" : ""}`,
-      onTransitionEnd: (e) => {
-        if (e.target === e.currentTarget && e.propertyName === "opacity" && !active) {
-          onExited(id);
-        }
-      },
-      children
-    }
+  const removeId = reactExports.useCallback(
+    (id) => {
+      cacheRef.current.map.delete(id);
+      setTrackedIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      setEnteredIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      stopPulsing(id);
+    },
+    [stopPulsing]
   );
+  if (ids.size === 0) return null;
+  return /* @__PURE__ */ jsxRuntimeExports.jsx("g", { className, children: Array.from(ids).map((id) => {
+    const isPulsingRequested = pulsingSet.has(id);
+    const isPulsing = newPulsingIds.has(id);
+    const isActive = isPulsingRequested || permanentSet.has(id);
+    const isVisible = isActive && enteredIds.has(id);
+    if (!cacheRef.current.map.has(id)) cacheRef.current.map.set(id, createHighlight(id));
+    const content = cacheRef.current.map.get(id);
+    if (!content) return null;
+    return /* @__PURE__ */ jsxRuntimeExports.jsx(
+      "g",
+      {
+        className: `neoscope-halo-group${isVisible ? " is-visible" : ""}`,
+        onTransitionEnd: (e) => {
+          if (e.target === e.currentTarget && e.propertyName === "opacity" && !isActive) removeId(id);
+        },
+        children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+          "g",
+          {
+            className: `neoscope-halo-pulse${isPulsing ? " is-pulsing" : ""}`,
+            onAnimationIteration: () => {
+              if (!isPulsingRequested) stopPulsing(id);
+            },
+            children: content
+          }
+        )
+      },
+      id
+    );
+  }) });
 }
 const LayerSchemas = {
   ColorMap: ColorMapSchema,
@@ -20293,6 +19870,8 @@ function LayersRenderer({ layersStore, sceneDomain, pixelSize }) {
     (layers) => Object.keys(layers).sort((a2, b) => layers[a2].z_index - layers[b].z_index),
     shallow
   );
+  const UI_MIN_SCALE = 0.4, UI_MAX_SCALE = 2.5, UI_SCALE_EXP = 0.2;
+  const uiScale = Math.min(Math.max(Math.pow(pixelSize, UI_SCALE_EXP), UI_MIN_SCALE), UI_MAX_SCALE) / pixelSize;
   return /* @__PURE__ */ jsxRuntimeExports.jsxs(
     "svg",
     {
@@ -20303,7 +19882,9 @@ function LayersRenderer({ layersStore, sceneDomain, pixelSize }) {
         left: 0,
         width: "100%",
         height: "100%",
-        "--pixelSize": pixelSize
+        "--pixelSize": pixelSize,
+        "--viewScale": 1 / pixelSize,
+        "--uiScale": uiScale
       },
       viewBox: `${sceneDomain.left - 0.5} ${sceneDomain.top - 0.5} ${sceneDomain.width + 0.5} ${sceneDomain.height + 0.5}`,
       preserveAspectRatio: "none",
@@ -20334,7 +19915,6 @@ const LayerItem = React.memo(function LayerItem2({
   const model = layerStore.use();
   const LayerComponent = LAYER_COMPONENTS[model.layer_type];
   if (!LayerComponent) throw new Error(`Unknown layer type: ${model.layer_type}`);
-  console.log(`Rendering layer: ${name}, type=${model.layer_type}, z_index=${model.z_index}, pixelSize=${pixelSize}`);
   return /* @__PURE__ */ jsxRuntimeExports.jsx(
     "g",
     {
@@ -20346,6 +19926,550 @@ const LayerItem = React.memo(function LayerItem2({
     }
   );
 });
+const usePassiveLayoutEffect = React[typeof document !== "undefined" && document.createElement !== void 0 ? "useLayoutEffect" : "useEffect"];
+const useLatest = (current) => {
+  const storedValue = reactExports.useRef(current);
+  reactExports.useEffect(() => {
+    storedValue.current = current;
+  });
+  return storedValue;
+};
+function _ref() {
+}
+function useResizeObserver(target, callback, options = {}) {
+  const resizeObserver = getResizeObserver(options.polyfill);
+  const storedCallback = useLatest(callback);
+  usePassiveLayoutEffect(() => {
+    let didUnsubscribe = false;
+    const targetEl = target && "current" in target ? target.current : target;
+    if (!targetEl) return _ref;
+    function cb(entry, observer) {
+      if (didUnsubscribe) return;
+      storedCallback.current(entry, observer);
+    }
+    resizeObserver.subscribe(targetEl, cb);
+    return () => {
+      didUnsubscribe = true;
+      resizeObserver.unsubscribe(targetEl, cb);
+    };
+  }, [target, resizeObserver, storedCallback]);
+  return resizeObserver.observer;
+}
+function createResizeObserver(polyfill) {
+  let ticking = false;
+  let allEntries = [];
+  const callbacks = /* @__PURE__ */ new Map();
+  const observer = new (polyfill || window.ResizeObserver)((entries, obs) => {
+    allEntries = allEntries.concat(entries);
+    function _ref2() {
+      const triggered = /* @__PURE__ */ new Set();
+      for (let i = 0; i < allEntries.length; i++) {
+        if (triggered.has(allEntries[i].target)) continue;
+        triggered.add(allEntries[i].target);
+        const cbs = callbacks.get(allEntries[i].target);
+        cbs === null || cbs === void 0 ? void 0 : cbs.forEach((cb) => cb(allEntries[i], obs));
+      }
+      allEntries = [];
+      ticking = false;
+    }
+    if (!ticking) {
+      window.requestAnimationFrame(_ref2);
+    }
+    ticking = true;
+  });
+  return {
+    observer,
+    subscribe(target, callback) {
+      var _callbacks$get;
+      observer.observe(target);
+      const cbs = (_callbacks$get = callbacks.get(target)) !== null && _callbacks$get !== void 0 ? _callbacks$get : [];
+      cbs.push(callback);
+      callbacks.set(target, cbs);
+    },
+    unsubscribe(target, callback) {
+      var _callbacks$get2;
+      const cbs = (_callbacks$get2 = callbacks.get(target)) !== null && _callbacks$get2 !== void 0 ? _callbacks$get2 : [];
+      if (cbs.length === 1) {
+        observer.unobserve(target);
+        callbacks.delete(target);
+        return;
+      }
+      const cbIndex = cbs.indexOf(callback);
+      if (cbIndex !== -1) cbs.splice(cbIndex, 1);
+      callbacks.set(target, cbs);
+    }
+  };
+}
+let _resizeObserver;
+const getResizeObserver = (polyfill) => !_resizeObserver ? _resizeObserver = createResizeObserver(polyfill) : _resizeObserver;
+function useSize(target) {
+  const [size, setSize] = React.useState(new Point(0, 0));
+  React.useLayoutEffect(() => {
+    const width = target.current?.getBoundingClientRect().width;
+    const height = target.current?.getBoundingClientRect().height;
+    setSize(new Point(height, width));
+  }, [target]);
+  useResizeObserver(target.current, (entry) => {
+    const { width, height } = entry.contentRect;
+    setSize(new Point(height, width));
+  });
+  return size;
+}
+function useEventListener(ref, event2, listener, options) {
+  reactExports.useEffect(() => {
+    const node = ref.current;
+    if (!node) {
+      return;
+    }
+    const listenerWrapper = ((e) => listener(e));
+    node.addEventListener(event2, listenerWrapper, options);
+    return () => node.removeEventListener(event2, listenerWrapper);
+  }, [ref, event2, listener, options]);
+}
+const EventListenerMode = { capture: true };
+function captureMouseEvents(e, onMousemove, onMouseup) {
+  const mouseupListener = (e2) => {
+    onMouseup(e2);
+    e2.preventDefault();
+    e2.stopPropagation();
+    restoreGlobalMouseEvents();
+    document.removeEventListener("mouseup", mouseupListener, EventListenerMode);
+    document.removeEventListener("mousemove", mousemoveListener, EventListenerMode);
+  };
+  const mousemoveListener = (e2) => {
+    onMousemove(e2);
+    e2.preventDefault();
+    e2.stopPropagation();
+  };
+  preventGlobalMouseEvents();
+  document.addEventListener("mouseup", mouseupListener, EventListenerMode);
+  document.addEventListener("mousemove", mousemoveListener, EventListenerMode);
+  e.preventDefault();
+  e.stopPropagation();
+}
+function preventGlobalMouseEvents() {
+  document.body.style.pointerEvents = "none";
+}
+function restoreGlobalMouseEvents() {
+  document.body.style.pointerEvents = "auto";
+}
+function isValidNumber(n) {
+  return n !== void 0 && n !== null && typeof n === "number" && !isNaN(n);
+}
+function validNumber(n, defaultN) {
+  return isValidNumber(n) ? n : defaultN;
+}
+function linspace(start, end, step, roundStart = false, skipStep) {
+  const a2 = new Array();
+  let i = roundStart ? Math.ceil(start / step) * step : start;
+  while (i <= end) {
+    if (skipStep === void 0 ? true : i % skipStep) {
+      a2.push(i);
+    }
+    i += step;
+  }
+  return a2;
+}
+function optiLog10Step(scale, minStepSize = 30) {
+  const log10 = Math.log10(minStepSize / scale);
+  const a2 = Math.trunc(log10);
+  const b = log10 - a2;
+  if (a2 >= 0 && b > 0.69897) {
+    return 10 ** (a2 + 1);
+  } else if (a2 > 0 && b <= 0.39794) {
+    return 10 ** a2 * 2.5;
+  } else if (log10 >= 0) {
+    return 10 ** a2 * 5;
+  } else {
+    return 1;
+  }
+}
+function inInterval(i, interval, margin = 0) {
+  return interval.start - margin <= i && i <= interval.end + margin;
+}
+function HorizontalRuler({ thickness, zoomController, cursorGroup, style }) {
+  return /* @__PURE__ */ jsxRuntimeExports.jsx(
+    RulerAxis,
+    {
+      orientation: "horizontal",
+      center: () => zoomController.state.center.x,
+      cursorPos: () => cursorGroup != null ? useCursorStore(cursorGroup, (state) => state.cursorPos ? Math.round(state.cursorPos.x) : null) : null,
+      onPanCenter: (delta) => zoomController.panHorizontallyBy(delta),
+      onSetCenter: (x) => zoomController.setCenterX(x),
+      axisInterval: { start: zoomController.state.sceneDomain.left, end: zoomController.state.sceneDomain.right },
+      style,
+      thickness,
+      scale: () => zoomController.state.scale
+    }
+  );
+}
+function VerticalRuler({ thickness, zoomController, cursorGroup, style }) {
+  return /* @__PURE__ */ jsxRuntimeExports.jsx(
+    RulerAxis,
+    {
+      orientation: "vertical",
+      center: () => zoomController.state.center.y,
+      cursorPos: () => cursorGroup != null ? useCursorStore(cursorGroup, (state) => state.cursorPos ? Math.round(state.cursorPos.y) : null) : null,
+      onPanCenter: (delta) => zoomController.panVerticallyBy(delta),
+      onSetCenter: (y) => zoomController.setCenterY(y),
+      axisInterval: { start: zoomController.state.sceneDomain.top, end: zoomController.state.sceneDomain.bottom },
+      style,
+      thickness,
+      scale: () => zoomController.state.scale
+    }
+  );
+}
+function RulerAxis(props) {
+  const hor = props.orientation === "horizontal";
+  const thickness = props.thickness ?? 20;
+  const style = props.style ?? {};
+  const ref = reactExports.useRef(null);
+  const size = useSize(ref);
+  const axisSize = hor ? size.x : size.y;
+  let highlightArea = null;
+  const [forceOverview, setForceOverview] = reactExports.useState(false);
+  let preEmptyArea, postEmptyArea, preShadowArea, postShadowArea, ticks;
+  let borderRadius = `${thickness / 2} px`;
+  let labels, minDomainLabel, maxDomainLabel;
+  let cursorTick;
+  const domainMin = validNumber(props.axisInterval.start, 0);
+  const domainMax = validNumber(props.axisInterval.end, 1);
+  let scale = validNumber(props.scale?.(), 1);
+  let center = validNumber(props.center?.(), (domainMin + domainMax) / 2);
+  if (forceOverview) {
+    const halfRange = axisSize / scale / 2;
+    highlightArea = { start: Math.round(center - halfRange), end: Math.round(center + halfRange) };
+    scale = axisSize / (domainMax - domainMin);
+    center = (domainMin + domainMax) / 2;
+  }
+  const axisRange = axisSize / scale;
+  const rangeMin = center - axisRange / 2;
+  const rangeMax = center + axisRange / 2;
+  const highlightMin = highlightArea?.start;
+  const highlightMax = highlightArea?.end;
+  const cursorPos = typeof props.cursorPos === "function" ? props.cursorPos() : props.cursorPos;
+  if (cursorPos != null) {
+    const cursorTickPos = (cursorPos - rangeMin + 0.5) * scale;
+    cursorTick = /* @__PURE__ */ jsxRuntimeExports.jsxs("g", { transform: translateAlong(cursorTickPos, hor), className: "cursorTick", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx(
+        "rect",
+        {
+          x: hor ? -18 : 0,
+          y: hor ? 0 : -18,
+          width: hor ? 36 : thickness,
+          height: hor ? thickness : 36,
+          rx: thickness / 5,
+          ry: thickness / 5
+        }
+      ),
+      /* @__PURE__ */ jsxRuntimeExports.jsx(TickLabel, { length: thickness, horizontal: hor, label: cursorPos.toString() })
+    ] });
+  }
+  const preEmptyAreaSize = Math.max(0, (domainMin - rangeMin) * scale - 1);
+  const postEmptyAreaSize = Math.max(0, (rangeMax - domainMax) * scale - 1);
+  [preEmptyArea, postEmptyArea, minDomainLabel, maxDomainLabel, labels, ticks, borderRadius] = reactExports.useMemo(() => {
+    const textWidth = (text, pad = 3) => {
+      if (typeof text == "number") {
+        text = text.toString();
+      }
+      return text.toString().length * thickness / 2.5 + pad;
+    };
+    const preEmptyArea2 = /* @__PURE__ */ jsxRuntimeExports.jsx(
+      "rect",
+      {
+        className: "out-of-domain",
+        x: 0,
+        y: 0,
+        height: hor ? thickness : preEmptyAreaSize,
+        width: !hor ? thickness : preEmptyAreaSize
+      }
+    );
+    const postEmptyArea2 = /* @__PURE__ */ jsxRuntimeExports.jsx(
+      "rect",
+      {
+        className: "out-of-domain",
+        x: hor ? axisSize - postEmptyAreaSize : 0,
+        y: !hor ? axisSize - postEmptyAreaSize : 0,
+        height: hor ? thickness : postEmptyAreaSize,
+        width: !hor ? thickness : postEmptyAreaSize
+      }
+    );
+    const skipIntervals = new Array();
+    const firstTickPos = (domainMin - rangeMin) * scale;
+    const firstLabel = /* @__PURE__ */ jsxRuntimeExports.jsx(
+      TickLabel,
+      {
+        className: "BoundariesLabelTick",
+        length: thickness,
+        tickLength: 1,
+        horizontal: hor,
+        label: domainMin.toString(),
+        labelAnchor: "after",
+        pos: firstTickPos
+      }
+    );
+    const firstTickInterval = {
+      start: firstTickPos,
+      end: firstTickPos + textWidth(domainMin)
+    };
+    if (firstTickInterval.end >= 0) {
+      skipIntervals.push(firstTickInterval);
+    }
+    const endTickPos = (domainMax - rangeMin) * scale;
+    const endLabel = /* @__PURE__ */ jsxRuntimeExports.jsx(
+      TickLabel,
+      {
+        className: "BoundariesLabelTick",
+        length: thickness,
+        tickLength: 1,
+        horizontal: hor,
+        label: domainMax.toString(),
+        labelAnchor: "before",
+        pos: endTickPos
+      }
+    );
+    const endTickInterval = {
+      start: endTickPos - textWidth(domainMax),
+      end: endTickPos
+    };
+    if (endTickInterval.start <= axisSize) {
+      skipIntervals.push(endTickInterval);
+    }
+    const labelStep = optiLog10Step(scale, 80);
+    const tickStep = optiLog10Step(scale, 12);
+    const tickMin = Math.max(domainMin, rangeMin);
+    const tickMax = Math.min(domainMax, rangeMax);
+    labels = linspace(tickMin, tickMax, labelStep, true).map((pos, i, { length }) => {
+      const tickPos = (pos - rangeMin + 0.5) * scale;
+      if (skipIntervals.findIndex((v) => inInterval(tickPos, v, 10)) >= 0) {
+        return;
+      }
+      return /* @__PURE__ */ jsxRuntimeExports.jsx(
+        TickLabel,
+        {
+          className: "BoundariesLabelTick",
+          length: thickness,
+          horizontal: hor,
+          label: Math.round(pos).toString(),
+          pos: tickPos
+        },
+        pos
+      );
+    });
+    ticks = linspace(tickMin, tickMax, tickStep, true, labelStep).map((pos, i, { length }) => {
+      const tickPos = (pos - rangeMin + 0.5) * scale;
+      if (skipIntervals.findIndex((v) => inInterval(tickPos, v, 2)) >= 0) {
+        return;
+      }
+      return /* @__PURE__ */ jsxRuntimeExports.jsx("g", { transform: translateAlong(tickPos, hor), children: /* @__PURE__ */ jsxRuntimeExports.jsx(Tick, { length: thickness, horizontal: hor }) }, pos);
+    });
+    const minRadius = Math.min((tickMin - domainMin) * scale, thickness / 2);
+    const maxRadius = Math.min((domainMax - tickMax) * scale, thickness / 2);
+    const borderRadius2 = hor ? `${minRadius}px ${maxRadius}px 0 0` : `${minRadius}px 0 0 ${maxRadius}px`;
+    return [preEmptyArea2, postEmptyArea2, firstLabel, endLabel, labels, ticks, borderRadius2];
+  }, [axisSize, domainMin, domainMax, center, scale]);
+  [preShadowArea, postShadowArea] = reactExports.useMemo(() => {
+    const highlightAreaSize = highlightArea ? (highlightArea.end - highlightArea.start) * scale : 0;
+    const preShadowAreaSize = highlightMin ? Math.max(0, (highlightMin - rangeMin) * scale - 1) : 0;
+    const labelInside = highlightAreaSize > thickness * 5;
+    const preShadowArea2 = highlightAreaSize ? /* @__PURE__ */ jsxRuntimeExports.jsxs("g", { transform: translateAlong(preEmptyAreaSize, hor), children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx(
+        "rect",
+        {
+          className: "shadow",
+          x: 0,
+          y: 0,
+          height: hor ? thickness : preShadowAreaSize,
+          width: !hor ? thickness : preShadowAreaSize
+        }
+      ),
+      /* @__PURE__ */ jsxRuntimeExports.jsx(
+        TickLabel,
+        {
+          className: "BoundariesLabelTick HighlightLabelTick",
+          length: thickness,
+          tickLength: 1,
+          horizontal: hor,
+          label: highlightMin?.toString() ?? "",
+          labelAnchor: labelInside ? "after" : "before",
+          pos: preShadowAreaSize,
+          labelBackground: labelInside ? "light" : "dark"
+        }
+      )
+    ] }) : /* @__PURE__ */ jsxRuntimeExports.jsx("g", {});
+    const postShadowAreaSize = highlightMax ? Math.max(0, (rangeMax - highlightMax) * scale - 1) : 0;
+    const postShadowArea2 = highlightAreaSize ? /* @__PURE__ */ jsxRuntimeExports.jsxs("g", { transform: translateAlong(axisSize - postEmptyAreaSize - postShadowAreaSize, hor), children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx(
+        "rect",
+        {
+          className: "shadow",
+          x: 0,
+          y: 0,
+          height: hor ? thickness : postShadowAreaSize,
+          width: !hor ? thickness : postShadowAreaSize
+        }
+      ),
+      /* @__PURE__ */ jsxRuntimeExports.jsx(
+        TickLabel,
+        {
+          className: "BoundariesLabelTick HighlightLabelTick",
+          length: thickness,
+          tickLength: 1,
+          horizontal: hor,
+          label: highlightMax?.toString() ?? "",
+          labelAnchor: labelInside ? "before" : "after",
+          labelBackground: labelInside ? "light" : "dark"
+        }
+      )
+    ] }) : /* @__PURE__ */ jsxRuntimeExports.jsx("g", {});
+    return [preShadowArea2, postShadowArea2];
+  }, [axisSize, domainMin, domainMax, center, scale, highlightMin, highlightMax]);
+  const mouseDown = reactExports.useRef(false);
+  useEventListener(ref, "wheel", (e) => {
+    if (props.onPanCenter === void 0) return;
+    e.preventDefault();
+    props.onPanCenter(e.deltaY / scale);
+  });
+  useEventListener(ref, "mouseenter", (e) => {
+    const isDomainOutOfRange = domainMin - rangeMin < 0 || domainMax - rangeMax > 0;
+    if (props.onSetCenter === void 0 || !isDomainOutOfRange) return;
+    e.preventDefault();
+    if (!mouseDown.current) setForceOverview(true);
+  });
+  useEventListener(ref, "mouseleave", (e) => {
+    if (props.onSetCenter === void 0) return;
+    e.preventDefault();
+    if (!mouseDown.current) setForceOverview(false);
+  });
+  useEventListener(ref, "mousedown", (e) => {
+    if (ref.current === null || props.onSetCenter === void 0 || !forceOverview) return;
+    let startPos = ((hor ? e.clientX : e.clientY) - ref.current.getBoundingClientRect()[hor ? "left" : "top"] + rangeMin) / scale;
+    const startCenter = props.center?.() ?? center;
+    if (!highlightArea || !inInterval(startPos, highlightArea)) startPos = void 0;
+    const onMouseMove = (e2) => {
+      if (ref.current === null || props.onSetCenter === void 0) return;
+      const c2 = ((hor ? e2.clientX : e2.clientY) - ref.current.getBoundingClientRect()[hor ? "left" : "top"] + rangeMin) / scale;
+      if (startPos === void 0) {
+        props.onSetCenter(c2);
+      } else {
+        props.onSetCenter(startCenter + c2 - startPos);
+      }
+    };
+    const onMouseUp = (e2) => {
+      mouseDown.current = false;
+      if (ref.current === null) return;
+      const cursorPos2 = new Point(e2.clientX, e2.clientY);
+      const rect = Rect.fromDOMRect(ref.current.getBoundingClientRect());
+      if (!cursorPos2.in(rect)) setForceOverview(false);
+    };
+    mouseDown.current = true;
+    if (startPos === void 0) {
+      onMouseMove(e);
+    }
+    captureMouseEvents(e, onMouseMove, onMouseUp);
+  });
+  return /* @__PURE__ */ jsxRuntimeExports.jsx(
+    "div",
+    {
+      ref,
+      className: "RulerAxis",
+      style: {
+        height: hor ? thickness : "100%",
+        width: hor ? "100%" : thickness,
+        "--thickness": thickness,
+        ...style
+      },
+      children: /* @__PURE__ */ jsxRuntimeExports.jsxs("svg", { xmlns: "http://www.w3.org/2000/svg", style: { borderRadius }, children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("defs", { children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("filter", { x: "0", y: "0", width: "1", height: "1", id: "lightBackgroundFilter", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("feFlood", { result: "bg" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("feMerge", { children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("feMergeNode", { in: "bg" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("feMergeNode", { in: "SourceGraphic" })
+            ] })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("filter", { x: "0", y: "0", width: "1", height: "1", id: "darkBackgroundFilter", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("feFlood", { result: "bg" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("feMerge", { children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("feMergeNode", { in: "bg" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("feMergeNode", { in: "SourceGraphic" })
+            ] })
+          ] })
+        ] }),
+        preEmptyArea,
+        postEmptyArea,
+        ticks,
+        labels,
+        minDomainLabel,
+        maxDomainLabel,
+        preShadowArea,
+        postShadowArea,
+        cursorTick
+      ] })
+    }
+  );
+}
+function translateAlong(pos, hor) {
+  return `translate(${hor ? pos : 0}, ${!hor ? pos : 0})`;
+}
+function Tick(props) {
+  const tickLength = props.length * (props.tickLength ?? 1 / 3);
+  if (props.horizontal) {
+    return /* @__PURE__ */ jsxRuntimeExports.jsx("line", { className: "tick", x1: 0, x2: 0, y1: props.length - tickLength, y2: props.length });
+  } else {
+    return /* @__PURE__ */ jsxRuntimeExports.jsx("line", { className: "tick", y1: 0, y2: 0, x1: props.length - tickLength, x2: props.length });
+  }
+}
+function TickLabel(props) {
+  const hor = props.horizontal;
+  const fontSize = props.length * (2 / 3);
+  props.length / 3 + 1;
+  const labelAnchor = props.labelAnchor ?? "middle";
+  const className = props.className ?? "";
+  const offset = props.pos ?? 0;
+  const labelBackground = props.labelBackground ?? null;
+  const tickProps = {
+    length: props.length,
+    horizontal: props.horizontal,
+    tickLength: props.tickLength
+  };
+  let style = {};
+  let labelOffset = 0;
+  if (labelAnchor === "before") {
+    style = { textAnchor: props.horizontal ? "end" : "start" };
+    labelOffset = -3;
+  } else if (labelAnchor === "after") {
+    style = { textAnchor: props.horizontal ? "start" : "end" };
+    labelOffset = 3;
+  }
+  const textElement = /* @__PURE__ */ jsxRuntimeExports.jsx(
+    "text",
+    {
+      fontSize,
+      filter: labelBackground ? labelBackground == "light" ? "url(#lightBackgroundFilter)" : "url(#darkBackgroundFilter)" : void 0,
+      transform: hor ? `translate(${labelOffset}, 0)` : `translate(0, ${labelOffset}) rotate(-90)`,
+      style,
+      children: props.label
+    }
+  );
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("g", { className: "labelTick " + className, transform: translateAlong(offset, hor), children: [
+    textElement,
+    /* @__PURE__ */ jsxRuntimeExports.jsx(Tick, { ...tickProps })
+  ] });
+}
+function CursorOverlay(props) {
+  let relCursorPos = typeof props.cursorPos === "function" ? props.cursorPos() : props.cursorPos;
+  const cursorPos = relCursorPos != null ? props.transform.scene2view(asPoint(relCursorPos)) : null;
+  const svgStyle = {
+    position: "absolute",
+    left: 0,
+    top: 0,
+    width: "100%",
+    height: "100%"
+  };
+  const cursor = cursorPos != null ? /* @__PURE__ */ jsxRuntimeExports.jsx("rect", { x: cursorPos.x, y: cursorPos.y, width: 3, height: 3, fill: "white", stroke: "grey", strokeWidth: 1 }) : null;
+  return /* @__PURE__ */ jsxRuntimeExports.jsx(jsxRuntimeExports.Fragment, { children: /* @__PURE__ */ jsxRuntimeExports.jsx("svg", { style: svgStyle, children: cursor }) });
+}
 function WidgetLoadingBar() {
   let { loading } = useResourceLoading();
   if (loading === null) return null;
@@ -20358,24 +20482,91 @@ function WidgetLoadingBar() {
     }
   );
 }
+function ZoomViewport({
+  zoomState,
+  zoomController,
+  viewportRef,
+  pixelSize,
+  leftRuler = true,
+  topRuler = true,
+  cursorGroup,
+  roundViewportCorners = false,
+  children
+}) {
+  const thickness = 15;
+  const bRad = thickness / 2;
+  const anyRuler = leftRuler || topRuler;
+  const sceneSize = zoomState.sceneDomain.size.multiply(zoomState.scale);
+  const viewTopLeft = zoomState.zoomArea.viewSize.half().subtract(zoomState.center.subtract(zoomState.sceneDomain.topLeft).multiply(zoomState.scale));
+  const sceneTransform = {
+    width: `${sceneSize.x}px`,
+    height: `${sceneSize.y}px`,
+    position: "absolute",
+    left: `${viewTopLeft.x}px`,
+    top: `${viewTopLeft.y}px`
+  };
+  const rulerProps = { thickness, zoomController, cursorGroup };
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs(
+    "div",
+    {
+      className: "Viewport2DWidget",
+      style: {
+        display: "grid",
+        gridTemplateColumns: leftRuler ? `${thickness}px 1fr` : "1fr",
+        gridTemplateRows: topRuler ? `${thickness}px 1fr` : "1fr"
+      },
+      children: [
+        leftRuler && /* @__PURE__ */ jsxRuntimeExports.jsx(VerticalRuler, { style: { gridRow: topRuler ? 2 : 1, gridColumn: 1 }, ...rulerProps }),
+        topRuler && /* @__PURE__ */ jsxRuntimeExports.jsx(HorizontalRuler, { style: { gridRow: 1, gridColumn: leftRuler ? 2 : 1 }, ...rulerProps }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs(
+          "div",
+          {
+            ref: viewportRef,
+            className: "Viewport2DContainer",
+            style: {
+              gridRow: topRuler ? 2 : 1,
+              gridColumn: leftRuler ? 2 : 1,
+              cursor: "crosshair",
+              borderRadius: roundViewportCorners ? `${anyRuler ? 0 : bRad}px ${topRuler ? 0 : bRad}px ${bRad}px ${leftRuler ? 0 : bRad}px` : void 0
+            },
+            children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "Viewport2D", children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: sceneTransform, children: children({ pixelSize, zoomState }) }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx(WidgetLoadingBar, {})
+              ] }),
+              cursorGroup != null && /* @__PURE__ */ jsxRuntimeExports.jsx(
+                CursorOverlay,
+                {
+                  sceneDomain: zoomState.sceneDomain,
+                  cursorPos: () => useCursorStore(cursorGroup, (state) => state.cursorPos || null),
+                  transform: zoomState
+                }
+              )
+            ]
+          }
+        )
+      ]
+    }
+  );
+}
 const View2DSchema = {
+  ...ViewerWidgetSchema,
   layers: recordOfDiscriminated("layer_type", LayerSchemas),
   domain: fieldRectOrNull(),
   leftRuler: field(true),
   topRuler: field(true),
+  cursorGroup: field(null),
+  transformGroup: field(null),
   onClick: event(),
   resetView: command(),
   onShowRect: command()
 };
 const [createView2DStore, view2DStore] = createNeoscopeStore(View2DSchema);
-const useCursorStore = createInstanciatedStore("ImageViewer.cursor", (set) => ({
-  cursorPos: null,
-  setCursorPos: (pos) => set({ cursorPos: pos })
-}));
-const View2D = () => {
-  const syncCursor = 0;
-  const { onClick, resetView, onShowRect, leftRuler, topRuler } = view2DStore.use();
-  const domain = view2DStore.use(
+const View2D = ({ store }) => {
+  const { onClick, resetView, onShowRect, leftRuler, topRuler, cursorGroup, transformGroup } = store.use();
+  const fallbackCursorId = reactExports.useId();
+  const activeCursorGroup = cursorGroup ?? fallbackCursorId;
+  const domain = store.use(
     (s2) => {
       let d = asRectOrNull(s2.domain);
       if (!d) {
@@ -20388,113 +20579,38 @@ const View2D = () => {
     },
     (a2, b) => a2.equals(b)
   );
-  const [zoomState, zoomController, ref] = useZoomTransform(domain, 50);
+  const [zoomState, zoomController, ref] = useZoomTransform(domain, 50, void 0, transformGroup);
   useSceneMouseEventListener(
     zoomController,
     { onClick: (ev) => onClick(ev.cursor.y, ev.cursor.x, ev.modifiers) },
-    useCursorStore.getState(syncCursor).setCursorPos
+    useCursorStore.getState(activeCursorGroup).setCursorPos
   );
   resetView(() => zoomController.setZoom(0));
   onShowRect((rect, animate) => {
     zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : void 0);
   });
-  const t = zoomState;
-  const sceneSize = t.sceneDomain.size.multiply(zoomState.scale);
-  const viewTopLeft = t.zoomArea.viewSize.half().subtract(t.center.subtract(t.sceneDomain.topLeft).multiply(t.scale));
-  const sceneTransform = {
-    width: `${sceneSize.x}px`,
-    height: `${sceneSize.y}px`,
-    position: "absolute",
-    left: `${viewTopLeft.x}px`,
-    top: `${viewTopLeft.y}px`
-  };
   const pixelSize = zoomState.scale * domain.width / zoomState.sceneDomain.width;
-  const rulerProps = {
-    thickness: 15,
-    zoomController,
-    cursorInstance: syncCursor
-  };
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs(
-    "div",
+  return /* @__PURE__ */ jsxRuntimeExports.jsx(
+    ZoomViewport,
     {
-      className: "ImageViewerWidget",
-      style: {
-        display: "grid",
-        gridTemplateColumns: leftRuler ? `${rulerProps.thickness}px 1fr` : "1fr",
-        gridTemplateRows: topRuler ? `${rulerProps.thickness}px 1fr` : "1fr"
-      },
-      children: [
-        leftRuler && /* @__PURE__ */ jsxRuntimeExports.jsx(VerticalRuler, { style: { gridRow: topRuler ? 2 : 1, gridColumn: 1 }, ...rulerProps }),
-        topRuler && /* @__PURE__ */ jsxRuntimeExports.jsx(HorizontalRuler, { style: { gridRow: 1, gridColumn: leftRuler ? 2 : 1 }, ...rulerProps }),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs(
-          "div",
-          {
-            ref,
-            className: "ImageViewportContainer",
-            style: { gridRow: topRuler ? 2 : 1, gridColumn: leftRuler ? 2 : 1, cursor: "crosshair" },
-            children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "ImageViewport", children: [
-                /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: sceneTransform, children: /* @__PURE__ */ jsxRuntimeExports.jsx(
-                  LayersRenderer,
-                  {
-                    layersStore: view2DStore.sub("layers"),
-                    sceneDomain: zoomState.sceneDomain,
-                    pixelSize
-                  }
-                ) }),
-                /* @__PURE__ */ jsxRuntimeExports.jsx(WidgetLoadingBar, {})
-              ] }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx(
-                CursorOverlay,
-                {
-                  sceneDomain: zoomState.sceneDomain,
-                  cursorPos: () => useCursorStore(syncCursor, (state) => state.cursorPos || null),
-                  transform: zoomState
-                }
-              )
-            ]
-          }
-        )
-      ]
+      zoomState,
+      zoomController,
+      viewportRef: ref,
+      pixelSize,
+      leftRuler,
+      topRuler,
+      cursorGroup: activeCursorGroup,
+      roundViewportCorners: true,
+      children: ({ pixelSize: pixelSize2, zoomState: zoomState2 }) => /* @__PURE__ */ jsxRuntimeExports.jsx(LayersRenderer, { layersStore: store.sub("layers"), sceneDomain: zoomState2.sceneDomain, pixelSize: pixelSize2 })
     }
   );
 };
-const View2D_widget = createNeoscopeRenderer(() => /* @__PURE__ */ jsxRuntimeExports.jsx(View2D, {}), createView2DStore, {
+const View2D_widget = createNeoscopeRenderer(() => /* @__PURE__ */ jsxRuntimeExports.jsx(View2D, { store: view2DStore }), createView2DStore, {
   maximizableHeight: true,
   resizeableHeight: 400
 });
-function HorizontalRuler({ thickness, zoomController, cursorInstance, style }) {
-  return /* @__PURE__ */ jsxRuntimeExports.jsx(
-    RulerAxis,
-    {
-      orientation: "horizontal",
-      center: () => zoomController.state.center.x,
-      cursorPos: () => useCursorStore(cursorInstance, (state) => state.cursorPos ? Math.round(state.cursorPos.x) : null),
-      onPanCenter: (delta) => zoomController.panHorizontallyBy(delta),
-      onSetCenter: (x) => zoomController.setCenterX(x),
-      axisInterval: { start: zoomController.state.sceneDomain.left, end: zoomController.state.sceneDomain.right },
-      style,
-      thickness,
-      scale: () => zoomController.state.scale
-    }
-  );
-}
-function VerticalRuler({ thickness, zoomController, cursorInstance, style }) {
-  return /* @__PURE__ */ jsxRuntimeExports.jsx(
-    RulerAxis,
-    {
-      orientation: "vertical",
-      center: () => zoomController.state.center.y,
-      cursorPos: () => useCursorStore(cursorInstance, (state) => state.cursorPos ? Math.round(state.cursorPos.y) : null),
-      onPanCenter: (delta) => zoomController.panVerticallyBy(delta),
-      onSetCenter: (y) => zoomController.setCenterY(y),
-      axisInterval: { start: zoomController.state.sceneDomain.top, end: zoomController.state.sceneDomain.bottom },
-      style,
-      thickness,
-      scale: () => zoomController.state.scale
-    }
-  );
-}
 export {
+  View2D,
+  View2DSchema,
   View2D_widget as default
 };

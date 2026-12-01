@@ -1,7 +1,16 @@
-import { useEffect, useMemo } from "react";
-import { Point } from "./geometry";
+import { useEffect, useRef } from "react";
+import { Point, PointLike } from "./geometry";
 import { ZoomAreaController, ZoomAreaState } from "./zoom-area-controller";
+import { createInstanciatedStore } from "./zustand";
 
+type CursorStore = {
+  cursorPos: PointLike | null;
+  setCursorPos: (pos: PointLike | null) => void;
+};
+export const useCursorStore = createInstanciatedStore<CursorStore>("Viewer2D.cursor", (set) => ({
+  cursorPos: null,
+  setCursorPos: (pos) => set({ cursorPos: pos }),
+}));
 export interface MouseEventsListener {
   onMouseDown?: (ev: SceneMouseEvent, ctrls: ZoomControls) => void;
   withMouseDownOrClick?: (ev: SceneMouseEvent, ctrls: ZoomControls) => void;
@@ -18,6 +27,19 @@ export function useSceneMouseEventListener(
   userEvents?: MouseEventsListener,
   onCursorChange?: (cursor: Point | null) => void,
 ) {
+  const userEventsRef = useRef(userEvents);
+  userEventsRef.current = userEvents;
+
+  const onCursorChangeRef = useRef(onCursorChange);
+  onCursorChangeRef.current = onCursorChange;
+
+  // Clear cursor in the previous cursor group if the callback / group changes dynamically
+  useEffect(() => {
+    return () => {
+      onCursorChange?.(null);
+    };
+  }, [onCursorChange]);
+
   // === DISPATCH MOUSE EVENTS ===
   useEffect(() => {
     const area = zoomController.areaNode;
@@ -26,63 +48,63 @@ export function useSceneMouseEventListener(
     const zoomState = zoomController.state;
 
     // === DEFAULT USER EVENTS ===
-    userEvents = {
-      ...{
-        onMouseDown: (ev, ctrls) => {
-          if (ev.button === 0 || ev.button === 1) {
-            ctrls.startPan(ev);
-            onCursorChange?.(null);
-          }
-        },
-        onWheel: (ev, ctrls) => {
-          const delta = -ev.deltaY / 200;
-          const zoomState = zoomController.state;
-          if (delta < 0 && zoomState.isMinZoom()) {
-            // If the user is zooming out but already at min zoom, pan towards the center
-            const pan = zoomState.relativeCenter.subtract(0.5).clip_norm(-delta * 0.5);
-            zoomController.panBy(pan.neg(), "relative", { duration: 200, cancelable: false });
-          } else {
-            ctrls.zoom(delta, ev.viewCursor, Math.abs(delta) >= 1);
-          }
-        },
+    const getUserEvents = (): MouseEventsListener => ({
+      onMouseDown: (ev, ctrls) => {
+        if (ev.button === 0 || ev.button === 1) {
+          ctrls.startPan(ev);
+          onCursorChangeRef.current?.(null);
+        }
       },
-      ...userEvents,
-    };
+      onWheel: (ev, ctrls) => {
+        const delta = -ev.deltaY / 200;
+        const zoomState = zoomController.state;
+        if (delta < 0 && zoomState.isMinZoom()) {
+          // If the user is zooming out but already at min zoom, pan towards the center
+          const pan = zoomState.relativeCenter.subtract(0.5).clip_norm(-delta * 0.5);
+          zoomController.panBy(pan.neg(), "relative", { duration: 200, cancelable: false });
+        } else {
+          ctrls.zoom(delta, ev.viewCursor, Math.abs(delta) >= 1);
+        }
+      },
+      ...userEventsRef.current,
+    });
 
     // === MOUSE EVENTS ===
     const events: MouseEventsListener = {
       onMouseDown: (ev, ctrls) => {
-        userEvents?.onMouseDown?.(ev, ctrls);
-        userEvents?.withMouseDownOrClick?.(ev, ctrls);
+        const userEvents = getUserEvents();
+        userEvents.onMouseDown?.(ev, ctrls);
+        userEvents.withMouseDownOrClick?.(ev, ctrls);
       },
       onMouseMove: (ev, ctrls) => {
         if (ctrls.panning && ctrls.lastEvent) ctrls.pan(ev.movementView.neg(), false, "view");
         else {
-          onCursorChange?.(ev.cursor);
-          userEvents?.onMouseMove?.(ev, ctrls);
+          onCursorChangeRef.current?.(ev.cursor);
+          getUserEvents().onMouseMove?.(ev, ctrls);
         }
       },
       onMouseUp: (ev, ctrls) => {
         if (ctrls.panning && ev.button === ctrls.initialEvent?.button) {
           ctrls.endPan();
-          onCursorChange?.(ev.cursor);
-        } else userEvents?.onMouseUp?.(ev, ctrls);
+          onCursorChangeRef.current?.(ev.cursor);
+        } else getUserEvents().onMouseUp?.(ev, ctrls);
       },
       onClick: (ev, ctrls) => {
+        const userEvents = getUserEvents();
         if (ctrls.panning && ev.button === ctrls.initialEvent?.button) ctrls.endPan();
-        else userEvents?.onClick?.(ev, ctrls);
-        userEvents?.withMouseDownOrClick?.(ev, ctrls);
+        else userEvents.onClick?.(ev, ctrls);
+        userEvents.withMouseDownOrClick?.(ev, ctrls);
       },
       onMouseEnter: (ev, ctrls) => {
-        userEvents?.onMouseEnter?.(ev, ctrls);
-        onCursorChange?.(ev.cursor);
+        getUserEvents().onMouseEnter?.(ev, ctrls);
+        onCursorChangeRef.current?.(ev.cursor);
       },
       onMouseLeave: (ev, ctrls) => {
         if (ctrls.panning) ctrls.endPan();
-        userEvents?.onMouseLeave?.(ev, ctrls);
-        onCursorChange?.(null);
+        getUserEvents().onMouseLeave?.(ev, ctrls);
+        onCursorChangeRef.current?.(null);
       },
-      onWheel: userEvents?.onWheel,
+      onWheel: getUserEvents().onWheel,
     };
 
     // --- Wheel events ---

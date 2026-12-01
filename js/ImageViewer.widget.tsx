@@ -7,173 +7,94 @@ import {
   event,
   command,
   useCache,
+  ViewerWidgetSchema,
+  ViewerWidgetComponent,
+  field,
 } from "./framework-glue/base";
-import { useZoomTransform, ZoomAreaController } from "./utils/zoom-area-controller";
-import { ModifierKey, useSceneMouseEventListener } from "./utils/zoom-area-events";
-import { asRect, Point, PointLike, Rect, RectLike } from "./utils/geometry";
+import { useZoomTransform } from "./utils/zoom-area-controller";
+import { ModifierKey, useCursorStore, useSceneMouseEventListener } from "./utils/zoom-area-events";
+import { asRect, Point, Rect, RectLike } from "./utils/geometry";
 import { ImageStr, parseImageString } from "./utils/image";
-import RulerAxis from "./components/RulerAxis";
-import { WidgetLoadingBar } from "./components/LoadingBar";
 
-import "./css/ImageViewer.css";
-import CursorOverlay from "./components/CursorOverlay";
-import { createInstanciatedStore } from "./utils/zustand";
 import { fieldRect } from "./framework-glue/basic-fields";
+import { ZoomViewport } from "./components/ZoomViewport";
 
 /*************************************************************************
  *  === ImageViewer MODEL ===
  *************************************************************************/
-const Model = {
+export const ImageViewerSchema = {
+  ...ViewerWidgetSchema,
   image: cachedField<ImageStr>({ width: 0, height: 0, data: "" }, { deserialize: (bytes) => parseImageString(bytes) }),
   domain: fieldRect(() => new Rect(new Point(0, 0), new Point(1, 1))),
+  leftRuler: field(true),
+  topRuler: field(true),
+  cursorGroup: field<string | null>(null),
+  transformGroup: field<string | null>(null),
 
   click: event<(y: number, x: number, modifiers: Set<ModifierKey>) => void>(),
   onResetView: command<(animate?: boolean) => void>(),
   onEnsureVisible: command<(rect: RectLike, animate?: boolean) => void>(),
 } satisfies ModelSchema;
 
-const [createImageViewerStore, imgViewStore] = createNeoscopeStore(Model);
-
-type CursorStore = {
-  cursorPos: PointLike | null;
-  setCursorPos: (pos: PointLike | null) => void;
-};
-const useCursorStore = createInstanciatedStore<CursorStore>("ImageViewer.cursor", (set) => ({
-  cursorPos: null,
-  setCursorPos: (pos) => set({ cursorPos: pos }),
-}));
+const [createImageViewerStore, imgViewStore] = createNeoscopeStore(ImageViewerSchema);
 
 /*************************************************************************
  *  === ImageViewer COMPONENT ===
  *************************************************************************/
 
-const ImageViewer = () => {
-  // === UNPACK STATE ===
-  const { image, click, onResetView, onEnsureVisible, domain } = imgViewStore.use();
+export const ImageViewer: ViewerWidgetComponent<typeof ImageViewerSchema> = ({ store }) => {
+  const {
+    image,
+    click,
+    onResetView,
+    onEnsureVisible,
+    domain,
+    leftRuler,
+    topRuler,
+    cursorGroup: cursor_group,
+    transformGroup: transform_group,
+  } = store.use();
   const [{ data }, loading] = useCache(image);
-  const leftRuler = true;
-  const topRuler = true;
-  const cursorInstance = 0;
 
-  // === USE ZOOM CONTROLLER ===
-  const [zoomState, zoomController, ref] = useZoomTransform(domain, 50);
+  const fallbackId = React.useId();
+  const activeCursorGroup = cursor_group ?? fallbackId;
+
+  const [zoomState, zoomController, ref] = useZoomTransform(domain, 50, undefined, transform_group);
   useSceneMouseEventListener(
     zoomController,
-    {
-      onClick: (ev) => click(ev.cursor.y, ev.cursor.x, ev.modifiers),
-    },
-    useCursorStore.getState(cursorInstance).setCursorPos,
+    { onClick: (ev) => click(ev.cursor.y, ev.cursor.x, ev.modifiers) },
+    useCursorStore.getState(activeCursorGroup).setCursorPos,
   );
   onResetView((animate) => zoomController.resetTransform(animate ? { duration: 500 } : undefined));
   onEnsureVisible((rect, animate) =>
     zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : undefined),
   );
 
-  // --- Scene Transform ---
-  const t = zoomState;
-  const sceneSize = t.sceneDomain.size.multiply(zoomState.scale);
-  const viewTopLeft = t.zoomArea.viewSize.half().subtract(t.center.subtract(t.sceneDomain.topLeft).multiply(t.scale));
-
-  const sceneTransform: React.CSSProperties = {
-    width: `${sceneSize.x}px`,
-    height: `${sceneSize.y}px`,
-    position: "absolute",
-    left: `${viewTopLeft.x}px`,
-    top: `${viewTopLeft.y}px`,
-  };
   const pixelSize = (zoomState.scale * domain.width) / zoomState.sceneDomain.width;
 
-  // === RENDER ===
-  const rulerProps: RulerProps = {
-    thickness: 15,
-    zoomController: zoomController,
-    cursorInstance: cursorInstance,
-  };
-
   return (
-    <div
-      className="ImageViewerWidget"
-      style={{
-        display: "grid",
-        gridTemplateColumns: leftRuler ? `${rulerProps.thickness}px 1fr` : "1fr",
-        gridTemplateRows: topRuler ? `${rulerProps.thickness}px 1fr` : "1fr",
-      }}
+    <ZoomViewport
+      zoomState={zoomState}
+      zoomController={zoomController}
+      viewportRef={ref}
+      pixelSize={pixelSize}
+      leftRuler={leftRuler}
+      topRuler={topRuler}
+      cursorGroup={activeCursorGroup}
     >
-      {topRuler && <VerticalRuler style={{ gridRow: topRuler ? 2 : 1, gridColumn: 1 }} {...rulerProps} />}
-      {leftRuler && <HorizontalRuler style={{ gridRow: 1, gridColumn: leftRuler ? 2 : 1 }} {...rulerProps} />}
-
-      <div
-        ref={ref}
-        className="ImageViewportContainer"
-        style={{ gridRow: topRuler ? 2 : 1, gridColumn: leftRuler ? 2 : 1, cursor: "crosshair" }}
-      >
-        <div className={"ImageViewport"}>
-          <div style={sceneTransform}>
-            {loading >= 1 ? (
-              <img
-                src={data}
-                style={{ width: "100%", height: "100%", imageRendering: pixelSize < 7 ? "auto" : "pixelated" }}
-              />
-            ) : null}
-          </div>
-          <WidgetLoadingBar />
-        </div>
-
-        <CursorOverlay
-          sceneDomain={zoomState.sceneDomain}
-          cursorPos={() => useCursorStore(cursorInstance, (state) => state.cursorPos || null)}
-          transform={zoomState}
-        />
-      </div>
-    </div>
+      {({ pixelSize }) =>
+        loading >= 1 ? (
+          <img
+            src={data}
+            style={{ width: "100%", height: "100%", imageRendering: pixelSize < 7 ? "auto" : "pixelated" }}
+          />
+        ) : null
+      }
+    </ZoomViewport>
   );
 };
 
-export default createNeoscopeRenderer(() => <ImageViewer />, createImageViewerStore, {
+export default createNeoscopeRenderer(() => <ImageViewer store={imgViewStore} />, createImageViewerStore, {
   maximizableHeight: true,
   resizeableHeight: 400,
 });
-
-/*************************************************************************
- * === HORIZONTAL AND VERTICAL RULER ===
- *************************************************************************/
-interface RulerProps {
-  thickness: number;
-  zoomController: ZoomAreaController;
-  cursorInstance: number;
-  style?: React.CSSProperties;
-}
-function HorizontalRuler({ thickness, zoomController, cursorInstance, style }: RulerProps) {
-  return (
-    <RulerAxis
-      orientation={"horizontal"}
-      center={() => zoomController.state.center.x}
-      cursorPos={() =>
-        useCursorStore(cursorInstance, (state) => (state.cursorPos ? Math.round(state.cursorPos.x) : null))
-      }
-      onPanCenter={(delta) => zoomController.panHorizontallyBy(delta)}
-      onSetCenter={(x) => zoomController.setCenterX(x)}
-      axisInterval={{ start: zoomController.state.sceneDomain.left, end: zoomController.state.sceneDomain.right }}
-      style={style}
-      thickness={thickness}
-      scale={() => zoomController.state.scale}
-    />
-  );
-}
-function VerticalRuler({ thickness, zoomController, cursorInstance, style }: RulerProps) {
-  return (
-    <RulerAxis
-      orientation={"vertical"}
-      center={() => zoomController.state.center.y}
-      cursorPos={() =>
-        useCursorStore(cursorInstance, (state) => (state.cursorPos ? Math.round(state.cursorPos.y) : null))
-      }
-      onPanCenter={(delta) => zoomController.panVerticallyBy(delta)}
-      onSetCenter={(y) => zoomController.setCenterY(y)}
-      axisInterval={{ start: zoomController.state.sceneDomain.top, end: zoomController.state.sceneDomain.bottom }}
-      style={style}
-      thickness={thickness}
-      scale={() => zoomController.state.scale}
-    />
-  );
-}

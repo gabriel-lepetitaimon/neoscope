@@ -5,6 +5,55 @@ import { inInterval, Interval, linspace, optiLog10Step, validNumber } from "../u
 import { Point, Rect } from "../utils/geometry";
 
 import "../css/RulerAxis.css";
+import { ZoomAreaController } from "../utils/zoom-area-controller";
+import { useCursorStore } from "../utils/zoom-area-events";
+
+export interface SyncedRulerProps {
+  thickness: number;
+  zoomController: ZoomAreaController;
+  cursorGroup?: string | number | null;
+  style?: React.CSSProperties;
+}
+
+export function HorizontalRuler({ thickness, zoomController, cursorGroup, style }: SyncedRulerProps) {
+  return (
+    <RulerAxis
+      orientation="horizontal"
+      center={() => zoomController.state.center.x}
+      cursorPos={() =>
+        cursorGroup != null
+          ? useCursorStore(cursorGroup, (state) => (state.cursorPos ? Math.round(state.cursorPos.x) : null))
+          : null
+      }
+      onPanCenter={(delta) => zoomController.panHorizontallyBy(delta)}
+      onSetCenter={(x) => zoomController.setCenterX(x)}
+      axisInterval={{ start: zoomController.state.sceneDomain.left, end: zoomController.state.sceneDomain.right }}
+      style={style}
+      thickness={thickness}
+      scale={() => zoomController.state.scale}
+    />
+  );
+}
+
+export function VerticalRuler({ thickness, zoomController, cursorGroup, style }: SyncedRulerProps) {
+  return (
+    <RulerAxis
+      orientation="vertical"
+      center={() => zoomController.state.center.y}
+      cursorPos={() =>
+        cursorGroup != null
+          ? useCursorStore(cursorGroup, (state) => (state.cursorPos ? Math.round(state.cursorPos.y) : null))
+          : null
+      }
+      onPanCenter={(delta) => zoomController.panVerticallyBy(delta)}
+      onSetCenter={(y) => zoomController.setCenterY(y)}
+      axisInterval={{ start: zoomController.state.sceneDomain.top, end: zoomController.state.sceneDomain.bottom }}
+      style={style}
+      thickness={thickness}
+      scale={() => zoomController.state.scale}
+    />
+  );
+}
 
 interface AxisRulerProps {
   orientation: "horizontal" | "vertical";

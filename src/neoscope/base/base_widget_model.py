@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, Self
 
 import pydantic
 
@@ -24,9 +24,9 @@ class ChangeWatcherOptions:
 
 
 class BaseWidgetModel(BaseModel):
-    def __init_subclass__(cls, widget: str, **kwargs: Any) -> None:
+    def __init_subclass__(cls, widget: str | None = None, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
-        if not hasattr(cls, _WIDGET_KEY):
+        if widget is not None and not hasattr(cls, _WIDGET_KEY):
             setattr(cls, _WIDGET_KEY, widget)
 
     def __init__(self, **kwargs: Any) -> None:
@@ -124,3 +124,35 @@ class BaseWidgetModel(BaseModel):
         if not hasattr(cls, "_streamlit_component"):
             cls._streamlit_component = streamlit_component(cls.widget_name())
         return cls._streamlit_component
+
+
+class ViewerWidget(BaseWidgetModel):
+    """Base class for all standalone or Mosaic-embeddable viewer widgets."""
+
+    _widget_types_registry: ClassVar[dict[str, type[ViewerWidget]]] = {}
+    widget_type: str = pydantic.Field(default="")
+
+    def __init_subclass__(cls, *, widget: str | None = None, **kwargs: Any) -> None:
+        super().__init_subclass__(widget=widget, **kwargs)
+        if widget is not None:
+            cls.__annotations__["widget_type"] = Literal[widget]  # type: ignore
+            cls.widget_type = widget
+            ViewerWidget._widget_types_registry[widget] = cls
+
+
+def validate_viewer_widget(value: Any, handler: Any) -> ViewerWidget:
+    if isinstance(value, ViewerWidget) and type(value) is not ViewerWidget:
+        return value
+    if isinstance(value, dict):
+        widget_type = value.get("widget_type")
+        target_cls = ViewerWidget._widget_types_registry.get(widget_type) if isinstance(widget_type, str) else None
+        if target_cls is None:
+            raise ValueError(
+                f'Unknown viewer widget type "{widget_type}". '
+                f"Available types: {list(ViewerWidget._widget_types_registry.keys())}"
+            )
+        return target_cls.model_validate(value)
+    return handler(value)
+
+
+AnyViewerWidget = Annotated[pydantic.SerializeAsAny[ViewerWidget], pydantic.WrapValidator(validate_viewer_widget)]

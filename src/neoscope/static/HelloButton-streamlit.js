@@ -15679,6 +15679,9 @@ function NeoscopeWidgetContainer({ store, transport, opts, children }) {
     resizeHandle
   ] }) }) });
 }
+({
+  widget_type: field("")
+});
 const ResourceLoadingContext = React.createContext(null);
 function ResourceLoadingProvider({
   children,

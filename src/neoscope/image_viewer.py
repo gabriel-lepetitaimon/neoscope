@@ -1,14 +1,20 @@
 from glakit.geometry import Rect
 
-from .base import BaseWidgetModel, CachedResource, command, computed_field, event_subscribe
+from .base import CachedResource, ViewerWidget, command, computed_field, event_subscribe
 from .utils.image import ImageField
 
 
-class ImageViewer(BaseWidgetModel, widget="ImageViewer"):
+class ImageViewer(ViewerWidget, widget="ImageViewer"):
     """Model for the ImageViewer widget."""
 
     image: CachedResource[ImageField]
     """The image to be displayed in the viewer."""
+
+    transformGroup: str | int | None = None
+    """ The transform group for the view. This allows multiple widgets to share the same zoom and pan state. If not set, the view will have its own independent transform state. """
+
+    cursorGroup: str | int | None = None
+    """ The cursor group for the view. This allows multiple widgets to share the same cursor state. If not set, the view will have its own independent cursor state. """
 
     @computed_field("image")
     @property

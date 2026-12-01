@@ -2,6 +2,8 @@ import { createStore, StoreApi } from "zustand/vanilla";
 import { useStore } from "zustand";
 import type { StateCreator } from "zustand";
 
+export type InstanceKey = number | string;
+
 /**
  * createInstanciatedStore
  *
@@ -27,6 +29,7 @@ import type { StateCreator } from "zustand";
  * Warning:
  * Class inside store may be reduced to simple object when serialized from one react instance to another. Use simple objects or primitives in the store state to avoid issues.
  */
+
 export function createInstanciatedStore<T>(storeName: string, initializer: StateCreator<T, [], []>) {
   const globalObj = globalThis as Record<PropertyKey, unknown>;
   const STORE_KEY = Symbol.for("neoscope.shared_stores." + storeName);
@@ -35,10 +38,9 @@ export function createInstanciatedStore<T>(storeName: string, initializer: State
     globalObj[STORE_KEY] = {};
   }
 
-  // Save the framework-agnostic vanilla StoreApi on globalThis
-  const stores = globalObj[STORE_KEY] as Record<number, StoreApi<T>>;
+  const stores = globalObj[STORE_KEY] as Record<InstanceKey, StoreApi<T>>;
 
-  const getVanillaStore = (instance: number): StoreApi<T> => {
+  const getVanillaStore = (instance: InstanceKey): StoreApi<T> => {
     let store = stores[instance];
     if (!store) {
       store = createStore<T>(initializer);
@@ -47,18 +49,18 @@ export function createInstanciatedStore<T>(storeName: string, initializer: State
     return store;
   };
 
-  // Return a hook that binds the shared vanilla store to THIS widget's local React copy
   function useInstanciatedStore<U = T>(
-    instance: number,
+    instance: InstanceKey,
     selector: (state: T) => U = (state) => state as unknown as U,
   ): U {
     const store = getVanillaStore(instance);
     return useStore(store, selector);
   }
 
-  // Attach getVanillaStore so you can access .getState() outside React renders
   useInstanciatedStore.getStore = getVanillaStore;
-  useInstanciatedStore.getState = (instance: number) => getVanillaStore(instance).getState();
+  useInstanciatedStore.getState = (instance: InstanceKey) => getVanillaStore(instance).getState();
+  useInstanciatedStore.subscribe = (instance: InstanceKey, listener: (state: T, prevState: T) => void) =>
+    getVanillaStore(instance).subscribe(listener);
 
   return useInstanciatedStore;
 }

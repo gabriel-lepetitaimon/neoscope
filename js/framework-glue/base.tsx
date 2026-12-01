@@ -8,6 +8,9 @@ import {
   NeoscopeTransport,
   CachedFieldDef,
   CacheKey,
+  field,
+  ModelSchema,
+  StoreBySchema,
 } from "./neoscopeStore";
 import { resourceCache, ResourceLoadingState, ResourceLoadingTracker } from "./resourceCache";
 import "__FRAMEWORK_CSS__";
@@ -44,6 +47,80 @@ export interface WidgetRendererOpts {
   maximizableHeight?: boolean;
   resizeableHeight?: number;
 }
+
+/* ==============================================================
+    WidgetRenderer
+   ============================================================== */
+
+export function createNeoscopeRenderer<Model extends Record<string, any>>(
+  render: () => React.ReactNode,
+  createStore: NeoscopeStoreFactory<Model>,
+  opts?: WidgetRendererOpts,
+) {
+  const renderWithStore = (store: NeoscopeStore<Model>, transport: NeoscopeTransport = {}) => (
+    <NeoscopeWidgetContainer store={store} transport={transport} opts={opts}>
+      {render()}
+    </NeoscopeWidgetContainer>
+  );
+  return {
+    anywidget: () => createAnywidgetRenderer(renderWithStore, createStore),
+    streamlit: () => createStreamlitRenderer(renderWithStore, createStore),
+  }[__FRAMEWORK__]();
+}
+
+interface NeoscopeWidgetContainerProps {
+  store: NeoscopeStore<any>;
+  transport: NeoscopeTransport;
+  opts?: WidgetRendererOpts;
+  children: React.ReactNode;
+}
+
+function NeoscopeWidgetContainer({ store, transport, opts, children }: NeoscopeWidgetContainerProps) {
+  let style: React.CSSProperties = {};
+  let className = "neoscope-widget";
+  if (opts?.maximizableHeight) className += " maximizable-height";
+
+  let resizeHandle = null;
+  const [height, setHeight] = React.useState(opts?.resizeableHeight ?? 0);
+  if (opts?.resizeableHeight) {
+    className += " resizable-height";
+    resizeHandle = (
+      <ResizeHeightHandle
+        defaultHeight={opts.resizeableHeight}
+        onHeightChange={setHeight}
+        className="widget-height-handle"
+      />
+    );
+    style["--widget-height"] = `${height}px`;
+  }
+  return (
+    <NeoscopeStoreContext.Provider value={{ store, transport }}>
+      <ResourceLoadingProvider isolated={true}>
+        <div className={className} style={style}>
+          {children}
+          {resizeHandle}
+        </div>
+      </ResourceLoadingProvider>
+    </NeoscopeStoreContext.Provider>
+  );
+}
+
+/* ==============================================================
+    Viewer Widget
+    ============================================================== */
+export const ViewerWidgetSchema = {
+  widget_type: field<string>(""),
+} satisfies ModelSchema;
+
+export type ViewerWidget = typeof ViewerWidgetSchema;
+
+export type ViewerWidgetComponent<S extends ViewerWidget = ViewerWidget> = React.ComponentType<{
+  store: StoreBySchema<S>;
+}>;
+
+/* ==============================================================
+    ResourceLoadingContext
+   ============================================================== */
 
 /** React hook to asynchronously resolve a CacheKey<S> from the global resource cache.
  * Returns [resolvedValueOrDefault, progressPercentage].
@@ -83,65 +160,6 @@ export function useCache<S extends CachedFieldDef<any>>(
   return [defaultVal, entry.progress];
 }
 
-export function createNeoscopeRenderer<Model extends Record<string, any>>(
-  render: () => React.ReactNode,
-  createStore: NeoscopeStoreFactory<Model>,
-  opts?: WidgetRendererOpts,
-) {
-  const renderWithStore = (store: NeoscopeStore<Model>, transport: NeoscopeTransport = {}) => (
-    <NeoscopeWidgetContainer store={store} transport={transport} opts={opts}>
-      {render()}
-    </NeoscopeWidgetContainer>
-  );
-  return {
-    anywidget: () => createAnywidgetRenderer(renderWithStore, createStore),
-    streamlit: () => createStreamlitRenderer(renderWithStore, createStore),
-  }[__FRAMEWORK__]();
-}
-
-/* ==============================================================
-    NeoscopeWidgetContainer
-   ============================================================== */
-interface NeoscopeWidgetContainerProps {
-  store: NeoscopeStore<any>;
-  transport: NeoscopeTransport;
-  opts?: WidgetRendererOpts;
-  children: React.ReactNode;
-}
-
-function NeoscopeWidgetContainer({ store, transport, opts, children }: NeoscopeWidgetContainerProps) {
-  let style: React.CSSProperties = {};
-  let className = "neoscope-widget";
-  if (opts?.maximizableHeight) className += " maximizable-height";
-
-  let resizeHandle = null;
-  const [height, setHeight] = React.useState(opts?.resizeableHeight ?? 0);
-  if (opts?.resizeableHeight) {
-    className += " resizable-height";
-    resizeHandle = (
-      <ResizeHeightHandle
-        defaultHeight={opts.resizeableHeight}
-        onHeightChange={setHeight}
-        className="widget-height-handle"
-      />
-    );
-    style["--widget-height"] = `${height}px`;
-  }
-  return (
-    <NeoscopeStoreContext.Provider value={{ store, transport }}>
-      <ResourceLoadingProvider isolated={true}>
-        <div className={className} style={style}>
-          {children}
-          {resizeHandle}
-        </div>
-      </ResourceLoadingProvider>
-    </NeoscopeStoreContext.Provider>
-  );
-}
-
-/* ==============================================================
-    ResourceLoadingContext
-   ============================================================== */
 export const ResourceLoadingContext = React.createContext<ResourceLoadingTracker | null>(null);
 
 export function ResourceLoadingProvider({

@@ -96,7 +96,6 @@ const LayerItem = React.memo(function LayerItem({
   const model = layerStore.use();
   const LayerComponent = LAYER_COMPONENTS[model.layer_type as keyof typeof LayerSchemas];
   if (!LayerComponent) throw new Error(`Unknown layer type: ${model.layer_type}`);
-  console.log(`Rendering layer: ${name}, type=${model.layer_type}, z_index=${model.z_index}, pixelSize=${pixelSize}`);
 
   return (
     <g
