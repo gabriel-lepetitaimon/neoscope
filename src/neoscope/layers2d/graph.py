@@ -2,10 +2,12 @@ from collections.abc import Sequence
 from types import EllipsisType
 from typing import ClassVar, Literal, Self
 
-from glakit.bezier import BSpline
-from glakit.geometry import IntPointArray, IntRect, PointArray
+import numpy as np
 from pydantic import Field, model_validator
 
+from glakit.bezier import BSpline
+from glakit.geometry import IntPointArray, IntRect, PointArray
+from glakit.profiling import watch
 from neoscope.base.base_model import command
 
 from ..base import BaseModel, computed_field
@@ -165,18 +167,19 @@ class GraphLayer(BaseLayer2D, layer_type="Graph"):
     @computed_field("nodes.pos", "nodes.curve", "nodes.bspline")
     @property
     def bbox(self) -> IntRect:
-        """Compute the bounding box of the graph layer based on node positions."""
-        if self.nodes.pos is not None and len(self.nodes.pos) > 0:
-            bbox = IntRect.bounding_box(self.nodes.pos)
-        else:
-            bbox = IntRect.empty()
-        if self.edges.curve is not None:
-            bbox = bbox | IntRect.bounding_box(*self.edges.curve)
-        if self.edges.bspline is not None:
-            for bsplines in self.edges.bspline:
-                if isinstance(bsplines, list):
-                    for bspline, _ in bsplines:
-                        bbox = bbox | IntRect.bounding_box(bspline.as_array())
-                else:
-                    bbox = bbox | IntRect.bounding_box(bsplines.as_array())
-        return bbox
+        with watch("GraphLayer.bbox()"):
+            pts: list[np.ndarray] = []
+            if self.nodes.pos is not None and len(self.nodes.pos) > 0:
+                pts.append(self.nodes.pos.view(np.ndarray))
+            if self.edges.curve is not None:
+                pts.extend(c.view(np.ndarray) for c in self.edges.curve if len(c) > 0)
+            if self.edges.bspline is not None:
+                for item in self.edges.bspline:
+                    if isinstance(item, Sequence) and not isinstance(item, np.ndarray):
+                        pts.extend(b.view(np.ndarray).reshape(-1, 2) for b, _ in item if len(b) > 0)
+                    elif len(item) > 0:
+                        pts.append(item.view(np.ndarray).reshape(-1, 2))
+            if not pts:
+                return IntRect.empty()
+            all_pts = np.concatenate(pts, axis=0)
+            return IntRect.bounding_box(all_pts)

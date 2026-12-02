@@ -12,6 +12,8 @@ from typing import Annotated, Any, Concatenate, Self, Union, get_args, get_origi
 import pydantic
 import pydantic_core
 
+from glakit.profiling import watch
+
 from .resources import ResourceHandle, _CachedValue, to_cached_annotation
 
 _DELETED = {"__deleted__": True}
@@ -592,9 +594,11 @@ class _WatchedDict(dict):
             parent._notify_change(f"{self._field_name}.{sub_path}", value)
 
     def __setitem__(self, key: str, value: Any) -> None:
-        bound = self._validate_and_bind(key, value)
+        with watch("validate_and_bind"):
+            bound = self._validate_and_bind(key, value)
         super().__setitem__(key, bound)
-        self._notify_change(key, bound)
+        with watch("notify_change (JSON dump)"):
+            self._notify_change(key, bound)
 
     def update(self, other: Any = (), **kwargs: Any) -> None:
         items = other.items() if hasattr(other, "items") else other
