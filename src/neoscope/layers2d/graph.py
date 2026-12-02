@@ -167,9 +167,7 @@ class GraphLayer(BaseLayer2D, layer_type="Graph"):
     def bbox(self) -> IntRect:
         """Compute the bounding box of the graph layer based on node positions."""
         if self.nodes.pos is not None and len(self.nodes.pos) > 0:
-            min_x, min_y = self.nodes.pos.min(axis=0)
-            max_x, max_y = self.nodes.pos.max(axis=0)
-            bbox = IntRect((min_x, min_y), (max_x, max_y))
+            bbox = IntRect.bounding_box(self.nodes.pos)
         else:
             bbox = IntRect.empty()
         if self.edges.curve is not None:
