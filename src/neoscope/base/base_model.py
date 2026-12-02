@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from typing import Annotated, Any, Concatenate, Self, Union, get_args, get_origin, get_type_hints
 
 import pydantic
+import pydantic_core
 
 from .resources import ResourceHandle, _CachedValue, to_cached_annotation
 
@@ -207,14 +208,34 @@ class BaseModel(pydantic.BaseModel):
 
         cls._dependent_fields = dependent_fields
 
+    _parent_ref: weakref.ref[BaseModel] | None
+    _name: str
+    _preloaded_handles: dict[str, list[ResourceHandle]]
+    _event_listeners: dict[str, list[Callable[..., Any]]]
+
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self._parent_ref: weakref.ref[BaseModel] | None = None
-        self._name: str = ""
-        self._preloaded_handles: dict[str, list[ResourceHandle]] = {}
-        self._event_listeners: dict[str, list[Callable[..., Any]]] = {}
-        for field_name in type(self).model_fields:
-            self._bind_child(field_name, getattr(self, field_name), recursive=True)
+        self._init_private_state()
+        self._rebind_self(recursive=False)  # Bind all children to this model
+
+    def _init_private_state(self) -> None:
+        """Initialize private runtime attributes bypassed by `model_construct()`."""
+        self._parent_ref = None
+        self._name = ""
+        self._preloaded_handles = {}
+        self._event_listeners = {}
+
+    @classmethod
+    def reconstruct_from(cls, old_instance: Any) -> Self:
+        """Rebuild an instance of `cls` from an existing object (e.g. after module hot-reload)
+        without re-validating heavy fields, while initializing all internal reactive state.
+        """
+        raw_dict = object.__getattribute__(old_instance, "__dict__")
+        data = {field: raw_dict[field] for field in type(old_instance).model_fields if field in raw_dict}
+        rebuilt = cls.model_construct(**data)
+        rebuilt._init_private_state()
+        rebuilt._rebind_self(recursive=True)
+        return rebuilt
 
     def _set_parent(self, parent: BaseModel, name: str) -> None:
         self._parent_ref = weakref.ref(parent)
@@ -228,6 +249,16 @@ class BaseModel(pydantic.BaseModel):
         """Recursively resolve and return the top-level root model."""
         parent = self._parent_ref() if self._parent_ref is not None else None
         return parent.root_parent() if parent is not None else self
+
+    def _get_full_path(self, field_name: str | None = None) -> str:
+        self_path = self._name
+        if self._parent_ref is not None and (parent := self._parent_ref()) is not None:
+            p_path = parent._get_full_path()
+            if p_path:
+                self_path = f"{p_path}.{self._name}"
+        if field_name:
+            self_path = f"{self_path}.{field_name}" if self_path else field_name
+        return self_path
 
     def __getattribute__(self, name: str) -> Any:
         val = super().__getattribute__(name)
@@ -356,10 +387,21 @@ class BaseModel(pydantic.BaseModel):
     def __setattr__(self, name: str, value: Any) -> None:
         if name in type(self).model_fields:
             old_value = getattr(self, name, None)
-            super().__setattr__(name, value)
+            try:
+                super().__setattr__(name, value)
+            except pydantic.ValidationError as exc:
+                raise _format_validation_error(exc, self._get_full_path(name)) from exc
+
             new_value = getattr(self, name)
 
-            self._preloaded_handles.pop(name, None)
+            # Remove the handle matching the newly assigned value (it is now held by _CachedValue),
+            # while keeping other preloaded handles alive until consumed or evicted.
+            if isinstance(self.__dict__.get(name), _CachedValue):
+                assigned_key = self.__dict__[name].key
+                handles = self._preloaded_handles.get(name)
+                if handles:
+                    self._preloaded_handles[name] = [h for h in handles if h.key != assigned_key]
+
             self._bind_child(name, new_value, recursive=True)
             if old_value is not new_value:
                 self._notify_change(name, new_value)
@@ -426,10 +468,14 @@ class BaseModel(pydantic.BaseModel):
             raise AttributeError(f"'{type(self).__name__}' has no field '{field_name}'")
 
         cached_ann = to_cached_annotation(field_info)
-        if cached_ann is None or not hasattr(cached_ann, "_preload"):
+        if cached_ann is None:
             raise TypeError(f"Field '{field_name}' is not annotated with CachedResource")
 
-        cached_val: _CachedValue | None = cached_ann._preload(obj, owner=self)
+        # Extract the inner type argument T from CachedResource[T]
+        args = get_args(field_info.annotation)
+        source_type = args[0] if args else field_info.annotation
+
+        cached_val: _CachedValue | None = cached_ann.preload_for_type(source_type, obj, owner=self)
         if cached_val is None:
             return None
 
@@ -489,6 +535,26 @@ def _extract_model_dict_value_type(annotation: Any) -> Any | None:
     return None
 
 
+def _format_validation_error(exc: pydantic.ValidationError, full_path: str) -> pydantic.ValidationError:
+    """Re-create a ValidationError prefixing each error with the full path in the neoscope tree."""
+    line_errors: list[pydantic_core.InitErrorDetails] = []
+    prefix = f"[{full_path}] " if full_path else ""
+    for err in exc.errors():
+        loc = (full_path, *err["loc"]) if full_path else err["loc"]
+        line_errors.append(
+            {
+                "type": pydantic_core.PydanticCustomError(
+                    err["type"],
+                    "{prefix}{message}",
+                    {"prefix": prefix, "message": err["msg"]},
+                ),
+                "loc": loc,
+                "input": err["input"],
+            }
+        )
+    return pydantic.ValidationError.from_exception_data(title=exc.title, line_errors=line_errors)
+
+
 class _WatchedDict(dict):
     """Observable dictionary assigning full dotted paths (`field_name.key`) to child BaseModels."""
 
@@ -508,7 +574,15 @@ class _WatchedDict(dict):
 
     def _validate_and_bind(self, key: str, value: Any) -> Any:
         if self._value_adapter is not None:
-            value = self._value_adapter.validate_python(value)
+            try:
+                value = self._value_adapter.validate_python(value)
+            except pydantic.ValidationError as exc:
+                parent = self._parent_ref()
+                if parent is not None:
+                    full_path = f"{parent._get_full_path(self._field_name)}.{key}"
+                else:
+                    full_path = f"{self._field_name}.{key}"
+                raise _format_validation_error(exc, full_path) from exc
         if isinstance(value, BaseModel) and (parent := self._parent_ref()) is not None:
             parent._bind_child(f"{self._field_name}.{key}", value, recursive=True)
         return value

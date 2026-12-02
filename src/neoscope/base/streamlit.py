@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import os
 import sys
-from collections.abc import Callable
-from typing import Any
 import warnings
 import weakref
+from collections.abc import Callable
+from typing import Any
 
 import pydantic
 
@@ -13,7 +14,13 @@ from .base_model import is_deleted
 from .base_widget_model import BaseWidgetModel
 from .resources import RSC_PREFIX, ResourceManager
 
-_HTTP_ENDPOINT_ENABLED = False
+_NEOSCOPE_HTTP_ENV = "NEOSCOPE_HTTP_RESOURCES"
+
+
+def _is_http_enabled() -> bool:
+    return os.environ.get(_NEOSCOPE_HTTP_ENV) == "1"
+
+
 _NEOSCOPE_STATE_ROOT = "_neoscope"
 NEOSCOPE_RSC_PATH = "/_neoscope/resources/{key:path}"
 
@@ -118,12 +125,11 @@ def render_streamlit[MODEL: BaseWidgetModel](widget: MODEL, key: Any = None, *, 
 
 def neoscope_routes() -> list[Any]:
     """Return Starlette routes to serve Neoscope binary resources directly over HTTP via `st.App`."""
-    global _HTTP_ENDPOINT_ENABLED
     from starlette.requests import Request
     from starlette.responses import Response
     from starlette.routing import Route
 
-    _HTTP_ENDPOINT_ENABLED = True
+    os.environ[_NEOSCOPE_HTTP_ENV] = "1"
 
     async def serve_resource(request: Request) -> Response:
         key = request.path_params.get("key", "")
@@ -176,7 +182,7 @@ class WidgetPersistentState[MODEL: BaseWidgetModel](pydantic.BaseModel):
 
     def model_post_init(self, __context: Any) -> None:
         """Initialize full snapshot patch and attach change & preload watchers on `self.model`."""
-        ctx = {"inline_resources": not _HTTP_ENDPOINT_ENABLED}
+        ctx = {"inline_resources": not _is_http_enabled()}
         if not self.pending_patch:
             self.pending_patch = self.model.model_dump(mode="json", context=ctx)
 
@@ -186,7 +192,7 @@ class WidgetPersistentState[MODEL: BaseWidgetModel](pydantic.BaseModel):
                 del self.pending_patch[k]
 
             if not is_deleted(value):
-                value = self.model.serialize_field(field_path, context={"inline_resources": not _HTTP_ENDPOINT_ENABLED})
+                value = self.model.serialize_field(field_path, context={"inline_resources": not _is_http_enabled()})
             self.pending_patch[field_path] = value
             self.version += 1
 
@@ -195,7 +201,7 @@ class WidgetPersistentState[MODEL: BaseWidgetModel](pydantic.BaseModel):
         weak_self = weakref.ref(self)
 
         def _on_preload(key: str) -> None:
-            if not _HTTP_ENDPOINT_ENABLED:
+            if not _is_http_enabled():
                 warnings.warn(
                     "Resource preloading (`model.preload(...)`) is disabled in Streamlit when HTTP "
                     "resource routes (`neoscope_routes()`) are not enabled; resources are sent inline instead.",
@@ -231,7 +237,7 @@ class WidgetPersistentState[MODEL: BaseWidgetModel](pydantic.BaseModel):
 
     def widget_model_dump(self):
         """Return a complete JSON-serializable snapshot of the model state."""
-        return self.model.model_dump(mode="json", context={"inline_resources": not _HTTP_ENDPOINT_ENABLED})
+        return self.model.model_dump(mode="json", context={"inline_resources": not _is_http_enabled()})
 
 
 def _resolve_widget_key(widget: BaseWidgetModel, key: Any) -> str:
