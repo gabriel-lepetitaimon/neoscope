@@ -14943,6 +14943,19 @@ function computeStateDiff(schema, prevState, nextState, prefix = "", diff = {}) 
   }
   return diff;
 }
+const ResourceLoadingContext = reactExports.createContext(null);
+function ResourceLoadingProvider({
+  children,
+  isolated = false
+}) {
+  const parentTracker = reactExports.useContext(ResourceLoadingContext);
+  const trackerRef = reactExports.useRef(null);
+  if (!trackerRef.current) {
+    trackerRef.current = new ResourceLoadingTracker(resourceCache, isolated ? null : parentTracker);
+  }
+  reactExports.useEffect(() => () => trackerRef.current?.dispose(), []);
+  return /* @__PURE__ */ jsxRuntimeExports.jsx(ResourceLoadingContext.Provider, { value: trackerRef.current, children });
+}
 function uint8ToBase64(bytes) {
   let binary = "";
   const chunkSize = 32768;
@@ -15105,7 +15118,7 @@ class GlobalResourceCache {
     if (!key) return;
     const entry = this.getOrCreate(key);
     if (entry.status === "ready") return;
-    if (entry.status === "idle" && entry.refCount === 0) this.scheduleEviction(key, entry, this.preloadGracePeriodMs);
+    if (entry.refCount === 0) this.scheduleEviction(key, entry, this.preloadGracePeriodMs);
     entry.rawBytes = rawBytes;
     entry.data = entry.deserialize ? entry.deserialize(rawBytes) : rawBytes;
     entry.status = "ready";
@@ -15130,9 +15143,15 @@ class GlobalResourceCache {
     entry.listeners.add(listener);
     return () => entry.listeners.delete(listener);
   }
-  getSnapshot(key) {
+  getSnapshot(key, deserialize) {
     const entry = this.entries.get(key);
     if (!entry) return { status: "idle", progress: 0, loadedBytes: 0, totalBytes: 0, data: void 0 };
+    if (deserialize && !entry.deserialize) {
+      entry.deserialize = deserialize;
+    }
+    if (entry.status === "ready" && entry.deserialize && entry.rawBytes && entry.data === entry.rawBytes) {
+      entry.data = entry.deserialize(entry.rawBytes);
+    }
     return {
       status: entry.status,
       progress: entry.progress,
@@ -15682,19 +15701,6 @@ function NeoscopeWidgetContainer({ store, transport, opts, children }) {
 ({
   widget_type: field("")
 });
-const ResourceLoadingContext = React.createContext(null);
-function ResourceLoadingProvider({
-  children,
-  isolated = false
-}) {
-  const parentTracker = React.useContext(ResourceLoadingContext);
-  const trackerRef = React.useRef(null);
-  if (!trackerRef.current) {
-    trackerRef.current = new ResourceLoadingTracker(resourceCache, isolated ? null : parentTracker);
-  }
-  React.useEffect(() => () => trackerRef.current?.dispose(), []);
-  return /* @__PURE__ */ jsxRuntimeExports.jsx(ResourceLoadingContext.Provider, { value: trackerRef.current, children });
-}
 const HelloButtonSchema = model({
   value: field(0),
   click: event(),

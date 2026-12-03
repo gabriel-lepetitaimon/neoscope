@@ -1,5 +1,75 @@
-import { Deserializer } from "./neoscopeStore";
+import * as React from "react";
+import { Deserializer, NeoscopeStoreContext } from "./neoscopeStore";
 
+export function useCache<S extends CachedFieldDef<any>>(
+  cacheKey: CacheKey<S>,
+): [T: S extends CachedFieldDef<infer T> ? T : never, progress: number] {
+  const ctx = React.useContext(NeoscopeStoreContext);
+  const key = cacheKey.hasInlineValue ? "" : cacheKey.key;
+  const tracker = React.useContext(ResourceLoadingContext);
+
+  // 1. Retain reference while mounted and trigger fetch if missing
+  React.useEffect(() => {
+    if (!key) return;
+    resourceCache.retain(key);
+    resourceCache.fetch(cacheKey, ctx?.transport.fetchResource, tracker);
+    return () => resourceCache.release(key);
+  }, [key, cacheKey, ctx?.transport.fetchResource, tracker]);
+
+  // 2. Subscribe to chunk progress and completion updates
+  React.useSyncExternalStore(
+    React.useCallback((onStoreChange) => resourceCache.subscribe(key, onStoreChange), [key]),
+    () => {
+      const s = resourceCache.getSnapshot(key, cacheKey.schema.deserialize);
+      return s.status === "ready" ? s.data : s.progress;
+    },
+  );
+
+  if (cacheKey.hasInlineValue) return [cacheKey.inlineValue as any, 1];
+
+  const entry = resourceCache.getSnapshot(key, cacheKey.schema.deserialize);
+  if (entry.status === "ready") return [entry.data, 1];
+
+  const defaultVal =
+    typeof cacheKey.schema.default === "function" ? (cacheKey.schema.default as () => any)() : cacheKey.schema.default;
+
+  return [defaultVal, entry.progress];
+}
+
+/* ==============================================================
+    ResourceLoadingContext
+   ============================================================== */
+export const ResourceLoadingContext = React.createContext<ResourceLoadingTracker | null>(null);
+
+export function ResourceLoadingProvider({
+  children,
+  isolated = false,
+}: {
+  children: React.ReactNode;
+  isolated?: boolean;
+}) {
+  const parentTracker = React.useContext(ResourceLoadingContext);
+  const trackerRef = React.useRef<ResourceLoadingTracker | null>(null);
+  if (!trackerRef.current) {
+    trackerRef.current = new ResourceLoadingTracker(resourceCache, isolated ? null : parentTracker);
+  }
+
+  React.useEffect(() => () => trackerRef.current?.dispose(), []);
+
+  return <ResourceLoadingContext.Provider value={trackerRef.current}>{children}</ResourceLoadingContext.Provider>;
+}
+
+export function useResourceLoading(): ResourceLoadingState {
+  const tracker = React.useContext(ResourceLoadingContext);
+  if (!tracker) {
+    return { isLoading: false, loading: null };
+  }
+  return React.useSyncExternalStore(tracker.subscribe, tracker.getSnapshot);
+}
+
+/* ==============================================================
+    ResourceCache
+   ============================================================== */
 export type ResourceFetcher = (key: string) => void;
 export type MasterSyncCallback = (persisted: Record<string, string>) => void;
 
@@ -225,7 +295,7 @@ class GlobalResourceCache {
     const entry = this.getOrCreate(key);
     if (entry.status === "ready") return;
 
-    if (entry.status === "idle" && entry.refCount === 0) this.scheduleEviction(key, entry, this.preloadGracePeriodMs);
+    if (entry.refCount === 0) this.scheduleEviction(key, entry, this.preloadGracePeriodMs);
 
     entry.rawBytes = rawBytes;
     entry.data = entry.deserialize ? entry.deserialize(rawBytes) : rawBytes;
@@ -255,15 +325,26 @@ class GlobalResourceCache {
     return () => entry.listeners.delete(listener);
   }
 
-  getSnapshot(key: string): {
+  getSnapshot<T = any>(
+    key: string,
+    deserialize?: Deserializer<T>,
+  ): {
     status: CacheEntry["status"];
     progress: number;
     loadedBytes?: number;
     totalBytes?: number;
-    data: any;
+    data: T | undefined;
   } {
     const entry = this.entries.get(key);
     if (!entry) return { status: "idle", progress: 0, loadedBytes: 0, totalBytes: 0, data: undefined };
+
+    if (deserialize && !entry.deserialize) {
+      entry.deserialize = deserialize;
+    }
+    if (entry.status === "ready" && entry.deserialize && entry.rawBytes && entry.data === entry.rawBytes) {
+      entry.data = entry.deserialize(entry.rawBytes);
+    }
+
     return {
       status: entry.status,
       progress: entry.progress,

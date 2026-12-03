@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import threading
 import types
 import uuid
 import weakref
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Any, TypeAliasType, Union, get_args, get_origin
@@ -14,25 +16,32 @@ from pydantic_core import CoreSchema, core_schema
 RSC_PREFIX = "rsc::"
 
 
-@dataclass(frozen=True)
+@dataclass
 class ResourceEntry:
     key: str
-    data: bytes
+    data: bytes | None = None
+    value: Any = None
+    # Holds either a lazy factory `() -> (raw_val, typed_val, raw_bytes)` before materialization,
+    # or a `weakref.ref` to the original unvalidated source object after materialization.
+    source: Callable[[], tuple[Any, Any, bytes]] | weakref.ref[Any] | None = None
 
 
 class ResourceManager:
-    """Application-wide singleton managing heavy binary resources with identity deduplication,
-    reference counting, and preload dispatch.
+    """Application-wide singleton managing heavy binary resources with source-identity deduplication,
+    reference counting, lazy preload factories, and an LRU eviction grace cache.
     """
 
     _instance: ResourceManager | None = None
+    _MAX_EVICTED_CACHE = 32
 
     def __init__(self) -> None:
         self._store: dict[str, ResourceEntry] = {}
         self._ref_counts: dict[str, int] = {}
-        # Maps id(obj) -> (weakref_to_obj, resource_key) for O(1) identity deduplication
-        self._obj_index: dict[int, tuple[weakref.ref[Any], str]] = {}
-        # Preload subscribers: list of (weakref_to_root_model, callback(key))
+        self._eviction_queue: OrderedDict[str, None] = OrderedDict()
+        # Maps id(raw_obj) -> key for O(1) lookup before Pydantic validation
+        self._source_index: dict[int, str] = {}
+        self._locks: dict[str, threading.Lock] = {}
+        self._manager_lock = threading.Lock()
         self._preload_listeners: list[tuple[weakref.ref[Any], Callable[[str], None]]] = []
 
     @classmethod
@@ -40,6 +49,45 @@ class ResourceManager:
         if cls._instance is None:
             cls._instance = cls()
         return cls._instance
+
+    def _retain(self, key: str) -> None:
+        self._eviction_queue.pop(key, None)
+        self._ref_counts[key] = self._ref_counts.get(key, 0) + 1
+
+    def _bind_source_ref(self, entry: ResourceEntry, raw_obj: Any) -> None:
+        """Attach a weakref to `raw_obj` on `entry.source` and index it by `id(raw_obj)`."""
+        if raw_obj is None:
+            entry.source = None
+            return
+        obj_id = id(raw_obj)
+
+        def _on_collected(_ref: weakref.ref[Any], oid: int = obj_id, k: str = entry.key) -> None:
+            with self._manager_lock:
+                if self._source_index.get(oid) == k:
+                    self._source_index.pop(oid, None)
+
+        try:
+            entry.source = weakref.ref(raw_obj, _on_collected)
+            self._source_index[obj_id] = entry.key
+        except TypeError:
+            # Object type does not support weak references (e.g., dict, list, int)
+            entry.source = None
+
+    def lookup_by_source(self, raw_obj: Any) -> tuple[ResourceHandle, Any] | None:
+        """Return `(handle, cached_typed_value)` if `raw_obj` is already registered and alive."""
+        if raw_obj is None:
+            return None
+        obj_id = id(raw_obj)
+        with self._manager_lock:
+            key = self._source_index.get(obj_id)
+            if key is None:
+                return None
+            entry = self._store.get(key)
+            if entry is None or not isinstance(entry.source, weakref.ref) or entry.source() is not raw_obj:
+                self._source_index.pop(obj_id, None)
+                return None
+            self._retain(key)
+            return ResourceHandle(key=key, manager=self), entry.value
 
     def on_preload(self, model: Any, callback: Callable[[str], None]) -> None:
         """Subscribe a widget callback to preload events triggered on `model` or any of its descendants."""
@@ -57,67 +105,107 @@ class ResourceManager:
             target = model_ref()
             if target is root:
                 cb(key)
-                break  # Only notify the first matching root model
+                break
 
-    def _get_or_create[U](self, obj: U, serializer: Callable[[U], bytes]) -> tuple[ResourceHandle, bool]:
-        """Internal helper returning `(handle, is_new)` with object identity (`is`) deduplication."""
-        obj_id = id(obj)
-        indexed = self._obj_index.get(obj_id)
+    def register[U](self, raw_obj: Any, typed_val: U, serializer: Callable[[U], bytes]) -> ResourceHandle:
+        """Register a validated object and index its unvalidated `raw_obj` source."""
+        key = f"{RSC_PREFIX}{uuid.uuid4().hex}"
+        raw_bytes = serializer(typed_val)
+        entry = ResourceEntry(key=key, data=raw_bytes, value=typed_val)
+        with self._manager_lock:
+            self._store[key] = entry
+            self._retain(key)
+            self._bind_source_ref(entry, raw_obj)
+        return ResourceHandle(key=key, manager=self)
 
-        if indexed is not None:
-            ref, existing_key = indexed
-            if ref() is obj and existing_key in self._store:
-                self._ref_counts[existing_key] = self._ref_counts.get(existing_key, 0) + 1
-                return ResourceHandle(key=existing_key, manager=self), False
+    def preload[U](
+        self,
+        raw_obj_or_factory: Any,
+        owner: Any,
+        validator: Callable[[Any], U],
+        serializer: Callable[[U], bytes],
+    ) -> tuple[ResourceHandle, Any]:
+        """Register a raw object or lazy factory for preloading and return `(handle, typed_val_or_None)`."""
+        if not callable(raw_obj_or_factory):
+            if (existing := self.lookup_by_source(raw_obj_or_factory)) is not None:
+                return existing
+            typed_val = validator(raw_obj_or_factory)
+            handle = self.register(raw_obj_or_factory, typed_val, serializer)
+            if owner is not None:
+                self._dispatch_preload(owner, handle.key)
+            return handle, typed_val
 
         key = f"{RSC_PREFIX}{uuid.uuid4().hex}"
-        raw_bytes = serializer(obj)
-        self._store[key] = ResourceEntry(key=key, data=raw_bytes)
-        self._ref_counts[key] = 1
 
-        def _on_obj_collected(_ref: weakref.ref[Any], oid: int = obj_id) -> None:
-            self._obj_index.pop(oid, None)
+        def _materialize() -> tuple[Any, U, bytes]:
+            raw_val = raw_obj_or_factory()
+            typed_val = validator(raw_val)
+            raw_bytes = serializer(typed_val)
+            return raw_val, typed_val, raw_bytes
 
-        try:
-            self._obj_index[obj_id] = (weakref.ref(obj, _on_obj_collected), key)
-        except TypeError:
-            pass
+        entry = ResourceEntry(key=key, source=_materialize)
+        with self._manager_lock:
+            self._store[key] = entry
+            self._retain(key)
+            self._locks[key] = threading.Lock()
 
-        return ResourceHandle(key=key, manager=self), True
+        handle = ResourceHandle(key=key, manager=self)
+        if owner is not None:
+            self._dispatch_preload(owner, key)
+        return handle, None
 
-    def register[U](self, obj: U, serializer: Callable[[U], bytes]) -> ResourceHandle:
-        """Register an object in the cache, deduplicating by object identity (`is`)."""
-        handle, _ = self._get_or_create(obj, serializer)
-        return handle
+    def materialize_resource(self, key: str) -> ResourceEntry | None:
+        """Resolve lazy factory in `entry.source` if not yet materialized, then replace `source` with a weakref."""
+        with self._manager_lock:
+            entry = self._store.get(key)
+            lock = self._locks.get(key)
 
-    def preload[U](self, obj: U, owner: Any, serializer: Callable[[U], bytes]) -> ResourceHandle:
-        """Register an object for preloading and notify bound widgets only if it is newly added."""
-        handle, is_new = self._get_or_create(obj, serializer)
-        if is_new and owner is not None:
-            self._dispatch_preload(owner, handle.key)
-        return handle
+        if entry is None:
+            return None
+        if entry.data is not None or entry.source is None or isinstance(entry.source, weakref.ref):
+            return entry
+
+        if lock is not None:
+            with lock:
+                if entry.data is None and entry.source is not None and not isinstance(entry.source, weakref.ref):
+                    raw_val, typed_val, raw_bytes = entry.source()
+                    entry.value = typed_val
+                    entry.data = raw_bytes
+                    with self._manager_lock:
+                        self._bind_source_ref(entry, raw_val)
+                        self._locks.pop(key, None)
+        return entry
 
     def acquire(self, key: str) -> ResourceHandle | None:
-        """Increment reference count for an existing key (e.g., during an async transfer)."""
-        if key not in self._store:
-            return None
-        self._ref_counts[key] = self._ref_counts.get(key, 0) + 1
+        """Increment reference count for an existing key."""
+        with self._manager_lock:
+            if key not in self._store:
+                return None
+            self._retain(key)
         return ResourceHandle(key=key, manager=self)
 
     def release(self, key: str) -> None:
-        """Decrement reference count and evict the resource when no handles remain."""
-        count = self._ref_counts.get(key, 0) - 1
-        if count <= 0:
-            self._ref_counts.pop(key, None)
-            self._store.pop(key, None)
-            stale_ids = [oid for oid, (_, k) in self._obj_index.items() if k == key]
-            for oid in stale_ids:
-                self._obj_index.pop(oid, None)
-        else:
-            self._ref_counts[key] = count
+        """Decrement reference count and move to LRU grace cache when no handles remain."""
+        with self._manager_lock:
+            count = self._ref_counts.get(key, 0) - 1
+            if count <= 0:
+                self._ref_counts.pop(key, None)
+                if key in self._store:
+                    self._eviction_queue[key] = None
+                    self._eviction_queue.move_to_end(key)
+                    while len(self._eviction_queue) > self._MAX_EVICTED_CACHE:
+                        oldest_key, _ = self._eviction_queue.popitem(last=False)
+                        evicted = self._store.pop(oldest_key, None)
+                        self._locks.pop(oldest_key, None)
+                        if evicted is not None and isinstance(evicted.source, weakref.ref):
+                            src_obj = evicted.source()
+                            if src_obj is not None and self._source_index.get(id(src_obj)) == oldest_key:
+                                self._source_index.pop(id(src_obj), None)
+            else:
+                self._ref_counts[key] = count
 
     def get_resource(self, key: str) -> ResourceEntry | None:
-        return self._store.get(key)
+        return self.materialize_resource(key)
 
 
 class ResourceHandle:
@@ -132,15 +220,26 @@ class ResourceHandle:
 
 
 class _CachedValue:
-    """Internal wrapper binding a validated Python object to its ResourceHandle."""
+    """Wrapper binding a validated (or lazy) Python object to its ResourceHandle.
+
+    Returned by `BaseModel.preload(...)` and directly assignable to `CachedResource[T]` fields.
+    """
 
     def __init__(self, value: Any, handle: ResourceHandle) -> None:
-        self.value = value
+        self._value = value
         self.handle = handle
 
     @property
     def key(self) -> str:
         return self.handle.key
+
+    @property
+    def value(self) -> Any:
+        if self._value is None:
+            entry = ResourceManager.get().materialize_resource(self.handle.key)
+            if entry is not None:
+                self._value = entry.value
+        return self._value
 
 
 class _CachedResourceMarker:
@@ -173,9 +272,16 @@ class _CachedResourceMarker:
             if val is None:
                 return None
             if isinstance(val, _CachedValue):
-                return val
+                shared_handle = ResourceManager.get().acquire(val.key) or val.handle
+                return _CachedValue(val._value, shared_handle)
+
+            # Fast path: bypass Pydantic validation & serialization if raw `val` is already indexed
+            if (existing := ResourceManager.get().lookup_by_source(val)) is not None:
+                handle, cached_val = existing
+                return _CachedValue(cached_val, handle)
+
             typed_val = validator(val)
-            handle = ResourceManager.get().register(typed_val, _to_bytes)
+            handle = ResourceManager.get().register(val, typed_val, _to_bytes)
             return _CachedValue(typed_val, handle)
 
         def _preload(raw_val: Any, owner: Any) -> _CachedValue | None:
@@ -183,8 +289,9 @@ class _CachedResourceMarker:
                 return None
             if isinstance(raw_val, _CachedValue):
                 return raw_val
-            typed_val = _get_adapter().validate_python(raw_val)
-            handle = ResourceManager.get().preload(typed_val, owner, _to_bytes)
+            handle, typed_val = ResourceManager.get().preload(
+                raw_val, owner, _get_adapter().validate_python, _to_bytes
+            )
             return _CachedValue(typed_val, handle)
 
         self._preload_fns[source_type] = _preload

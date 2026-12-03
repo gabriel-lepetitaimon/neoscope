@@ -34,7 +34,9 @@ def streamlit_component(widget_name: str) -> Callable[..., Any]:
     )
 
 
-def render_streamlit[MODEL: BaseWidgetModel](widget: MODEL, key: Any = None, *, reset_callbacks: bool = True) -> MODEL:
+def render_streamlit[MODEL: BaseWidgetModel](
+    widget: MODEL | Callable[[], MODEL], key: Any = None, *, reset_callbacks: bool = True
+) -> MODEL:
     """Render a persistent Neoscope widget in Streamlit.
 
     `widget` defines the initial model state on first mount. Subsequent reruns return
@@ -51,13 +53,16 @@ def render_streamlit[MODEL: BaseWidgetModel](widget: MODEL, key: Any = None, *, 
 
     # Support explicit model replacement via `st.session_state[key] = NewModel(...)`
     user_session_model = st.session_state.get(key) if key is not None else None
-    if isinstance(user_session_model, type(widget)):
+    if isinstance(user_session_model, BaseWidgetModel):
         existing = registry.get(base_key)
         if existing is not None and user_session_model is not existing.model:
             registry[base_key] = WidgetPersistentState(model=user_session_model)
 
     if base_key not in registry:
-        initial_model: MODEL = user_session_model if isinstance(user_session_model, type(widget)) else widget
+        if isinstance(user_session_model, BaseWidgetModel):
+            initial_model: MODEL = user_session_model
+        else:
+            initial_model: MODEL = widget() if callable(widget) else widget
         registry[base_key] = WidgetPersistentState(model=initial_model)
         if key is not None:
             st.session_state[key] = initial_model
@@ -125,6 +130,8 @@ def render_streamlit[MODEL: BaseWidgetModel](widget: MODEL, key: Any = None, *, 
 
 def neoscope_routes() -> list[Any]:
     """Return Starlette routes to serve Neoscope binary resources directly over HTTP via `st.App`."""
+    import asyncio
+
     from starlette.requests import Request
     from starlette.responses import Response
     from starlette.routing import Route
@@ -136,8 +143,8 @@ def neoscope_routes() -> list[Any]:
         if not key.startswith(RSC_PREFIX):
             return Response(status_code=400, content=b"Invalid resource key")
 
-        entry = ResourceManager.get().get_resource(key)
-        if entry is None:
+        entry = await asyncio.to_thread(ResourceManager.get().materialize_resource, key)
+        if entry is None or entry.data is None:
             return Response(status_code=404, content=b"Resource not found")
 
         raw_bytes = bytes(entry.data)

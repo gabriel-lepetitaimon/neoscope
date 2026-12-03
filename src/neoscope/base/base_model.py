@@ -460,8 +460,10 @@ class BaseModel(pydantic.BaseModel):
             listener(*args, **kwargs)
 
     ### RESOURCE PRELOADING & SERIALIZATION ###
-    def preload(self, field_name: str, obj: Any) -> str | None:
-        """Preload a resource object for a field annotated with `CachedResource` and return its key."""
+    def preload(self, field_name: str, obj: Any) -> _CachedValue | None:
+        """Preload a resource object (or lazy factory) for a field annotated with `CachedResource`
+        and return a `_CachedValue` wrapper directly assignable to `CachedResource` fields.
+        """
         if obj is None:
             return None
 
@@ -482,7 +484,7 @@ class BaseModel(pydantic.BaseModel):
             return None
 
         self._preloaded_handles.setdefault(field_name, []).append(cached_val.handle)
-        return cached_val.key
+        return cached_val
 
     def serialize_field(self, field_path: str | Sequence[str], *, context: dict[str, Any] | None = None) -> Any:
         if isinstance(field_path, str):
