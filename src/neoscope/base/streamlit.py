@@ -9,7 +9,6 @@ from typing import Any
 
 import pydantic
 
-from ..utils.safe_import import streamlit as st
 from .base_model import is_deleted
 from .base_widget_model import BaseWidgetModel
 from .resources import RSC_PREFIX, ResourceManager
@@ -26,6 +25,8 @@ NEOSCOPE_RSC_PATH = "/_neoscope/resources/{key:path}"
 
 
 def streamlit_component(widget_name: str) -> Callable[..., Any]:
+    from ..utils.safe_import import streamlit as st
+
     return st.components.v2.component(  # type: ignore
         name=f"neoscope.{widget_name}",
         html='<div class="react-root neoscope-widget"></div>',
@@ -47,6 +48,8 @@ def render_streamlit[MODEL: BaseWidgetModel](
     are cleared right after the component's trigger phase so re-registering them on each
     script rerun does not duplicate listeners.
     """
+    from ..utils.safe_import import streamlit as st
+
     base_key = _resolve_widget_key(widget, key)
     comp_key = f"_neoscope_comp_{base_key}"
     registry = _get_widgets_registry()
@@ -263,5 +266,7 @@ def _resolve_widget_key(widget: BaseWidgetModel, key: Any) -> str:
 
 def _get_widgets_registry() -> dict[str, WidgetPersistentState[Any]]:
     """Return the internal `st.session_state['_neoscope']['widgets']` registry."""
+    from ..utils.safe_import import streamlit as st
+
     root = st.session_state.setdefault(_NEOSCOPE_STATE_ROOT, {"widgets": {}})
     return root.setdefault("widgets", {})
