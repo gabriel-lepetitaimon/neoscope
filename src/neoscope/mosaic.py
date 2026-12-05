@@ -43,6 +43,6 @@ class Mosaic(ViewerWidget, widget="Mosaic"):
         """Sync all child widgets."""
         for widget in self.widgets.values():
             if hasattr(widget, "transformGroup"):
-                widget.transformGroup = "MosaicTransformGroup" if view else None
+                widget.transformGroup = f"MosaicTransformGroup_{id(self)}" if view else None
             if hasattr(widget, "cursorGroup"):
-                widget.cursorGroup = "MosaicCursorGroup" if cursor else None
+                widget.cursorGroup = f"MosaicCursorGroup_{id(self)}" if cursor else None
