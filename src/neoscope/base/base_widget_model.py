@@ -5,6 +5,7 @@ from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, Self
 
 import pydantic
+from pydantic import PrivateAttr
 
 from neoscope.utils import ContextFlag
 
@@ -29,10 +30,10 @@ class BaseWidgetModel(BaseModel):
         if widget is not None and not hasattr(cls, _WIDGET_KEY):
             setattr(cls, _WIDGET_KEY, widget)
 
-    _change_watchers: list[tuple[ChangeWatcherOptions, Callable[[str, Any], None]]]
-    _command_watchers: list[Callable[[str, list[Any]], None]]
-    _pending_commands: list[dict[str, Any]]
-    _silence_change_notifications: ContextFlag
+    _change_watchers: list[tuple[ChangeWatcherOptions, Callable[[str, Any], None]]] = PrivateAttr(default_factory=list)
+    _command_watchers: list[Callable[[str, list[Any]], None]] = PrivateAttr(default_factory=list)
+    _pending_commands: list[dict[str, Any]] = PrivateAttr(default_factory=list)
+    _silence_change_notifications: ContextFlag = PrivateAttr(default_factory=ContextFlag)
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -149,17 +150,13 @@ class ViewerWidget(BaseWidgetModel):
 
 
 def validate_viewer_widget(value: Any, handler: Any) -> ViewerWidget:
-    if isinstance(value, ViewerWidget) and type(value) is not ViewerWidget:
-        return value
-
-    # 0b. If neoscope have been reloaded and value uses a previous version of BaseLayer2D ...
+    # 0. Handle ViewerWidget instances (both current class and stale hot-reloaded instances)
     widget_type = getattr(value, "widget_type", None)
     if isinstance(widget_type, str) and widget_type in ViewerWidget._widget_types_registry:
         target_cls = ViewerWidget._widget_types_registry[widget_type]
         if type(value) is not target_cls:
-            # ... re-instantiate properly with the new class without copying the large arrays
-            data = {field: getattr(value, field) for field in type(value).model_fields}
-            return target_cls.reconstruct_from(**data)
+            return target_cls.reconstruct_from(value)
+        return value
 
     # 1. For dictionaries, we check for the 'widget_type' key and delegate validation to the appropriate subclass
     if isinstance(value, dict):

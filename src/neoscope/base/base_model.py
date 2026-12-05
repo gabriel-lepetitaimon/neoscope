@@ -11,6 +11,7 @@ from typing import Annotated, Any, Concatenate, Self, Union, get_args, get_origi
 
 import pydantic
 import pydantic_core
+from pydantic import PrivateAttr
 
 from glakit.profiling import watch
 
@@ -210,10 +211,10 @@ class BaseModel(pydantic.BaseModel):
 
         cls._dependent_fields = dependent_fields
 
-    _parent_ref: weakref.ref[BaseModel] | None
-    _name: str
-    _preloaded_handles: dict[str, list[ResourceHandle]]
-    _event_listeners: dict[str, list[Callable[..., Any]]]
+    _parent_ref: weakref.ref[BaseModel] | None = PrivateAttr(default=None)
+    _name: str = PrivateAttr(default="")
+    _preloaded_handles: dict[str, list[ResourceHandle]] = PrivateAttr(default_factory=dict)
+    _event_listeners: dict[str, list[Callable[..., Any]]] = PrivateAttr(default_factory=dict)
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)

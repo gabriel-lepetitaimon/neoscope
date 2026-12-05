@@ -50,18 +50,13 @@ class BaseLayer2D(BaseModel):
 
 def validate_layer(value: Any, handler: Any) -> BaseLayer2D:
     """Validate that the provided value is a valid BaseLayer2D instance or a dictionary that can be deserialized into one."""
-    # 0a. If it's already a BaseLayer2D instance (or subclass), return it directly
-    if isinstance(value, BaseLayer2D) and type(value) is not BaseLayer2D:
-        return value
-
-    # 0b. If neoscope have been reloaded and value uses a previous version of BaseLayer2D ...
+    # 0. Handle BaseLayer2D instances (both current class and stale hot-reloaded instances)
     layer_type = getattr(value, "layer_type", None)
     if isinstance(layer_type, str) and layer_type in BaseLayer2D._layer_types_registry:
         target_cls = BaseLayer2D._layer_types_registry[layer_type]
         if type(value) is not target_cls:
-            # ... re-instantiate properly with the new class without copying the large arrays
-            data = {field: getattr(value, field) for field in type(value).model_fields}
-            return target_cls.reconstruct_from(**data)
+            return target_cls.reconstruct_from(value)
+        return value
 
     # 1. For dictionaries, we check for the 'layer_type' key and delegate validation to the appropriate subclass
     if isinstance(value, dict):
@@ -78,7 +73,7 @@ def validate_layer(value: Any, handler: Any) -> BaseLayer2D:
                 f"Available types are {list(BaseLayer2D._layer_types_registry.keys())}"
             )
 
-        # On délègue la validation à la sous-classe spécifique (ex: ColorMapLayer)
+        # Delegate validation to specific subclass (ex: ColorMapLayer)
         return target_cls.model_validate(value)
 
     # 2. Otherwise we delegate to the default handler, which will raise an error if the value is not valid
