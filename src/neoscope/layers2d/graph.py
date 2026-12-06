@@ -2,15 +2,13 @@ from collections.abc import Sequence
 from types import EllipsisType
 from typing import ClassVar, Literal, Self
 
-import numpy as np
 from pydantic import Field, model_validator
 
-from glakit.bezier import BSpline
-from glakit.geometry import IntPointArray, IntRect, PointArray
-from glakit.profiling import watch
+from glakit.bezier import BSpline, BSplineLike
+from glakit.geometry import IntPointArray, PointArray
 from neoscope.base.base_model import command
 
-from ..base import BaseModel, computed_field
+from ..base import BaseModel
 from ..base.fields import IntPairArray
 from ..utils.color_scale import DiscreteColorScale
 from .layer2d_base import BaseLayer2D
@@ -105,7 +103,7 @@ class GraphEdges(BaseModel):
         self,
         adj_list: IntPairArray,
         curve: list[IntPointArray] | None | EllipsisType = ...,
-        bspline: list[BSpline | list[tuple[BSpline, str | None]]] | None | EllipsisType = ...,
+        bspline: Sequence[BSplineLike | Sequence[tuple[BSplineLike, str | None]]] | None | EllipsisType = ...,
     ) -> Self:
         """Set the edges of the graph.
 
@@ -163,23 +161,3 @@ class GraphLayer(BaseLayer2D, layer_type="Graph"):
 
     Nodes: ClassVar[type[GraphNodes]] = GraphNodes
     Edges: ClassVar[type[GraphEdges]] = GraphEdges
-
-    @computed_field("nodes.pos", "nodes.curve", "nodes.bspline")
-    @property
-    def bbox(self) -> IntRect:
-        with watch("GraphLayer.bbox()"):
-            pts: list[np.ndarray] = []
-            if self.nodes.pos is not None and len(self.nodes.pos) > 0:
-                pts.append(self.nodes.pos.view(np.ndarray))
-            if self.edges.curve is not None:
-                pts.extend(c.view(np.ndarray) for c in self.edges.curve if len(c) > 0)
-            if self.edges.bspline is not None:
-                for item in self.edges.bspline:
-                    if isinstance(item, Sequence) and not isinstance(item, np.ndarray):
-                        pts.extend(b.view(np.ndarray).reshape(-1, 2) for b, _ in item if len(b) > 0)
-                    elif len(item) > 0:
-                        pts.append(item.view(np.ndarray).reshape(-1, 2))
-            if not pts:
-                return IntRect.empty()
-            all_pts = np.concatenate(pts, axis=0)
-            return IntRect.bounding_box(all_pts)

@@ -10,9 +10,38 @@ export type { CachedFieldDef, CacheKey, NeoscopeTransport };
 // ============================================================================
 export type CommandHook<Fn extends (...args: any[]) => any> = (handler: Fn) => void;
 
+/**
+ * Creates a `[createStoreInstance, boundStore]` pair from a declarative `ModelSchema`.
+ *
+ * - `createStoreInstance(emitEvent)` instantiates an isolated Zustand store per widget mount
+ *   (provided via `NeoscopeStoreContext`).
+ * - `boundStore` exposes `.use(selector, equalityFn)` to read state and trigger scoped actions/events
+ *   inside React components, and `.sub(key)` to navigate nested submodels or record entries.
+ *
+ * @example
+ * ```tsx
+ * const [createCounterStore, useCounterStore] = createNeoscopeStore({
+ *   count: field(0),
+ *   onReset: event<() => void>(),
+ * });
+ *
+ * function Counter() {
+ *   const { count, set, onReset } = useCounterStore.use();
+ *   return (
+ *     <button onClick={() => set({ count: count + 1 })} onDoubleClick={() => onReset()}>
+ *       {count}
+ *     </button>
+ *   );
+ * }
+ * ```
+ *
+ * @param rawSchema - Declarative schema defining fields, private fields, cached resources, submodels, events, commands, and actions.
+ * @returns A 2-tuple `[createStoreInstance, boundStore]` for creating store instances and accessing state in React.
+ */
 export function createNeoscopeStore<S extends ModelSchema>(
-  schema: S & ThisType<ActionContext<InferData<S>> & InferModel<S>>,
+  rawSchema: S & ThisType<ActionContext<InferData<S>> & InferModel<S>>,
 ): [NeoscopeStoreFactory<InferModel<S>>, NeoscopeBoundStore<InferModel<S>>] {
+  const schema = model(rawSchema);
   type Model = InferModel<S>;
 
   // 1. Factory function that creates a new isolated store instance
@@ -21,9 +50,7 @@ export function createNeoscopeStore<S extends ModelSchema>(
     const commandHandlers = new Map<string, (...args: any[]) => any>();
     const commandHooks = new Map<string, CommandHook<any>>();
 
-    const store = create<Model>(() => ({
-      ...initialState,
-    })) as NeoscopeStore<Model>;
+    const store = create<Model>(() => ({ ...initialState })) as NeoscopeStore<Model>;
 
     store.schema = schema;
     store.initialState = () => buildInitialState(schema);
@@ -138,6 +165,25 @@ export function createNeoscopeStore<S extends ModelSchema>(
   return [createStoreInstance, createBoundStore<Model>([])];
 }
 
+/**
+ * Creates path-scoped `scopedSet` and `scopedGet` state accessors targeting a nested slice (`prefix`)
+ * inside the root Zustand `store`.
+ *
+ * This function is used by `createScopedProxy` when binding schema actions (`this.set`, `this.get`)
+ * and default model methods (`model.set(...)`, `model.get()`) so that mutations remain localized to
+ * their submodel path while preserving structural sharing along ancestor segments.
+ *
+ * Key behaviors:
+ * - **Shallow change detection**: Compares patched keys against existing values via `hasShallowDiff`
+ *   (`Object.is`) and returns the unchanged `rootState` reference if no property actually changed,
+ *   preventing redundant Zustand notifications and Python state diffs.
+ * - **Immutable path cloning**: Shallow-clones only the ancestor objects along `prefix` when applying
+ *   a partial object or functional updater `(prev) => patch`.
+ *
+ * @param store - The root Neoscope Zustand store instance.
+ * @param prefix - Dot-separated path to the target submodel (`""` for the root model).
+ * @returns An object `{ scopedSet, scopedGet }` bound to the state slice at `prefix`.
+ */
 function createScopedHelpers(store: NeoscopeStore<any>, prefix: string) {
   const segments = prefix ? prefix.split(".") : [];
 
@@ -151,11 +197,19 @@ function createScopedHelpers(store: NeoscopeStore<any>, prefix: string) {
 
   const scopedSet = (partial: any) => {
     if (segments.length === 0) {
-      store.setState(typeof partial === "function" ? partial(store.getState()) : partial);
+      store.setState((rootState: any) => {
+        const patch = typeof partial === "function" ? partial(rootState) : partial;
+        if (!patch || !hasShallowDiff(rootState, patch)) return rootState;
+        return { ...rootState, ...patch };
+      });
       return;
     }
 
     store.setState((rootState: any) => {
+      const prevSub = getAtPath(rootState);
+      const patch = typeof partial === "function" ? partial(prevSub) : partial;
+      if (!patch || !hasShallowDiff(prevSub, patch)) return rootState;
+
       const nextRoot = { ...rootState };
       let curr = nextRoot;
       for (let i = 0; i < segments.length - 1; i++) {
@@ -164,8 +218,6 @@ function createScopedHelpers(store: NeoscopeStore<any>, prefix: string) {
         curr = curr[seg];
       }
       const lastSeg = segments[segments.length - 1];
-      const prevSub = curr[lastSeg];
-      const patch = typeof partial === "function" ? partial(prevSub) : partial;
       curr[lastSeg] = { ...prevSub, ...patch };
       return nextRoot;
     });
@@ -176,6 +228,34 @@ function createScopedHelpers(store: NeoscopeStore<any>, prefix: string) {
 
 const proxyCacheByPrefix = new Map<string, WeakMap<object, any>>();
 
+/**
+/**
+ * Wraps a raw state slice (`targetObj`) in a recursive Proxy that binds schema-defined behaviors
+ * (actions, events, commands, and nested submodels) to its exact path (`prefix`) inside the Zustand `store`.
+ *
+ * This function is used by `NeoscopeBoundStore.use()` (and internally by `freshProxy` when actions access
+ * `this.get()` or sibling properties) to expose plain state slices as interactive models with path-scoped
+ * mutations, event emitters, and command hooks without polluting the underlying Zustand state tree.
+ *
+ * Key behaviors implemented by the proxy:
+ * - **Proxy memoization**: Caches proxies per `(prefix, targetObj)` pair via a `WeakMap` so repeated
+ *   reads on unchanged state references preserve referential equality for React and Zustand selectors.
+ * - **Scoped action binding**: Binds schema methods (`typeof childNode === "function"`) to a dynamic
+ *   `this` context providing `this.set(...)` and `this.get()` scoped to `prefix`, while always reading
+ *   the latest store state if sibling fields or methods (`this.<prop>`) are accessed asynchronously.
+ * - **Frontend-to-Python event emission**: Intercepts `event` nodes and returns a callable emitter
+ *   that dispatches `(path, args)` through `store.emitEvent`.
+ * - **Python-to-Frontend command registration**: Intercepts `command` nodes and returns the React
+ *   hook (`store._getOrCreateCommandHook(path)`) used by components to register command handlers.
+ * - **Lazy nested wrapping**: Recursively wraps accessed `submodel`, `submodel_discriminated`,
+ *   `record`, and `record_discriminated` properties on demand, while returning leaf values untouched.
+ *
+ * @param node - The schema node describing the current state slice.
+ * @param targetObj - The raw state object at `prefix` to wrap.
+ * @param prefix - Dot-separated path from the root store to `targetObj` (empty string `""` for root).
+ * @param store - The underlying Neoscope Zustand store instance.
+ * @returns A proxied model exposing state fields alongside bound actions, events, and command hooks.
+ */
 function createScopedProxy(node: SchemaNode, targetObj: any, prefix: string, store: NeoscopeStore<any>): any {
   if (!targetObj || typeof targetObj !== "object") return targetObj;
 
@@ -214,7 +294,7 @@ function createScopedProxy(node: SchemaNode, targetObj: any, prefix: string, sto
           {
             get(_, innerProp) {
               if (innerProp === "set") return scopedSet;
-              if (innerProp === "get") return scopedGet;
+              if (innerProp === "get") return () => createScopedProxy(node, scopedGet(), prefix, store);
               const freshTarget = scopedGet();
               return Reflect.get(createScopedProxy(node, freshTarget, prefix, store), innerProp);
             },
@@ -242,9 +322,8 @@ function createScopedProxy(node: SchemaNode, targetObj: any, prefix: string, sto
           childNode.__kind === "submodel_discriminated" ||
           childNode.__kind === "record" ||
           childNode.__kind === "record_discriminated")
-      ) {
+      )
         return createScopedProxy(childNode, rawVal, path, store);
-      }
 
       return rawVal;
     },
@@ -394,6 +473,11 @@ export interface CommandDef<Fn extends (...args: any[]) => any = (...args: any[]
   readonly _signature?: Fn;
 }
 
+export interface PrivateFieldDef<T = any> {
+  readonly __kind: "private_field";
+  default: T | (() => T);
+}
+
 export type SchemaNode =
   | FieldDef<any>
   | CachedFieldDef<any>
@@ -403,16 +487,55 @@ export type SchemaNode =
   | SubModelDef<any>
   | SubModelDiscriminatedDef<any, any>
   | RecordDef<any>
-  | RecordDiscriminatedDef<any, any>;
+  | RecordDiscriminatedDef<any, any>
+  | PrivateFieldDef<any>;
 
 export type ModelSchema = { [key: string]: SchemaNode };
 
-/** Helper to define a standalone typed model schema with `this.set` and `this.get` */
+export type DefaultModelActions<Data> = {
+  set: ScopedSet<Data>;
+  get: ScopedGet<Data>;
+};
+
+/**
+ * Normalizes a `ModelSchema` by injecting default `set` and `get` action methods alongside user-defined
+ * fields and actions, while providing TypeScript `ThisType` inference for `this.set` and `this.get`.
+ *
+ * This function is used by `createNeoscopeStore`, `subModel`, `subModelDiscriminated`, `recordOf`,
+ * and `recordOfDiscriminated` (as well as directly when defining reusable standalone schemas) so that
+ * every model and nested submodel exposes uniform `.set(...)` and `.get()` methods at runtime.
+ *
+ * @param schema - The raw schema definition object.
+ * @returns The enriched schema containing default `set` and `get` action handlers.
+ */
 export function model<S extends ModelSchema>(schema: S & ThisType<ActionContext<InferData<S>> & InferModel<S>>): S {
-  return schema;
+  return {
+    set(partial: Parameters<ScopedSet<InferData<S>>>[0]) {
+      this.set(partial);
+    },
+    get() {
+      return this.get();
+    },
+    ...schema,
+  } as S;
 }
 
-/** Declare a standard synchronized field in the model */
+/**
+ * Declares a bidirectional state field automatically synchronized between Python and the Frontend.
+ *
+ * @example
+ * ```ts
+ * opacity: field(1.0),
+ * domain: field<Rect | null>(null, {
+ *   serialize: (r) => r?.toArray() ?? null,
+ *   deserialize: (raw) => (raw ? asRect(raw) : null),
+ * }),
+ * ```
+ *
+ * @param defaultValue - Initial value or factory function `() => T` used when instantiating the store.
+ * @param opts - Optional custom `serialize` (Frontend -> Python) and `deserialize` (Python -> Frontend) converters.
+ * @returns A `FieldDef<T>` schema node.
+ */
 export function field<T>(
   defaultValue: T | (() => T),
   opts?: { serialize?: Serializer<T>; deserialize?: Deserializer<T> },
@@ -420,7 +543,41 @@ export function field<T>(
   return { __kind: "field", default: defaultValue, ...opts };
 }
 
-/** Declare a read-only cached heavy resource field in the model (no serializer since frontend cannot mutate it) */
+/**
+ * Declares a client-only state field stored in the Zustand store without synchronizing with Python.
+ * Useful for UI-derived or asynchronously computed state (such as resolved bounding boxes) that
+ * needs reactive updates across components without sending diffs back to Python.
+ *
+ * @example
+ * ```ts
+ * _bbox: privateField<Rect>(() => Rect.EMPTY),
+ * // Later in a component:
+ * model.set({ _bbox: computedRect });
+ * ```
+ *
+ * @param defaultValue - Initial value or factory function `() => T` used when instantiating the store.
+ * @returns A `PrivateFieldDef<T>` schema node.
+ */
+export function privateField<T>(defaultValue: T | (() => T)): PrivateFieldDef<T> {
+  return { __kind: "private_field", default: defaultValue };
+}
+
+/**
+ * Declares a read-only heavy resource field backed by Neoscope's asynchronous `ResourceCache`.
+ * Large payloads (images, label maps, binary buffers) are transferred via `"rsc::..."` keys
+ * and resolved in React components using `useCache(model.myField)`.
+ *
+ * @example
+ * ```ts
+ * image: cachedField<ColorImage>(EMPTY_COLOR_IMAGE, {
+ *   deserialize: textDeserializer(parseImageString),
+ * }),
+ * ```
+ *
+ * @param defaultValue - Placeholder value returned by `useCache` before the resource finishes loading.
+ * @param opts - Optional `deserialize` parser applied to the fetched payload.
+ * @returns A `CachedFieldDef<T>` schema node.
+ */
 export function cachedField<T>(
   defaultValue: T | (() => T),
   opts?: { deserialize?: Deserializer<T> },
@@ -428,56 +585,144 @@ export function cachedField<T>(
   return { __kind: "cached_field", default: defaultValue, ...opts };
 }
 
-/** Declare an event callback emitted from Frontend -> Python */
+/**
+ * Declares a Frontend-to-Python event callback on the model.
+ * Calling `model.myEvent(...args)` inside a component forwards the event and its arguments to Python.
+ *
+ * @example
+ * ```ts
+ * click: event<(y: number, x: number) => void>(),
+ * // Inside a component:
+ * model.click(12, 34);
+ * ```
+ *
+ * @returns An `EventDef<Fn>` schema node.
+ */
 export function event<Fn extends (...args: any[]) => void>(): EventDef<Fn> {
   return { __kind: "event" };
 }
 
-/** Declare an imperative command invoked from Python -> Frontend */
+/**
+ * Declares a Python-to-Frontend imperative command hook on the model.
+ * Inside a React component, call `model.myCommand((...args) => { ... })` to register the handler
+ * invoked when Python triggers the command.
+ *
+ * @example
+ * ```ts
+ * resetView: command<() => void>(),
+ * // Inside a component:
+ * model.resetView(() => zoomController.setZoom(0));
+ * ```
+ *
+ * @returns A `CommandDef<Fn>` schema node.
+ */
 export function command<Fn extends (...args: any[]) => any>(): CommandDef<Fn> {
   return { __kind: "command" };
 }
 
-/** Declare a field referencing another model as a submodel */
+/**
+ * Nests a child `ModelSchema` under a property of the parent model, preserving scoped actions
+ * (`this.set`, `this.get`) and granular `store.sub("child")` subscriptions.
+ *
+ * @example
+ * ```ts
+ * style: subModel({
+ *   color: field("#ffffff"),
+ *   width: field(2),
+ * }),
+ * ```
+ *
+ * @param schema - The child `ModelSchema` definition.
+ * @returns A `SubModelDef<S>` schema node.
+ */
 export function subModel<S extends ModelSchema>(
   schema: S & ThisType<ActionContext<InferData<S>> & InferModel<S>>,
 ): SubModelDef<S> {
-  return { __kind: "submodel", schema };
+  return { __kind: "submodel", schema: model(schema) };
 }
 
-/** Declare a field referencing a discriminated submodel that can vary according to a discriminator key */
+/**
+ * Nests a polymorphic child submodel whose active schema is chosen dynamically from `schemas`
+ * using the value of `discriminatorKey`.
+ *
+ * @example
+ * ```ts
+ * tool: subModelDiscriminated("type", {
+ *   pan: { type: field("pan"), speed: field(1) },
+ *   brush: { type: field("brush"), radius: field(5) },
+ * }, "pan"),
+ * ```
+ *
+ * @param discriminatorKey - Property name identifying the active variant tag.
+ * @param schemas - Dictionary mapping variant tags to their `ModelSchema` definitions.
+ * @param defaultSchemaKey - Optional default variant tag used when initializing state.
+ * @returns A `SubModelDiscriminatedDef<D, M>` schema node.
+ */
 export function subModelDiscriminated<D extends string, M extends Record<string, ModelSchema>>(
   discriminatorKey: D,
   schemas: { [K in keyof M]: M[K] & ThisType<ActionContext<InferData<M[K]>> & InferModel<M[K]>> },
   defaultSchemaKey?: keyof M,
 ): SubModelDiscriminatedDef<D, M> {
   const initialKey = defaultSchemaKey ?? (Object.keys(schemas)[0] as keyof M | undefined);
+  const wrappedSchemas = Object.fromEntries(Object.entries(schemas).map(([k, s]) => [k, model(s)])) as M;
   return {
     __kind: "submodel_discriminated",
     discriminatorKey,
-    schemas,
+    schemas: wrappedSchemas,
     defaultSchemaKey: initialKey,
   };
 }
 
-/** Declare a field that is a dictionary of submodels */
+/**
+ * Declares a dynamic dictionary (`Record<string, Model>`) of homogeneous submodels synchronized
+ * with a Python `dict`. Supports per-entry `store.sub("key")` access and automatic deletion diffs.
+ *
+ * @example
+ * ```ts
+ * markers: recordOf({
+ *   label: field(""),
+ *   pos: field<[number, number]>([0, 0]),
+ * }),
+ * ```
+ *
+ * @param itemSchema - The `ModelSchema` shared by every entry in the dictionary.
+ * @param defaultValue - Optional initial dictionary of entries.
+ * @returns A `RecordDef<S>` schema node.
+ */
 export function recordOf<S extends ModelSchema>(
   itemSchema: S & ThisType<ActionContext<InferData<S>> & InferModel<S>>,
   defaultValue: Record<string, InferModel<S>> = {},
 ): RecordDef<S> {
-  return { __kind: "record", itemSchema, default: defaultValue };
+  return { __kind: "record", itemSchema: model(itemSchema), default: defaultValue };
 }
 
-/** Declare a field that is a dictionary of discriminated submodels */
+/**
+ * Declares a dynamic dictionary (`Record<string, UnionModel>`) of polymorphic submodels where each
+ * entry's schema is selected by `discriminatorKey` (e.g. `View2D.layers` or `Mosaic.widgets`).
+ *
+ * @example
+ * ```ts
+ * layers: recordOfDiscriminated("layer_type", {
+ *   ColorMap: ColorMapSchema,
+ *   Graph: GraphSchema,
+ * }),
+ * ```
+ *
+ * @param discriminatorKey - Property name identifying each entry's variant tag.
+ * @param schemas - Dictionary mapping variant tags to their `ModelSchema` definitions.
+ * @param defaultValue - Optional initial dictionary of entries.
+ * @returns A `RecordDiscriminatedDef<D, M>` schema node.
+ */
 export function recordOfDiscriminated<D extends string, M extends Record<string, ModelSchema>>(
   discriminatorKey: D,
   schemas: { [K in keyof M]: M[K] & ThisType<ActionContext<InferData<M[K]>> & InferModel<M[K]>> },
   defaultValue: Record<string, InferUnionModel<M>> = {},
 ): RecordDiscriminatedDef<D, M> {
+  const wrappedSchemas = Object.fromEntries(Object.entries(schemas).map(([k, s]) => [k, model(s)])) as M;
   return {
     __kind: "record_discriminated",
     discriminatorKey,
-    schemas,
+    schemas: wrappedSchemas,
     default: defaultValue,
   };
 }
@@ -505,18 +750,32 @@ export type InferData<S extends ModelSchema> = {
                 ? Record<string, InferModel<Item>>
                 : S[K] extends RecordDiscriminatedDef<any, infer M>
                   ? Record<string, InferUnionModel<M>>
-                  : never;
+                  : S[K] extends PrivateFieldDef<infer T>
+                    ? T
+                    : never;
 };
 
 /** Automatic type inference for the state and actions of a model based on its schema */
 export type InferModel<S extends ModelSchema> = {
   [K in keyof S]: S[K] extends (...args: any[]) => any ? S[K] : K extends keyof InferData<S> ? InferData<S>[K] : never;
-};
+} & DefaultModelActions<InferData<S>>;
 
 /** Automatic type inference for NeoscopeStore of a Model schema */
 export type StoreBySchema<S extends ModelSchema> = NeoscopeBoundStore<InferModel<S>>;
 
-/** Resolve a schema node based on a path of keys */
+/**
+ * Traverses a `ModelSchema` along a dot-split `path` to locate the target leaf or submodel `SchemaNode`.
+ *
+ * This function is used by `applyUpdates` when applying incoming Python patches so each flat path
+ * (`"layers.bg.opacity"`) is resolved against the active discriminated variant (`discriminatorKey`)
+ * before deserializing its value.
+ *
+ * @param schema - Root `ModelSchema` of the store.
+ * @param path - Array of path segments leading to the target node.
+ * @param currentState - Current root store state used to resolve active discriminated tags.
+ * @param incomingValue - Optional incoming patch value whose discriminator tag overrides `currentState`.
+ * @returns The resolved `SchemaNode`, or `null` if the path does not match any valid node.
+ */
 export function resolveSchemaNode(
   schema: ModelSchema,
   path: string[],
@@ -579,7 +838,15 @@ export function resolveSchemaNode(
 //     --- FLATTENING / UPDATING STATE ---
 // ============================================================================
 
-/** Build the initial state of the zustand store based on the schema */
+/**
+ * Constructs a fresh, plain initial state object from a `ModelSchema` definition.
+ *
+ * This function is used by `createNeoscopeStore` upon store creation/reset and by `deserializeNode`
+ * to populate missing keys when instantiating new submodels or discriminated variants.
+ *
+ * @param schema - The `ModelSchema` to instantiate.
+ * @returns A plain state object initialized with all schema defaults (excluding action methods).
+ */
 export function buildInitialState<S extends ModelSchema>(schema: S): InferModel<S> {
   const state: any = {};
   for (const [key, node] of Object.entries(schema)) {
@@ -599,12 +866,24 @@ export function buildInitialState<S extends ModelSchema>(schema: S): InferModel<
       state[key] = structuredClone(node.default);
     } else if (node.__kind === "record_discriminated") {
       state[key] = structuredClone(node.default);
+    } else if (node.__kind === "private_field") {
+      state[key] = typeof node.default === "function" ? (node.default as () => any)() : node.default;
     }
   }
   return state;
 }
 
-/** Recursively deserialize a raw value according to the corresponding schema node */
+/**
+ * Recursively converts raw Python/JSON payloads into typed Frontend state values according to `node`.
+ *
+ * This function is used by `applyUpdates` (and recursively for nested `submodel` and `record` entries)
+ * to run custom `field` deserializers, wrap `"rsc::..."` keys or inline binary payloads into `CacheKey`
+ * objects, and instantiate default fields for newly received submodels.
+ *
+ * @param node - The `SchemaNode` describing the expected value structure.
+ * @param rawValue - The incoming serialized value from Python.
+ * @returns The deserialized Frontend state value.
+ */
 export function deserializeNode(node: SchemaNode, rawValue: any): any {
   if (typeof node === "function") return rawValue;
 
@@ -690,7 +969,17 @@ export function deserializeNode(node: SchemaNode, rawValue: any): any {
   }
 }
 
-/** Recursively serialize a state value according to the corresponding schema node */
+/**
+ * Recursively converts Frontend state values into JSON-serializable payloads for Python synchronization.
+ *
+ * This function is used by `computeStateDiff` when emitting Frontend-initiated state mutations back to
+ * Python, invoking custom `field` serializers, extracting `.key` strings from `cached_field` entries,
+ * and omitting client-only `private_field` properties.
+ *
+ * @param node - The `SchemaNode` describing the value structure.
+ * @param value - The Frontend state value to serialize.
+ * @returns A Python-compatible serialized representation.
+ */
 export function serializeNode(node: SchemaNode, value: any): any {
   if (typeof node === "function") return value;
 
@@ -704,18 +993,15 @@ export function serializeNode(node: SchemaNode, value: any): any {
     case "submodel":
       const out: Record<string, any> = {};
       for (const [k, childNode] of Object.entries(node.schema) as [string, SchemaNode][]) {
-        if (typeof childNode !== "function" && k in value) {
+        if (typeof childNode !== "function" && childNode.__kind !== "private_field" && k in value)
           out[k] = serializeNode(childNode, value[k]);
-        }
       }
       return out;
 
     case "submodel_discriminated":
       const typeTag = value?.[node.discriminatorKey] ?? node.defaultSchemaKey;
       const targetSchema = typeTag ? node.schemas[typeTag] : undefined;
-      if (targetSchema) {
-        return serializeNode({ __kind: "submodel", schema: targetSchema }, value);
-      }
+      if (targetSchema) return serializeNode({ __kind: "submodel", schema: targetSchema }, value);
       return value;
 
     case "record":
@@ -750,7 +1036,18 @@ export function serializeNode(node: SchemaNode, value: any): any {
   }
 }
 
-/** Update state with incoming flat patches */
+/**
+ * Applies a flat dictionary of Python-to-Frontend state updates (`"a.b.c": rawValue`) immutably onto `currentState`.
+ *
+ * This function is used by the widget transport bridge whenever Python pushes state patches, handling
+ * `__deleted__` markers for removed dictionary entries, skipping redundant `cached_field` keys and
+ * `private_field` paths, and structurally cloning only modified branches.
+ *
+ * @param schema - Root `ModelSchema` of the store.
+ * @param currentState - Current store state before applying the patch.
+ * @param updates - Flat map of dot-separated paths to incoming raw values.
+ * @returns An object `{ nextState, hasChanges }` indicating whether the store state actually changed.
+ */
 export function applyUpdates<S extends ModelSchema>(
   schema: S,
   currentState: InferModel<S>,
@@ -823,7 +1120,20 @@ const DELETED_MARKER = { __deleted__: true };
 //     --- STATE DIFF COMPUTATION ---
 // ============================================================================
 
-/** Compute flat state diff for frontend -> Python synchronization */
+/**
+ * Computes a flat map of serialized changes (`path -> serializedValue`) between `prevState` and `nextState`.
+ *
+ * This function is used by the store subscription bridge to synchronize Frontend-initiated mutations
+ * back to Python, emitting `__deleted__` markers for removed record keys while ignoring `private_field`,
+ * `cached_field`, `event`, and `command` nodes.
+ *
+ * @param schema - The `ModelSchema` governing `prevState` and `nextState`.
+ * @param prevState - Previous state snapshot.
+ * @param nextState - Next state snapshot.
+ * @param prefix - Accumulated dot-separated path prefix during recursion.
+ * @param diff - Accumulator object collecting changed paths.
+ * @returns The flat dictionary of serialized state diffs to send to Python.
+ */
 export function computeStateDiff(
   schema: ModelSchema,
   prevState: any,
@@ -840,7 +1150,12 @@ export function computeStateDiff(
 
     if (prevVal === nextVal) continue;
 
-    if (node.__kind === "cached_field" || node.__kind === "event" || node.__kind === "command") {
+    if (
+      node.__kind === "cached_field" ||
+      node.__kind === "private_field" ||
+      node.__kind === "event" ||
+      node.__kind === "command"
+    ) {
       // Events, commands, and cached resources are not synchronized as state diffs
       continue;
     } else if (node.__kind === "field") {
@@ -918,4 +1233,21 @@ export function computeStateDiff(
     }
   }
   return diff;
+}
+
+/**
+ * Checks whether any property in `patch` differs from `prev` using `Object.is` reference equality.
+ *
+ * This function is used by `scopedSet` to short-circuit no-op state updates before calling `store.setState`.
+ *
+ * @param prev - Current submodel state object.
+ * @param patch - Partial update object to compare against `prev`.
+ * @returns `true` if at least one key in `patch` has a new value, `false` otherwise.
+ */
+function hasShallowDiff(prev: Record<string, any> | undefined, patch: Record<string, any>): boolean {
+  if (!prev) return true;
+  for (const key of Object.keys(patch)) {
+    if (!Object.is(prev[key], patch[key])) return true;
+  }
+  return false;
 }

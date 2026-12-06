@@ -4,7 +4,7 @@ import { command, CommandHook, field, subModel } from "../framework-glue/base";
 import { BaseLayer2DSchema, memoLayer } from "./base-layer";
 import { fieldDiscreteColorScale } from "../framework-glue/basic-fields";
 import { Color, DiscreteColorScale } from "../utils/color";
-import { Point, PointTuple } from "../utils/geometry";
+import { Point, PointTuple, Rect } from "../utils/geometry";
 import { BSpline, BSplineRenderOptions, fieldBSpline } from "../utils/bezier";
 
 import "../css/graphLayer.css";
@@ -280,7 +280,19 @@ export const GraphLayer = memoLayer<typeof GraphSchema>(
   },
   {
     name: "GraphLayer",
-    rerenderOnPixelSizeChange: () => false, // pixelSize is updated via CSS only
+    rerenderOnPixelSizeChange: () => false,
+    useBbox: (model) =>
+      React.useMemo(() => {
+        let bbox = Rect.bbox(model.nodes.pos.map(([y, x]) => new Point(y, x)));
+        if (model.edges.bspline) {
+          for (const sp of model.edges.bspline) if (sp) bbox = bbox.union(sp.bbox());
+        } else if (model.edges.curve) {
+          for (const poly of model.edges.curve) {
+            if (poly) bbox = bbox.union(Rect.bbox(poly.map(([y, x]) => new Point(y, x))));
+          }
+        }
+        return bbox;
+      }, [model.nodes.pos, model.edges.bspline, model.edges.curve]),
   },
 );
 

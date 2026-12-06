@@ -16,15 +16,14 @@ export interface SyncedRulerProps {
 }
 
 export function HorizontalRuler({ thickness, zoomController, cursorGroup, style }: SyncedRulerProps) {
+  const cursorX = useCursorStore(cursorGroup ?? "__disabled__", (state) =>
+    cursorGroup != null && state.cursorPos ? Math.round(state.cursorPos.x) : null,
+  );
   return (
     <RulerAxis
       orientation="horizontal"
       center={() => zoomController.state.center.x}
-      cursorPos={() =>
-        cursorGroup != null
-          ? useCursorStore(cursorGroup, (state) => (state.cursorPos ? Math.round(state.cursorPos.x) : null))
-          : null
-      }
+      cursorPos={cursorX}
       onPanCenter={(delta) => zoomController.panHorizontallyBy(delta)}
       onSetCenter={(x) => zoomController.setCenterX(x)}
       axisInterval={{ start: zoomController.state.sceneDomain.left, end: zoomController.state.sceneDomain.right }}
@@ -36,15 +35,14 @@ export function HorizontalRuler({ thickness, zoomController, cursorGroup, style 
 }
 
 export function VerticalRuler({ thickness, zoomController, cursorGroup, style }: SyncedRulerProps) {
+  const cursorY = useCursorStore(cursorGroup ?? "__disabled__", (state) =>
+    cursorGroup != null && state.cursorPos ? Math.round(state.cursorPos.y) : null,
+  );
   return (
     <RulerAxis
       orientation="vertical"
       center={() => zoomController.state.center.y}
-      cursorPos={() =>
-        cursorGroup != null
-          ? useCursorStore(cursorGroup, (state) => (state.cursorPos ? Math.round(state.cursorPos.y) : null))
-          : null
-      }
+      cursorPos={cursorY}
       onPanCenter={(delta) => zoomController.panVerticallyBy(delta)}
       onSetCenter={(y) => zoomController.setCenterY(y)}
       axisInterval={{ start: zoomController.state.sceneDomain.top, end: zoomController.state.sceneDomain.bottom }}

@@ -63,7 +63,7 @@ export const ImageViewer: ViewerWidgetComponent<typeof ImageViewerSchema> = ({ s
   useSceneMouseEventListener(
     zoomController,
     { onClick: (ev) => click(ev.cursor.y, ev.cursor.x, ev.modifiers) },
-    useCursorStore.getState(activeCursorGroup).setCursorPos,
+    React.useCallback((pos) => useCursorStore.getState(activeCursorGroup).setCursorPos(pos), [activeCursorGroup]),
   );
   onResetView((animate) => zoomController.resetTransform(animate ? { duration: 500 } : undefined));
   onEnsureVisible((rect, animate) =>

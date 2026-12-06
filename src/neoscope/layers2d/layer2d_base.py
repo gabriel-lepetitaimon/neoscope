@@ -1,10 +1,12 @@
-from typing import Annotated, Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal
 
 from pydantic import Field, SerializeAsAny, WrapValidator, computed_field
 
-from glakit.geometry import IntRect, Rect
+from glakit.geometry import Point, Rect
+from glakit.transform import AffineTransform
 
 from ..base import BaseModel
+from ..base.fields import AbsRelPoint
 
 type TransformMatrix = tuple[tuple[float, float, float], tuple[float, float, float]]
 # fmt: off
@@ -27,18 +29,16 @@ class BaseLayer2D(BaseModel):
         # 2. Register the subclass in the registry
         BaseLayer2D._layer_types_registry[layer_type] = cls
 
-    @computed_field
-    @property
-    def bbox(self) -> Rect:
-        raise NotImplementedError(
-            "Subclasses must implement the 'bbox' property to return the bounding box of the layer."
-        )
-
     # TODO: mark blend_mode, opacity and visibility as LayerParameter
     blend_mode: BlendMode = Field(default="normal")
     opacity: float = 1.0
-    transform: TransformMatrix = Field(default=((1, 0, 0), (0, 1, 0)))
-    transform_origin: tuple[float, float, Literal["absolute", "relative"]] = Field(default=(0, 0, "absolute"))
+
+    if TYPE_CHECKING:
+        transform: AffineTransform | Rect | str
+    else:
+        transform: AffineTransform | Rect = Field(default_factory=AffineTransform.identity)
+
+    transform_origin: AbsRelPoint = Field(default_factory=lambda: (Point(0, 0), "abs"))
     visibility: bool = True
     z_index: int | None = None
 

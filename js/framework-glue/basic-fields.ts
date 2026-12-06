@@ -1,5 +1,13 @@
 import { DiscreteColorScale } from "../utils/color";
-import { asTransformMatrix, Point, Rect, TransformMatrix } from "../utils/geometry";
+import {
+  asRect,
+  asTransformMatrix,
+  Point,
+  Rect,
+  RectLike,
+  TransformMatrix,
+  TransformMatrixLike,
+} from "../utils/geometry";
 import { field, FieldDef, jsonDeserializer } from "./neoscopeStore";
 
 export function fieldRect(
@@ -23,12 +31,20 @@ export function fieldRectOrNull(defaultValue: Rect | null | (() => Rect | null) 
   });
 }
 
-export function fieldTransformMatrix(
-  defaultValue: TransformMatrix | (() => TransformMatrix) = TransformMatrix.identity,
-): FieldDef<TransformMatrix> {
-  return field<TransformMatrix>(defaultValue, {
-    serialize: (matrix) => matrix.toArray(),
-    deserialize: jsonDeserializer((json) => asTransformMatrix(json)),
+export function fieldTransformOrRect(
+  defaultValue: TransformMatrix | Rect | (() => TransformMatrix | Rect) = TransformMatrix.identity,
+): FieldDef<TransformMatrix | Rect> {
+  return field<TransformMatrix | Rect>(defaultValue, {
+    serialize: (val) => (val instanceof Rect ? [val.topLeft, val.bottomRight] : val.toYXMatrix()),
+    deserialize: jsonDeserializer((json) => {
+      if (Array.isArray(json) && json.length === 2 && Array.isArray(json[0]) && json[0].length === 2) {
+        return asRect(json as RectLike);
+      }
+      if (typeof json === "object" && json !== null && ("topLeft" in json || "top" in json || "width" in json)) {
+        return asRect(json as RectLike);
+      }
+      return asTransformMatrix(json as TransformMatrixLike);
+    }),
   });
 }
 

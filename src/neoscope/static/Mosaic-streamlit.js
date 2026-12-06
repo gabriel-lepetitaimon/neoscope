@@ -14422,14 +14422,13 @@ function useStoreWithEqualityFn(api, selector = identity, equalityFn) {
   React.useDebugValue(slice);
   return slice;
 }
-function createNeoscopeStore(schema) {
+function createNeoscopeStore(rawSchema) {
+  const schema = model(rawSchema);
   const createStoreInstance = (emitEvent) => {
     const initialState = buildInitialState(schema);
     const commandHandlers = /* @__PURE__ */ new Map();
     const commandHooks = /* @__PURE__ */ new Map();
-    const store = create(() => ({
-      ...initialState
-    }));
+    const store = create(() => ({ ...initialState }));
     store.schema = schema;
     store.initialState = () => buildInitialState(schema);
     store.emitEvent = emitEvent;
@@ -14530,10 +14529,17 @@ function createScopedHelpers(store, prefix) {
   const scopedGet = () => getAtPath(store.getState());
   const scopedSet = (partial) => {
     if (segments.length === 0) {
-      store.setState(typeof partial === "function" ? partial(store.getState()) : partial);
+      store.setState((rootState) => {
+        const patch = typeof partial === "function" ? partial(rootState) : partial;
+        if (!patch || !hasShallowDiff(rootState, patch)) return rootState;
+        return { ...rootState, ...patch };
+      });
       return;
     }
     store.setState((rootState) => {
+      const prevSub = getAtPath(rootState);
+      const patch = typeof partial === "function" ? partial(prevSub) : partial;
+      if (!patch || !hasShallowDiff(prevSub, patch)) return rootState;
       const nextRoot = { ...rootState };
       let curr = nextRoot;
       for (let i = 0; i < segments.length - 1; i++) {
@@ -14542,8 +14548,6 @@ function createScopedHelpers(store, prefix) {
         curr = curr[seg];
       }
       const lastSeg = segments[segments.length - 1];
-      const prevSub = curr[lastSeg];
-      const patch = typeof partial === "function" ? partial(prevSub) : partial;
       curr[lastSeg] = { ...prevSub, ...patch };
       return nextRoot;
     });
@@ -14583,7 +14587,7 @@ function createScopedProxy(node, targetObj, prefix, store) {
           {
             get(_, innerProp) {
               if (innerProp === "set") return scopedSet;
-              if (innerProp === "get") return scopedGet;
+              if (innerProp === "get") return () => createScopedProxy(node, scopedGet(), prefix, store);
               const freshTarget = scopedGet();
               return Reflect.get(createScopedProxy(node, freshTarget, prefix, store), innerProp);
             }
@@ -14601,9 +14605,8 @@ function createScopedProxy(node, targetObj, prefix, store) {
         return store._getOrCreateCommandHook(path);
       }
       const rawVal = Reflect.get(target, prop, receiver);
-      if (childNode && typeof childNode === "object" && (childNode.__kind === "submodel" || childNode.__kind === "submodel_discriminated" || childNode.__kind === "record" || childNode.__kind === "record_discriminated")) {
+      if (childNode && typeof childNode === "object" && (childNode.__kind === "submodel" || childNode.__kind === "submodel_discriminated" || childNode.__kind === "record" || childNode.__kind === "record_discriminated"))
         return createScopedProxy(childNode, rawVal, path, store);
-      }
       return rawVal;
     }
   });
@@ -14631,8 +14634,22 @@ function jsonDeserializer(parse) {
     return parse(raw);
   };
 }
+function model(schema) {
+  return {
+    set(partial) {
+      this.set(partial);
+    },
+    get() {
+      return this.get();
+    },
+    ...schema
+  };
+}
 function field(defaultValue, opts) {
   return { __kind: "field", default: defaultValue, ...opts };
+}
+function privateField(defaultValue) {
+  return { __kind: "private_field", default: defaultValue };
 }
 function cachedField(defaultValue, opts) {
   return { __kind: "cached_field", default: defaultValue, ...opts };
@@ -14644,13 +14661,14 @@ function command() {
   return { __kind: "command" };
 }
 function subModel(schema) {
-  return { __kind: "submodel", schema };
+  return { __kind: "submodel", schema: model(schema) };
 }
 function recordOfDiscriminated(discriminatorKey, schemas, defaultValue = {}) {
+  const wrappedSchemas = Object.fromEntries(Object.entries(schemas).map(([k2, s2]) => [k2, model(s2)]));
   return {
     __kind: "record_discriminated",
     discriminatorKey,
-    schemas,
+    schemas: wrappedSchemas,
     default: defaultValue
   };
 }
@@ -14714,6 +14732,8 @@ function buildInitialState(schema) {
       state[key] = structuredClone(node.default);
     } else if (node.__kind === "record_discriminated") {
       state[key] = structuredClone(node.default);
+    } else if (node.__kind === "private_field") {
+      state[key] = typeof node.default === "function" ? node.default() : node.default;
     }
   }
   return state;
@@ -14802,17 +14822,14 @@ function serializeNode(node, value) {
     case "submodel":
       const out = {};
       for (const [k2, childNode] of Object.entries(node.schema)) {
-        if (typeof childNode !== "function" && k2 in value) {
+        if (typeof childNode !== "function" && childNode.__kind !== "private_field" && k2 in value)
           out[k2] = serializeNode(childNode, value[k2]);
-        }
       }
       return out;
     case "submodel_discriminated":
       const typeTag = value?.[node.discriminatorKey] ?? node.defaultSchemaKey;
       const targetSchema = typeTag ? node.schemas[typeTag] : void 0;
-      if (targetSchema) {
-        return serializeNode({ __kind: "submodel", schema: targetSchema }, value);
-      }
+      if (targetSchema) return serializeNode({ __kind: "submodel", schema: targetSchema }, value);
       return value;
     case "record":
       const outRecord = {};
@@ -14897,7 +14914,7 @@ function computeStateDiff(schema, prevState, nextState, prefix = "", diff = {}) 
     const prevVal = prevState?.[key];
     const nextVal = nextState?.[key];
     if (prevVal === nextVal) continue;
-    if (node.__kind === "cached_field" || node.__kind === "event" || node.__kind === "command") {
+    if (node.__kind === "cached_field" || node.__kind === "private_field" || node.__kind === "event" || node.__kind === "command") {
       continue;
     } else if (node.__kind === "field") {
       diff[path] = serializeNode(node, nextVal);
@@ -14972,6 +14989,13 @@ function computeStateDiff(schema, prevState, nextState, prefix = "", diff = {}) 
     }
   }
   return diff;
+}
+function hasShallowDiff(prev, patch) {
+  if (!prev) return true;
+  for (const key of Object.keys(patch)) {
+    if (!Object.is(prev[key], patch[key])) return true;
+  }
+  return false;
 }
 function useCache(cacheKey) {
   const ctx = reactExports.useContext(NeoscopeStoreContext);
@@ -15345,16 +15369,16 @@ class ResourceLoadingTracker {
   }
 }
 function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
-  const renderHook = ({ model, el }) => {
-    resourceCache.hydrate(model.get("_cached_resources"));
+  const renderHook = ({ model: model2, el }) => {
+    resourceCache.hydrate(model2.get("_cached_resources"));
     const syncMasterCache = (snapshot) => {
-      model.set("_cached_resources", snapshot);
+      model2.set("_cached_resources", snapshot);
     };
     resourceCache.registerMaster(syncMasterCache);
     const transport = {
-      fetchResource: (key) => model.send({ fetchRsc: key })
+      fetchResource: (key) => model2.send({ fetchRsc: key })
     };
-    const store = createStore2((eventName, args) => model.send({ event: { type: eventName, args } }));
+    const store = createStore2((eventName, args) => model2.send({ event: { type: eventName, args } }));
     const root = clientExports.createRoot(el);
     el.classList.add("neoscope-widget-root");
     let lastPythonVersion = -1;
@@ -15366,7 +15390,7 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
     function sendPendingPatch() {
       if (Object.keys(pendingPatch).length === 0) return;
       frontendVersion += 1;
-      model.send({ patch: pendingPatch, __version__: frontendVersion });
+      model2.send({ patch: pendingPatch, __version__: frontendVersion });
       pendingPatch = {};
     }
     function syncFromFrontendData(data) {
@@ -15385,17 +15409,17 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
       fullSnapshot.__version__ = lastPythonVersion;
       isUpdatingSnapshot = true;
       try {
-        model.set("_frontend_data", fullSnapshot);
+        model2.set("_frontend_data", fullSnapshot);
       } finally {
         isUpdatingSnapshot = false;
       }
     }
-    syncFromFrontendData(model.get("_frontend_data"));
+    syncFromFrontendData(model2.get("_frontend_data"));
     const onFrontendDataChange = () => {
       if (isUpdatingSnapshot) return;
-      syncFromFrontendData(model.get("_frontend_data"));
+      syncFromFrontendData(model2.get("_frontend_data"));
     };
-    model.on("change:_frontend_data", onFrontendDataChange);
+    model2.on("change:_frontend_data", onFrontendDataChange);
     const unsubscribeStore = store.subscribe((state) => {
       const diff = computeStateDiff(store.schema, lastSyncedState, state);
       lastSyncedState = state;
@@ -15457,7 +15481,7 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
         updateLocalSnapshot(nextState);
       }
     }
-    model.on("msg:custom", onCustomMessage);
+    model2.on("msg:custom", onCustomMessage);
     root.render(render(store, transport));
     return () => {
       resourceCache.unregisterMaster(syncMasterCache);
@@ -15467,8 +15491,8 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
         sendPendingPatch();
       }
       unsubscribeStore();
-      model.off("change:_frontend_data", onFrontendDataChange);
-      model.off("msg:custom", onCustomMessage);
+      model2.off("change:_frontend_data", onFrontendDataChange);
+      model2.off("msg:custom", onCustomMessage);
       root.unmount();
     };
   };
@@ -16123,22 +16147,50 @@ class TransformMatrix {
   static identity() {
     return new TransformMatrix();
   }
+  static fitRect(src, dst) {
+    if (src.isEmpty() || dst.isEmpty() || src.width === 0 || src.height === 0) {
+      return TransformMatrix.identity();
+    }
+    const sy = dst.height / src.height;
+    const sx = dst.width / src.width;
+    const ty = dst.top - src.top * sy;
+    const tx = dst.left - src.left * sx;
+    return new TransformMatrix(sx, 0, 0, sy, tx, ty);
+  }
   static fromCSSMatrix(cssMatrix) {
     const match = cssMatrix.match(/matrix\(([^)]+)\)/);
     if (!match) throw new Error("Invalid CSS matrix string: " + cssMatrix);
     const m = match[1].split(",").map(Number);
     if (m.length !== 6) throw new Error("Invalid CSS matrix string: " + cssMatrix);
-    return new TransformMatrix(...m);
+    return new TransformMatrix(m[0], m[2], m[1], m[3], m[4], m[5]);
+  }
+  withOrigin(ox, oy) {
+    if (ox === 0 && oy === 0) return this;
+    return new TransformMatrix(
+      this.xx,
+      this.xy,
+      this.yx,
+      this.yy,
+      this.tx + ox - (this.xx * ox + this.xy * oy),
+      this.ty + oy - (this.yx * ox + this.yy * oy)
+    );
   }
   toCSSMatrix() {
-    return `matrix(${this.xx}, ${this.xy}, ${this.yx}, ${this.yy}, ${this.tx}, ${this.ty})`;
+    return `matrix(${this.xx}, ${this.yx}, ${this.xy}, ${this.yy}, ${this.tx}, ${this.ty})`;
   }
   toArray() {
     return [this.xx, this.xy, this.yx, this.yy, this.tx, this.ty];
   }
+  /** Serialize as 2x3 matrix [[yy, yx, ty], [xy, xx, tx]] matching Python AffineTransform.M in (y, x) order */
+  toYXMatrix() {
+    return [
+      [this.yy, this.yx, this.ty],
+      [this.xy, this.xx, this.tx]
+    ];
+  }
   apply(p) {
     if ("x" in p && "y" in p)
-      return new Point(this.xx * p.x + this.xy * p.y + this.tx, this.yx * p.x + this.yy * p.y + this.ty);
+      return new Point(this.yy * p.y + this.yx * p.x + this.ty, this.xy * p.y + this.xx * p.x + this.tx);
     return Rect.bbox(
       asRect(p).corners().map((corner) => this.apply(corner))
     );
@@ -16148,9 +16200,11 @@ function asTransformMatrix(m) {
   if (m instanceof TransformMatrix) return m;
   if (typeof m === "string") return TransformMatrix.fromCSSMatrix(m);
   if (Array.isArray(m)) {
-    if (m.length == 6) return new TransformMatrix(...m);
-    else if (m.length == 2 && Array.isArray(m[0]) && Array.isArray(m[1]) && m[0].length == 3 && m[1].length == 3)
-      return new TransformMatrix(m[0][0], m[0][1], m[1][0], m[1][1], 0, 0);
+    if (m.length === 6) return new TransformMatrix(...m);
+    if (m.length === 2 && Array.isArray(m[0]) && Array.isArray(m[1]) && m[0].length === 3 && m[1].length === 3) {
+      const [[yy, yx, ty], [xy, xx, tx]] = m;
+      return new TransformMatrix(xx, xy, yx, yy, tx, ty);
+    }
     throw new Error("Invalid TransformMatrixLike array: " + JSON.stringify(m));
   }
   if ("xx" in m && "xy" in m && "yx" in m && "yy" in m && "tx" in m && "ty" in m)
@@ -19000,10 +19054,18 @@ function fieldRectOrNull(defaultValue = null) {
     )
   });
 }
-function fieldTransformMatrix(defaultValue = TransformMatrix.identity) {
+function fieldTransformOrRect(defaultValue = TransformMatrix.identity) {
   return field(defaultValue, {
-    serialize: (matrix) => matrix.toArray(),
-    deserialize: jsonDeserializer((json) => asTransformMatrix(json))
+    serialize: (val) => val instanceof Rect ? [val.topLeft, val.bottomRight] : val.toYXMatrix(),
+    deserialize: jsonDeserializer((json) => {
+      if (Array.isArray(json) && json.length === 2 && Array.isArray(json[0]) && json[0].length === 2) {
+        return asRect(json);
+      }
+      if (typeof json === "object" && json !== null && ("topLeft" in json || "top" in json || "width" in json)) {
+        return asRect(json);
+      }
+      return asTransformMatrix(json);
+    })
   });
 }
 function fieldDiscreteColorScale(defaultValue) {
@@ -19098,15 +19160,15 @@ const BaseLayer2DSchema = {
   layer_type: field(""),
   blend_mode: field("normal"),
   opacity: field(1),
-  bbox: fieldRect(),
-  transform: fieldTransformMatrix(),
-  transform_origin: field([0, 0, "absolute"]),
+  transform: fieldTransformOrRect(),
+  transform_origin: field([[0, 0], "abs"]),
   visibility: field(true),
-  z_index: field(0)
+  z_index: field(0),
+  _bbox: privateField(() => Rect.EMPTY)
 };
 const BASE_LAYER_KEYS = new Set(Object.keys(BaseLayer2DSchema));
 function memoLayer(Component, options) {
-  const { name, rerenderOnPixelSizeChange = () => true } = options || {};
+  const { name, useBbox, rerenderOnPixelSizeChange = () => true } = options;
   if (name) {
     Object.defineProperty(Component, "name", { value: name });
   }
@@ -19129,6 +19191,7 @@ function memoLayer(Component, options) {
   if (name) {
     Memoized.displayName = name;
   }
+  Memoized.useBbox = useBbox;
   return Memoized;
 }
 function imageField() {
@@ -19148,23 +19211,28 @@ const ColorMapSchema = {
   image: imageField()
 };
 const ColorMapLayer = memoLayer(
-  ({ model, pixelSize }) => {
-    const [image] = useCache(model.image);
+  ({ model: model2, pixelSize }) => {
+    const [image] = useCache(model2.image);
     return /* @__PURE__ */ jsxRuntimeExports.jsx(
       "image",
       {
         href: image.data,
         x: -0.5,
         y: -0.5,
-        width: image.height,
-        height: image.width,
+        width: image.width,
+        height: image.height,
         style: { imageRendering: pixelSize < PIXELISE_THRESHOLD ? "auto" : "pixelated" }
       }
     );
   },
   {
     name: "ColorMapLayer",
-    rerenderOnPixelSizeChange: pixeliseChanged
+    rerenderOnPixelSizeChange: pixeliseChanged,
+    useBbox: (model2) => {
+      const [image] = useCache(model2.image);
+      if (image.width <= 0 || image.height <= 0) return Rect.EMPTY;
+      return new Rect(new Point(-0.5, -0.5), new Point(image.height - 0.5, image.width - 0.5));
+    }
   }
 );
 const LabelMapSchema = {
@@ -19173,9 +19241,9 @@ const LabelMapSchema = {
   colors: fieldDiscreteColorScale()
 };
 const LabelMapLayer = memoLayer(
-  ({ model, pixelSize }) => {
-    const [map] = useCache(model.map);
-    const data = map.useColorScale(model.colors);
+  ({ model: model2, pixelSize }) => {
+    const [map] = useCache(model2.map);
+    const data = map.useColorScale(model2.colors);
     if (!data) return null;
     return /* @__PURE__ */ jsxRuntimeExports.jsx(
       "image",
@@ -19183,13 +19251,21 @@ const LabelMapLayer = memoLayer(
         href: data,
         x: -0.5,
         y: -0.5,
-        width: map.height,
-        height: map.width,
+        width: map.width,
+        height: map.height,
         style: { imageRendering: pixelSize < PIXELISE_THRESHOLD ? "auto" : "pixelated" }
       }
     );
   },
-  { name: "LabelMapLayer", rerenderOnPixelSizeChange: pixeliseChanged }
+  {
+    name: "LabelMapLayer",
+    rerenderOnPixelSizeChange: pixeliseChanged,
+    useBbox: (model2) => {
+      const [map] = useCache(model2.map);
+      if (map.width <= 0 || map.height <= 0) return Rect.EMPTY;
+      return new Rect(new Point(-0.5, -0.5), new Point(map.height - 0.5, map.width - 0.5));
+    }
+  }
 );
 class BezierCubic {
   constructor(p0, c0, c1, p1) {
@@ -19208,6 +19284,10 @@ class BezierCubic {
   }
   hasNaN() {
     return this.p0.hasNaN() || this.c0.hasNaN() || this.c1.hasNaN() || this.p1.hasNaN();
+  }
+  bbox() {
+    if (this.hasNaN()) return Rect.EMPTY;
+    return Rect.bbox([this.p0, this.c0, this.c1, this.p1]);
   }
   /** Evaluate the position along the cubic Bezier curve for t in [0, 1]. */
   evaluate(t) {
@@ -19380,6 +19460,15 @@ const _BSpline = class _BSpline {
     }
     return elements;
   }
+  hasNaN() {
+    return this.segments.some((seg) => seg.hasNaN());
+  }
+  bbox() {
+    if (this.hasNaN()) return Rect.EMPTY;
+    let bbox = Rect.EMPTY;
+    for (const sp of this.segments) if (sp) bbox = bbox.union(sp.bbox());
+    return bbox;
+  }
   /** Evaluate the position along the BSpline for u in [0, segments.length]. */
   evaluate(u) {
     if (this.segments.length === 0) {
@@ -19536,8 +19625,8 @@ function resolveLabelText(labelField, index) {
   return labelField[index] ?? null;
 }
 const GraphLayer = memoLayer(
-  ({ model }) => {
-    const { nodes, edges, only_highlight } = model;
+  ({ model: model2 }) => {
+    const { nodes, edges, only_highlight } = model2;
     const pulsedNodes = usePulseHighlight(nodes.onPulseHighlight);
     const pulsedEdges = usePulseHighlight(edges.onPulseHighlight);
     const symbolPathCache = reactExports.useMemo(() => {
@@ -19702,8 +19791,18 @@ const GraphLayer = memoLayer(
   },
   {
     name: "GraphLayer",
-    rerenderOnPixelSizeChange: () => false
-    // pixelSize is updated via CSS only
+    rerenderOnPixelSizeChange: () => false,
+    useBbox: (model2) => reactExports.useMemo(() => {
+      let bbox = Rect.bbox(model2.nodes.pos.map(([y, x]) => new Point(y, x)));
+      if (model2.edges.bspline) {
+        for (const sp of model2.edges.bspline) if (sp) bbox = bbox.union(sp.bbox());
+      } else if (model2.edges.curve) {
+        for (const poly of model2.edges.curve) {
+          if (poly) bbox = bbox.union(Rect.bbox(poly.map(([y, x]) => new Point(y, x))));
+        }
+      }
+      return bbox;
+    }, [model2.nodes.pos, model2.edges.bspline, model2.edges.curve])
   }
 );
 function renderLabel({
@@ -19867,7 +19966,6 @@ const LayerSchemas = {
   ColorMap: ColorMapSchema,
   LabelMap: LabelMapSchema,
   Graph: GraphSchema
-  // IntensityMap: IntensityMapSchema,
 };
 const LAYER_COMPONENTS = {
   ColorMap: ColorMapLayer,
@@ -19895,7 +19993,7 @@ function LayersRenderer({ layersStore, sceneDomain, pixelSize }) {
         "--viewScale": 1 / pixelSize,
         "--uiScale": uiScale
       },
-      viewBox: `${sceneDomain.left - 0.5} ${sceneDomain.top - 0.5} ${sceneDomain.width + 0.5} ${sceneDomain.height + 0.5}`,
+      viewBox: `${sceneDomain.left - 0.5} ${sceneDomain.top - 0.5} ${sceneDomain.width} ${sceneDomain.height}`,
       preserveAspectRatio: "none",
       children: [
         /* @__PURE__ */ jsxRuntimeExports.jsxs("defs", { children: [
@@ -19921,17 +20019,36 @@ const LayerItem = React.memo(function LayerItem2({
   layerStore,
   pixelSize
 }) {
-  const model = layerStore.use();
-  const LayerComponent = LAYER_COMPONENTS[model.layer_type];
-  if (!LayerComponent) throw new Error(`Unknown layer type: ${model.layer_type}`);
+  const model2 = layerStore.use();
+  const LayerComponent2 = LAYER_COMPONENTS[model2.layer_type];
+  if (!LayerComponent2) throw new Error(`Unknown layer type: ${model2.layer_type}`);
+  const localBbox = LayerComponent2.useBbox(model2);
+  const matrix = React.useMemo(() => {
+    if (model2.transform instanceof Rect) return TransformMatrix.fitRect(localBbox, model2.transform);
+    const [[oyNorm, oxNorm], mode] = model2.transform_origin;
+    if (mode === "rel") {
+      if (localBbox.isEmpty()) return model2.transform;
+      const oy = localBbox.top + oyNorm * localBbox.height;
+      const ox = localBbox.left + oxNorm * localBbox.width;
+      return model2.transform.withOrigin(ox, oy);
+    }
+    return model2.transform.withOrigin(oxNorm, oyNorm);
+  }, [model2.transform, model2.transform_origin, localBbox]);
+  const worldBbox = React.useMemo(() => {
+    if (model2.transform instanceof Rect) return model2.transform;
+    return localBbox.isEmpty() ? Rect.EMPTY : matrix.apply(localBbox);
+  }, [model2.transform, localBbox, matrix]);
+  React.useEffect(() => {
+    if (!model2._bbox.equals(worldBbox)) model2.set({ _bbox: worldBbox });
+  }, [model2, worldBbox]);
   return /* @__PURE__ */ jsxRuntimeExports.jsx(
     "g",
     {
-      transform: model.transform.toCSSMatrix(),
-      style: { mixBlendMode: model.blend_mode },
-      opacity: model.opacity,
-      visibility: model.visibility ? "visible" : "hidden",
-      children: /* @__PURE__ */ jsxRuntimeExports.jsx(LayerComponent, { model: layerStore.use(), pixelSize })
+      transform: matrix.toCSSMatrix(),
+      style: { mixBlendMode: model2.blend_mode },
+      opacity: model2.opacity,
+      visibility: model2.visibility ? "visible" : "hidden",
+      children: /* @__PURE__ */ jsxRuntimeExports.jsx(LayerComponent2, { model: model2, pixelSize })
     }
   );
 });
@@ -20097,12 +20214,16 @@ function inInterval(i, interval, margin = 0) {
   return interval.start - margin <= i && i <= interval.end + margin;
 }
 function HorizontalRuler({ thickness, zoomController, cursorGroup, style }) {
+  const cursorX = useCursorStore(
+    cursorGroup ?? "__disabled__",
+    (state) => cursorGroup != null && state.cursorPos ? Math.round(state.cursorPos.x) : null
+  );
   return /* @__PURE__ */ jsxRuntimeExports.jsx(
     RulerAxis,
     {
       orientation: "horizontal",
       center: () => zoomController.state.center.x,
-      cursorPos: () => cursorGroup != null ? useCursorStore(cursorGroup, (state) => state.cursorPos ? Math.round(state.cursorPos.x) : null) : null,
+      cursorPos: cursorX,
       onPanCenter: (delta) => zoomController.panHorizontallyBy(delta),
       onSetCenter: (x) => zoomController.setCenterX(x),
       axisInterval: { start: zoomController.state.sceneDomain.left, end: zoomController.state.sceneDomain.right },
@@ -20113,12 +20234,16 @@ function HorizontalRuler({ thickness, zoomController, cursorGroup, style }) {
   );
 }
 function VerticalRuler({ thickness, zoomController, cursorGroup, style }) {
+  const cursorY = useCursorStore(
+    cursorGroup ?? "__disabled__",
+    (state) => cursorGroup != null && state.cursorPos ? Math.round(state.cursorPos.y) : null
+  );
   return /* @__PURE__ */ jsxRuntimeExports.jsx(
     RulerAxis,
     {
       orientation: "vertical",
       center: () => zoomController.state.center.y,
-      cursorPos: () => cursorGroup != null ? useCursorStore(cursorGroup, (state) => state.cursorPos ? Math.round(state.cursorPos.y) : null) : null,
+      cursorPos: cursorY,
       onPanCenter: (delta) => zoomController.panVerticallyBy(delta),
       onSetCenter: (y) => zoomController.setCenterY(y),
       axisInterval: { start: zoomController.state.sceneDomain.top, end: zoomController.state.sceneDomain.bottom },
@@ -20466,18 +20591,23 @@ function TickLabel(props) {
     /* @__PURE__ */ jsxRuntimeExports.jsx(Tick, { ...tickProps })
   ] });
 }
-function CursorOverlay(props) {
-  let relCursorPos = typeof props.cursorPos === "function" ? props.cursorPos() : props.cursorPos;
-  const cursorPos = relCursorPos != null ? props.transform.scene2view(asPoint(relCursorPos)) : null;
+function CursorOverlay({ cursorGroup, cursorPos: directCursorPos, transform }) {
+  const storeCursorPos = useCursorStore(
+    cursorGroup ?? "__disabled__",
+    (state) => cursorGroup != null ? state.cursorPos : null
+  );
+  const relCursorPos = directCursorPos !== void 0 ? directCursorPos : storeCursorPos;
+  const cursorPos = relCursorPos != null ? transform.scene2view(asPoint(relCursorPos)) : null;
+  if (cursorPos == null) return null;
   const svgStyle = {
     position: "absolute",
     left: 0,
     top: 0,
     width: "100%",
-    height: "100%"
+    height: "100%",
+    pointerEvents: "none"
   };
-  const cursor = cursorPos != null ? /* @__PURE__ */ jsxRuntimeExports.jsx("rect", { x: cursorPos.x, y: cursorPos.y, width: 3, height: 3, fill: "white", stroke: "grey", strokeWidth: 1 }) : null;
-  return /* @__PURE__ */ jsxRuntimeExports.jsx(jsxRuntimeExports.Fragment, { children: /* @__PURE__ */ jsxRuntimeExports.jsx("svg", { style: svgStyle, children: cursor }) });
+  return /* @__PURE__ */ jsxRuntimeExports.jsx("svg", { style: svgStyle, children: /* @__PURE__ */ jsxRuntimeExports.jsx("rect", { x: cursorPos.x, y: cursorPos.y, width: 3, height: 3, fill: "white", stroke: "grey", strokeWidth: 1 }) });
 }
 function WidgetLoadingBar() {
   let { loading } = useResourceLoading();
@@ -20543,14 +20673,7 @@ function ZoomViewport({
                 /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: sceneTransform, children: children({ pixelSize, zoomState }) }),
                 /* @__PURE__ */ jsxRuntimeExports.jsx(WidgetLoadingBar, {})
               ] }),
-              cursorGroup != null && /* @__PURE__ */ jsxRuntimeExports.jsx(
-                CursorOverlay,
-                {
-                  sceneDomain: zoomState.sceneDomain,
-                  cursorPos: () => useCursorStore(cursorGroup, (state) => state.cursorPos || null),
-                  transform: zoomState
-                }
-              )
+              cursorGroup != null && /* @__PURE__ */ jsxRuntimeExports.jsx(CursorOverlay, { sceneDomain: zoomState.sceneDomain, cursorGroup, transform: zoomState })
             ]
           }
         )
@@ -20570,6 +20693,7 @@ const View2DSchema = {
   resetView: command(),
   onShowRect: command()
 };
+createNeoscopeStore(View2DSchema);
 const View2D = ({ store }) => {
   const { click, resetView, onShowRect, leftRuler, topRuler, cursorGroup, transformGroup } = store.use();
   const fallbackCursorId = reactExports.useId();
@@ -20578,20 +20702,21 @@ const View2D = ({ store }) => {
     (s2) => {
       let d = asRectOrNull(s2.domain);
       if (!d) {
-        d = Object.values(s2.layers).reduce(
-          (acc, layer) => layer.bbox ? acc.union(layer.transform.apply(layer.bbox)) : acc,
-          Rect.EMPTY
-        );
+        d = Object.values(s2.layers).reduce((acc, layer) => acc.union(layer._bbox), Rect.EMPTY);
       }
       return d.isEmpty() ? new Rect(new Point(0, 0), new Point(1, 1)) : d;
     },
     (a2, b) => a2.equals(b)
   );
   const [zoomState, zoomController, ref] = useZoomTransform(domain, 50, void 0, transformGroup);
+  const setCursorPos = reactExports.useCallback(
+    (pos) => useCursorStore.getState(activeCursorGroup).setCursorPos(pos),
+    [activeCursorGroup]
+  );
   useSceneMouseEventListener(
     zoomController,
     { onClick: (ev) => click(ev.cursor.y, ev.cursor.x, ev.modifiers) },
-    useCursorStore.getState(activeCursorGroup).setCursorPos
+    setCursorPos
   );
   resetView(() => zoomController.setZoom(0));
   onShowRect((rect, animate) => {
@@ -20625,6 +20750,7 @@ const ImageViewerSchema = {
   onResetView: command(),
   onEnsureVisible: command()
 };
+createNeoscopeStore(ImageViewerSchema);
 const ImageViewer = ({ store }) => {
   const {
     image,
@@ -20644,7 +20770,7 @@ const ImageViewer = ({ store }) => {
   useSceneMouseEventListener(
     zoomController,
     { onClick: (ev) => click(ev.cursor.y, ev.cursor.x, ev.modifiers) },
-    useCursorStore.getState(activeCursorGroup).setCursorPos
+    reactExports.useCallback((pos) => useCursorStore.getState(activeCursorGroup).setCursorPos(pos), [activeCursorGroup])
   );
   onResetView((animate) => zoomController.resetTransform(animate ? { duration: 500 } : void 0));
   onEnsureVisible(

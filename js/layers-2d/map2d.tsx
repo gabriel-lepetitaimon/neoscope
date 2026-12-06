@@ -3,6 +3,7 @@ import { cachedField, useCache } from "../framework-glue/base";
 import { ImageStr, LabelMap, parseImageString } from "../utils/image";
 import { BaseLayer2DSchema, memoLayer } from "./base-layer";
 import { fieldDiscreteColorScale } from "../framework-glue/basic-fields";
+import { Point, Rect } from "../utils/geometry";
 
 function imageField() {
   return cachedField<ImageStr>(() => ({ width: 0, height: 0, data: "" }), {
@@ -33,8 +34,8 @@ export const ColorMapLayer = memoLayer<typeof ColorMapSchema>(
         href={image.data}
         x={-0.5}
         y={-0.5}
-        width={image.height}
-        height={image.width}
+        width={image.width}
+        height={image.height}
         style={{ imageRendering: pixelSize < PIXELISE_THRESHOLD ? "auto" : "pixelated" }}
       />
     );
@@ -42,9 +43,13 @@ export const ColorMapLayer = memoLayer<typeof ColorMapSchema>(
   {
     name: "ColorMapLayer",
     rerenderOnPixelSizeChange: pixeliseChanged,
+    useBbox: (model) => {
+      const [image] = useCache(model.image);
+      if (image.width <= 0 || image.height <= 0) return Rect.EMPTY;
+      return new Rect(new Point(-0.5, -0.5), new Point(image.height - 0.5, image.width - 0.5));
+    },
   },
 );
-
 // ==========================================
 export const LabelMapSchema = {
   ...BaseLayer2DSchema,
@@ -63,11 +68,19 @@ export const LabelMapLayer = memoLayer<typeof LabelMapSchema>(
         href={data}
         x={-0.5}
         y={-0.5}
-        width={map.height}
-        height={map.width}
+        width={map.width}
+        height={map.height}
         style={{ imageRendering: pixelSize < PIXELISE_THRESHOLD ? "auto" : "pixelated" }}
       />
     );
   },
-  { name: "LabelMapLayer", rerenderOnPixelSizeChange: pixeliseChanged },
+  {
+    name: "LabelMapLayer",
+    rerenderOnPixelSizeChange: pixeliseChanged,
+    useBbox: (model) => {
+      const [map] = useCache(model.map);
+      if (map.width <= 0 || map.height <= 0) return Rect.EMPTY;
+      return new Rect(new Point(-0.5, -0.5), new Point(map.height - 0.5, map.width - 0.5));
+    },
+  },
 );

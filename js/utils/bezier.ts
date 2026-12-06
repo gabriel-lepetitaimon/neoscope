@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Point, PointTuple, ORIGIN } from "./geometry";
+import { Point, PointTuple, ORIGIN, Rect } from "./geometry";
 import { field } from "../framework-glue/neoscopeStore";
 
 export type BezierCubicTuple = [PointTuple, PointTuple, PointTuple, PointTuple];
@@ -27,6 +27,11 @@ export class BezierCubic {
 
   hasNaN(): boolean {
     return this.p0.hasNaN() || this.c0.hasNaN() || this.c1.hasNaN() || this.p1.hasNaN();
+  }
+
+  bbox(): Rect {
+    if (this.hasNaN()) return Rect.EMPTY;
+    return Rect.bbox([this.p0, this.c0, this.c1, this.p1]);
   }
 
   /** Evaluate the position along the cubic Bezier curve for t in [0, 1]. */
@@ -271,6 +276,16 @@ export class BSpline {
     }
 
     return elements;
+  }
+  hasNaN(): boolean {
+    return this.segments.some((seg) => seg.hasNaN());
+  }
+
+  bbox(): Rect {
+    if (this.hasNaN()) return Rect.EMPTY;
+    let bbox = Rect.EMPTY;
+    for (const sp of this.segments) if (sp) bbox = bbox.union(sp.bbox());
+    return bbox;
   }
 
   /** Evaluate the position along the BSpline for u in [0, segments.length]. */

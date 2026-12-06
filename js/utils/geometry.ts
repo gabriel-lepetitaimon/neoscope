@@ -425,27 +425,59 @@ export class TransformMatrix {
     return new TransformMatrix();
   }
 
+  static fitRect(src: Rect, dst: Rect): TransformMatrix {
+    if (src.isEmpty() || dst.isEmpty() || src.width === 0 || src.height === 0) {
+      return TransformMatrix.identity();
+    }
+    const sy = dst.height / src.height;
+    const sx = dst.width / src.width;
+    const ty = dst.top - src.top * sy;
+    const tx = dst.left - src.left * sx;
+    return new TransformMatrix(sx, 0, 0, sy, tx, ty);
+  }
+
   static fromCSSMatrix(cssMatrix: string): TransformMatrix {
     const match = cssMatrix.match(/matrix\(([^)]+)\)/);
     if (!match) throw new Error("Invalid CSS matrix string: " + cssMatrix);
     const m = match[1].split(",").map(Number);
     if (m.length !== 6) throw new Error("Invalid CSS matrix string: " + cssMatrix);
-    return new TransformMatrix(...m);
+    return new TransformMatrix(m[0], m[2], m[1], m[3], m[4], m[5]);
+  }
+
+  withOrigin(ox: number, oy: number): TransformMatrix {
+    if (ox === 0 && oy === 0) return this;
+    return new TransformMatrix(
+      this.xx,
+      this.xy,
+      this.yx,
+      this.yy,
+      this.tx + ox - (this.xx * ox + this.xy * oy),
+      this.ty + oy - (this.yx * ox + this.yy * oy),
+    );
   }
 
   toCSSMatrix(): string {
-    return `matrix(${this.xx}, ${this.xy}, ${this.yx}, ${this.yy}, ${this.tx}, ${this.ty})`;
+    // CSS matrix(a, b, c, d, tx, ty): x' = a*x + c*y + tx, y' = b*x + d*y + ty
+    return `matrix(${this.xx}, ${this.yx}, ${this.xy}, ${this.yy}, ${this.tx}, ${this.ty})`;
   }
 
   toArray(): [number, number, number, number, number, number] {
     return [this.xx, this.xy, this.yx, this.yy, this.tx, this.ty];
   }
 
+  /** Serialize as 2x3 matrix [[yy, yx, ty], [xy, xx, tx]] matching Python AffineTransform.M in (y, x) order */
+  toYXMatrix(): [[number, number, number], [number, number, number]] {
+    return [
+      [this.yy, this.yx, this.ty],
+      [this.xy, this.xx, this.tx],
+    ];
+  }
+
   apply(p: Point): Point;
   apply(r: Rect): Rect;
   apply(p: Point | Rect | RectLike | PointLike): Point | Rect {
     if ("x" in p && "y" in p)
-      return new Point(this.xx * p.x + this.xy * p.y + this.tx, this.yx * p.x + this.yy * p.y + this.ty);
+      return new Point(this.yy * p.y + this.yx * p.x + this.ty, this.xy * p.y + this.xx * p.x + this.tx);
     return Rect.bbox(
       asRect(p)
         .corners()
@@ -474,16 +506,18 @@ export function asTransformMatrix(m: TransformMatrixLike): TransformMatrix {
   if (m instanceof TransformMatrix) return m;
   if (typeof m === "string") return TransformMatrix.fromCSSMatrix(m);
   if (Array.isArray(m)) {
-    if (m.length == 6) return new TransformMatrix(...m);
-    else if (m.length == 2 && Array.isArray(m[0]) && Array.isArray(m[1]) && m[0].length == 3 && m[1].length == 3)
-      return new TransformMatrix(m[0][0], m[0][1], m[1][0], m[1][1], 0, 0);
+    if (m.length === 6) return new TransformMatrix(...m);
+    if (m.length === 2 && Array.isArray(m[0]) && Array.isArray(m[1]) && m[0].length === 3 && m[1].length === 3) {
+      // 2x3 matrix in (y, x) order: row 0 = [yy, yx, ty], row 1 = [xy, xx, tx]
+      const [[yy, yx, ty], [xy, xx, tx]] = m;
+      return new TransformMatrix(xx, xy, yx, yy, tx, ty);
+    }
     throw new Error("Invalid TransformMatrixLike array: " + JSON.stringify(m));
   }
   if ("xx" in m && "xy" in m && "yx" in m && "yy" in m && "tx" in m && "ty" in m)
     return new TransformMatrix(m.xx, m.xy, m.yx, m.yy, m.tx, m.ty);
   throw new Error("Invalid TransformMatrixLike object: " + JSON.stringify(m));
 }
-
 /*********************************************************
  *     === TRANSFORM ===
  *********************************************************/

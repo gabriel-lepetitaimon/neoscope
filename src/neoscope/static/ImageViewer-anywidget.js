@@ -14422,14 +14422,13 @@ function useStoreWithEqualityFn(api, selector = identity, equalityFn) {
   React.useDebugValue(slice);
   return slice;
 }
-function createNeoscopeStore(schema) {
+function createNeoscopeStore(rawSchema) {
+  const schema = model(rawSchema);
   const createStoreInstance = (emitEvent) => {
     const initialState = buildInitialState(schema);
     const commandHandlers = /* @__PURE__ */ new Map();
     const commandHooks = /* @__PURE__ */ new Map();
-    const store = create(() => ({
-      ...initialState
-    }));
+    const store = create(() => ({ ...initialState }));
     store.schema = schema;
     store.initialState = () => buildInitialState(schema);
     store.emitEvent = emitEvent;
@@ -14530,10 +14529,17 @@ function createScopedHelpers(store, prefix) {
   const scopedGet = () => getAtPath(store.getState());
   const scopedSet = (partial) => {
     if (segments.length === 0) {
-      store.setState(typeof partial === "function" ? partial(store.getState()) : partial);
+      store.setState((rootState) => {
+        const patch = typeof partial === "function" ? partial(rootState) : partial;
+        if (!patch || !hasShallowDiff(rootState, patch)) return rootState;
+        return { ...rootState, ...patch };
+      });
       return;
     }
     store.setState((rootState) => {
+      const prevSub = getAtPath(rootState);
+      const patch = typeof partial === "function" ? partial(prevSub) : partial;
+      if (!patch || !hasShallowDiff(prevSub, patch)) return rootState;
       const nextRoot = { ...rootState };
       let curr = nextRoot;
       for (let i = 0; i < segments.length - 1; i++) {
@@ -14542,8 +14548,6 @@ function createScopedHelpers(store, prefix) {
         curr = curr[seg];
       }
       const lastSeg = segments[segments.length - 1];
-      const prevSub = curr[lastSeg];
-      const patch = typeof partial === "function" ? partial(prevSub) : partial;
       curr[lastSeg] = { ...prevSub, ...patch };
       return nextRoot;
     });
@@ -14583,7 +14587,7 @@ function createScopedProxy(node, targetObj, prefix, store) {
           {
             get(_, innerProp) {
               if (innerProp === "set") return scopedSet;
-              if (innerProp === "get") return scopedGet;
+              if (innerProp === "get") return () => createScopedProxy(node, scopedGet(), prefix, store);
               const freshTarget = scopedGet();
               return Reflect.get(createScopedProxy(node, freshTarget, prefix, store), innerProp);
             }
@@ -14601,9 +14605,8 @@ function createScopedProxy(node, targetObj, prefix, store) {
         return store._getOrCreateCommandHook(path);
       }
       const rawVal = Reflect.get(target, prop, receiver);
-      if (childNode && typeof childNode === "object" && (childNode.__kind === "submodel" || childNode.__kind === "submodel_discriminated" || childNode.__kind === "record" || childNode.__kind === "record_discriminated")) {
+      if (childNode && typeof childNode === "object" && (childNode.__kind === "submodel" || childNode.__kind === "submodel_discriminated" || childNode.__kind === "record" || childNode.__kind === "record_discriminated"))
         return createScopedProxy(childNode, rawVal, path, store);
-      }
       return rawVal;
     }
   });
@@ -14629,6 +14632,17 @@ function jsonDeserializer(parse) {
       return parse(JSON.parse(textDecoder.decode(raw)));
     }
     return parse(raw);
+  };
+}
+function model(schema) {
+  return {
+    set(partial) {
+      this.set(partial);
+    },
+    get() {
+      return this.get();
+    },
+    ...schema
   };
 }
 function field(defaultValue, opts) {
@@ -14703,6 +14717,8 @@ function buildInitialState(schema) {
       state[key] = structuredClone(node.default);
     } else if (node.__kind === "record_discriminated") {
       state[key] = structuredClone(node.default);
+    } else if (node.__kind === "private_field") {
+      state[key] = typeof node.default === "function" ? node.default() : node.default;
     }
   }
   return state;
@@ -14791,17 +14807,14 @@ function serializeNode(node, value) {
     case "submodel":
       const out = {};
       for (const [k, childNode] of Object.entries(node.schema)) {
-        if (typeof childNode !== "function" && k in value) {
+        if (typeof childNode !== "function" && childNode.__kind !== "private_field" && k in value)
           out[k] = serializeNode(childNode, value[k]);
-        }
       }
       return out;
     case "submodel_discriminated":
       const typeTag = value?.[node.discriminatorKey] ?? node.defaultSchemaKey;
       const targetSchema = typeTag ? node.schemas[typeTag] : void 0;
-      if (targetSchema) {
-        return serializeNode({ __kind: "submodel", schema: targetSchema }, value);
-      }
+      if (targetSchema) return serializeNode({ __kind: "submodel", schema: targetSchema }, value);
       return value;
     case "record":
       const outRecord = {};
@@ -14886,7 +14899,7 @@ function computeStateDiff(schema, prevState, nextState, prefix = "", diff = {}) 
     const prevVal = prevState?.[key];
     const nextVal = nextState?.[key];
     if (prevVal === nextVal) continue;
-    if (node.__kind === "cached_field" || node.__kind === "event" || node.__kind === "command") {
+    if (node.__kind === "cached_field" || node.__kind === "private_field" || node.__kind === "event" || node.__kind === "command") {
       continue;
     } else if (node.__kind === "field") {
       diff[path] = serializeNode(node, nextVal);
@@ -14961,6 +14974,13 @@ function computeStateDiff(schema, prevState, nextState, prefix = "", diff = {}) 
     }
   }
   return diff;
+}
+function hasShallowDiff(prev, patch) {
+  if (!prev) return true;
+  for (const key of Object.keys(patch)) {
+    if (!Object.is(prev[key], patch[key])) return true;
+  }
+  return false;
 }
 function useCache(cacheKey) {
   const ctx = reactExports.useContext(NeoscopeStoreContext);
@@ -15334,16 +15354,16 @@ class ResourceLoadingTracker {
   }
 }
 function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
-  const renderHook = ({ model, el }) => {
-    resourceCache.hydrate(model.get("_cached_resources"));
+  const renderHook = ({ model: model2, el }) => {
+    resourceCache.hydrate(model2.get("_cached_resources"));
     const syncMasterCache = (snapshot) => {
-      model.set("_cached_resources", snapshot);
+      model2.set("_cached_resources", snapshot);
     };
     resourceCache.registerMaster(syncMasterCache);
     const transport = {
-      fetchResource: (key) => model.send({ fetchRsc: key })
+      fetchResource: (key) => model2.send({ fetchRsc: key })
     };
-    const store = createStore2((eventName, args) => model.send({ event: { type: eventName, args } }));
+    const store = createStore2((eventName, args) => model2.send({ event: { type: eventName, args } }));
     const root = clientExports.createRoot(el);
     el.classList.add("neoscope-widget-root");
     let lastPythonVersion = -1;
@@ -15355,7 +15375,7 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
     function sendPendingPatch() {
       if (Object.keys(pendingPatch).length === 0) return;
       frontendVersion += 1;
-      model.send({ patch: pendingPatch, __version__: frontendVersion });
+      model2.send({ patch: pendingPatch, __version__: frontendVersion });
       pendingPatch = {};
     }
     function syncFromFrontendData(data) {
@@ -15374,17 +15394,17 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
       fullSnapshot.__version__ = lastPythonVersion;
       isUpdatingSnapshot = true;
       try {
-        model.set("_frontend_data", fullSnapshot);
+        model2.set("_frontend_data", fullSnapshot);
       } finally {
         isUpdatingSnapshot = false;
       }
     }
-    syncFromFrontendData(model.get("_frontend_data"));
+    syncFromFrontendData(model2.get("_frontend_data"));
     const onFrontendDataChange = () => {
       if (isUpdatingSnapshot) return;
-      syncFromFrontendData(model.get("_frontend_data"));
+      syncFromFrontendData(model2.get("_frontend_data"));
     };
-    model.on("change:_frontend_data", onFrontendDataChange);
+    model2.on("change:_frontend_data", onFrontendDataChange);
     const unsubscribeStore = store.subscribe((state) => {
       const diff = computeStateDiff(store.schema, lastSyncedState, state);
       lastSyncedState = state;
@@ -15446,7 +15466,7 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
         updateLocalSnapshot(nextState);
       }
     }
-    model.on("msg:custom", onCustomMessage);
+    model2.on("msg:custom", onCustomMessage);
     root.render(render(store, transport));
     return () => {
       resourceCache.unregisterMaster(syncMasterCache);
@@ -15456,8 +15476,8 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
         sendPendingPatch();
       }
       unsubscribeStore();
-      model.off("change:_frontend_data", onFrontendDataChange);
-      model.off("msg:custom", onCustomMessage);
+      model2.off("change:_frontend_data", onFrontendDataChange);
+      model2.off("msg:custom", onCustomMessage);
       root.unmount();
     };
   };
@@ -17412,12 +17432,16 @@ function inInterval(i, interval, margin = 0) {
   return interval.start - margin <= i && i <= interval.end + margin;
 }
 function HorizontalRuler({ thickness, zoomController, cursorGroup, style }) {
+  const cursorX = useCursorStore(
+    cursorGroup ?? "__disabled__",
+    (state) => cursorGroup != null && state.cursorPos ? Math.round(state.cursorPos.x) : null
+  );
   return /* @__PURE__ */ jsxRuntimeExports.jsx(
     RulerAxis,
     {
       orientation: "horizontal",
       center: () => zoomController.state.center.x,
-      cursorPos: () => cursorGroup != null ? useCursorStore(cursorGroup, (state) => state.cursorPos ? Math.round(state.cursorPos.x) : null) : null,
+      cursorPos: cursorX,
       onPanCenter: (delta) => zoomController.panHorizontallyBy(delta),
       onSetCenter: (x) => zoomController.setCenterX(x),
       axisInterval: { start: zoomController.state.sceneDomain.left, end: zoomController.state.sceneDomain.right },
@@ -17428,12 +17452,16 @@ function HorizontalRuler({ thickness, zoomController, cursorGroup, style }) {
   );
 }
 function VerticalRuler({ thickness, zoomController, cursorGroup, style }) {
+  const cursorY = useCursorStore(
+    cursorGroup ?? "__disabled__",
+    (state) => cursorGroup != null && state.cursorPos ? Math.round(state.cursorPos.y) : null
+  );
   return /* @__PURE__ */ jsxRuntimeExports.jsx(
     RulerAxis,
     {
       orientation: "vertical",
       center: () => zoomController.state.center.y,
-      cursorPos: () => cursorGroup != null ? useCursorStore(cursorGroup, (state) => state.cursorPos ? Math.round(state.cursorPos.y) : null) : null,
+      cursorPos: cursorY,
       onPanCenter: (delta) => zoomController.panVerticallyBy(delta),
       onSetCenter: (y) => zoomController.setCenterY(y),
       axisInterval: { start: zoomController.state.sceneDomain.top, end: zoomController.state.sceneDomain.bottom },
@@ -17781,18 +17809,23 @@ function TickLabel(props) {
     /* @__PURE__ */ jsxRuntimeExports.jsx(Tick, { ...tickProps })
   ] });
 }
-function CursorOverlay(props) {
-  let relCursorPos = typeof props.cursorPos === "function" ? props.cursorPos() : props.cursorPos;
-  const cursorPos = relCursorPos != null ? props.transform.scene2view(asPoint(relCursorPos)) : null;
+function CursorOverlay({ cursorGroup, cursorPos: directCursorPos, transform }) {
+  const storeCursorPos = useCursorStore(
+    cursorGroup ?? "__disabled__",
+    (state) => cursorGroup != null ? state.cursorPos : null
+  );
+  const relCursorPos = directCursorPos !== void 0 ? directCursorPos : storeCursorPos;
+  const cursorPos = relCursorPos != null ? transform.scene2view(asPoint(relCursorPos)) : null;
+  if (cursorPos == null) return null;
   const svgStyle = {
     position: "absolute",
     left: 0,
     top: 0,
     width: "100%",
-    height: "100%"
+    height: "100%",
+    pointerEvents: "none"
   };
-  const cursor = cursorPos != null ? /* @__PURE__ */ jsxRuntimeExports.jsx("rect", { x: cursorPos.x, y: cursorPos.y, width: 3, height: 3, fill: "white", stroke: "grey", strokeWidth: 1 }) : null;
-  return /* @__PURE__ */ jsxRuntimeExports.jsx(jsxRuntimeExports.Fragment, { children: /* @__PURE__ */ jsxRuntimeExports.jsx("svg", { style: svgStyle, children: cursor }) });
+  return /* @__PURE__ */ jsxRuntimeExports.jsx("svg", { style: svgStyle, children: /* @__PURE__ */ jsxRuntimeExports.jsx("rect", { x: cursorPos.x, y: cursorPos.y, width: 3, height: 3, fill: "white", stroke: "grey", strokeWidth: 1 }) });
 }
 function WidgetLoadingBar() {
   let { loading } = useResourceLoading();
@@ -17858,14 +17891,7 @@ function ZoomViewport({
                 /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: sceneTransform, children: children({ pixelSize, zoomState }) }),
                 /* @__PURE__ */ jsxRuntimeExports.jsx(WidgetLoadingBar, {})
               ] }),
-              cursorGroup != null && /* @__PURE__ */ jsxRuntimeExports.jsx(
-                CursorOverlay,
-                {
-                  sceneDomain: zoomState.sceneDomain,
-                  cursorPos: () => useCursorStore(cursorGroup, (state) => state.cursorPos || null),
-                  transform: zoomState
-                }
-              )
+              cursorGroup != null && /* @__PURE__ */ jsxRuntimeExports.jsx(CursorOverlay, { sceneDomain: zoomState.sceneDomain, cursorGroup, transform: zoomState })
             ]
           }
         )
@@ -17905,7 +17931,7 @@ const ImageViewer = ({ store }) => {
   useSceneMouseEventListener(
     zoomController,
     { onClick: (ev) => click(ev.cursor.y, ev.cursor.x, ev.modifiers) },
-    useCursorStore.getState(activeCursorGroup).setCursorPos
+    reactExports.useCallback((pos) => useCursorStore.getState(activeCursorGroup).setCursorPos(pos), [activeCursorGroup])
   );
   onResetView((animate) => zoomController.resetTransform(animate ? { duration: 500 } : void 0));
   onEnsureVisible(

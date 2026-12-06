@@ -39,7 +39,6 @@ const [createView2DStore, view2DStore] = createNeoscopeStore(View2DSchema);
  *  === View2D COMPONENT ===
  *************************************************************************/
 export const View2D: ViewerWidgetComponent<typeof View2DSchema> = ({ store }) => {
-  // === UNPACK STATE ===
   const { click, resetView, onShowRect, leftRuler, topRuler, cursorGroup, transformGroup } = store.use();
 
   const fallbackCursorId = React.useId();
@@ -50,10 +49,7 @@ export const View2D: ViewerWidgetComponent<typeof View2DSchema> = ({ store }) =>
     (s) => {
       let d = asRectOrNull(s.domain);
       if (!d) {
-        d = Object.values(s.layers).reduce(
-          (acc, layer) => (layer.bbox ? acc.union(layer.transform.apply(layer.bbox)) : acc),
-          Rect.EMPTY,
-        );
+        d = Object.values(s.layers).reduce((acc, layer) => acc.union(layer._bbox), Rect.EMPTY);
       }
       return d.isEmpty() ? new Rect(new Point(0, 0), new Point(1, 1)) : d;
     },
@@ -62,10 +58,14 @@ export const View2D: ViewerWidgetComponent<typeof View2DSchema> = ({ store }) =>
 
   // === USE ZOOM CONTROLLER ===
   const [zoomState, zoomController, ref] = useZoomTransform(domain, 50, undefined, transformGroup);
+  const setCursorPos = React.useCallback(
+    (pos: Point | null) => useCursorStore.getState(activeCursorGroup).setCursorPos(pos),
+    [activeCursorGroup],
+  );
   useSceneMouseEventListener(
     zoomController,
     { onClick: (ev) => click(ev.cursor.y, ev.cursor.x, ev.modifiers) },
-    useCursorStore.getState(activeCursorGroup).setCursorPos,
+    setCursorPos,
   );
   resetView(() => zoomController.setZoom(0));
   onShowRect((rect, animate) => {

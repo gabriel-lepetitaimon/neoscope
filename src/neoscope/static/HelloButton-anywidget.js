@@ -14422,14 +14422,13 @@ function useStoreWithEqualityFn(api, selector = identity, equalityFn) {
   React.useDebugValue(slice);
   return slice;
 }
-function createNeoscopeStore(schema) {
+function createNeoscopeStore(rawSchema) {
+  const schema = model(rawSchema);
   const createStoreInstance = (emitEvent) => {
     const initialState = buildInitialState(schema);
     const commandHandlers = /* @__PURE__ */ new Map();
     const commandHooks = /* @__PURE__ */ new Map();
-    const store = create(() => ({
-      ...initialState
-    }));
+    const store = create(() => ({ ...initialState }));
     store.schema = schema;
     store.initialState = () => buildInitialState(schema);
     store.emitEvent = emitEvent;
@@ -14530,10 +14529,17 @@ function createScopedHelpers(store, prefix) {
   const scopedGet = () => getAtPath(store.getState());
   const scopedSet = (partial) => {
     if (segments.length === 0) {
-      store.setState(typeof partial === "function" ? partial(store.getState()) : partial);
+      store.setState((rootState) => {
+        const patch = typeof partial === "function" ? partial(rootState) : partial;
+        if (!patch || !hasShallowDiff(rootState, patch)) return rootState;
+        return { ...rootState, ...patch };
+      });
       return;
     }
     store.setState((rootState) => {
+      const prevSub = getAtPath(rootState);
+      const patch = typeof partial === "function" ? partial(prevSub) : partial;
+      if (!patch || !hasShallowDiff(prevSub, patch)) return rootState;
       const nextRoot = { ...rootState };
       let curr = nextRoot;
       for (let i = 0; i < segments.length - 1; i++) {
@@ -14542,8 +14548,6 @@ function createScopedHelpers(store, prefix) {
         curr = curr[seg];
       }
       const lastSeg = segments[segments.length - 1];
-      const prevSub = curr[lastSeg];
-      const patch = typeof partial === "function" ? partial(prevSub) : partial;
       curr[lastSeg] = { ...prevSub, ...patch };
       return nextRoot;
     });
@@ -14583,7 +14587,7 @@ function createScopedProxy(node, targetObj, prefix, store) {
           {
             get(_, innerProp) {
               if (innerProp === "set") return scopedSet;
-              if (innerProp === "get") return scopedGet;
+              if (innerProp === "get") return () => createScopedProxy(node, scopedGet(), prefix, store);
               const freshTarget = scopedGet();
               return Reflect.get(createScopedProxy(node, freshTarget, prefix, store), innerProp);
             }
@@ -14601,9 +14605,8 @@ function createScopedProxy(node, targetObj, prefix, store) {
         return store._getOrCreateCommandHook(path);
       }
       const rawVal = Reflect.get(target, prop, receiver);
-      if (childNode && typeof childNode === "object" && (childNode.__kind === "submodel" || childNode.__kind === "submodel_discriminated" || childNode.__kind === "record" || childNode.__kind === "record_discriminated")) {
+      if (childNode && typeof childNode === "object" && (childNode.__kind === "submodel" || childNode.__kind === "submodel_discriminated" || childNode.__kind === "record" || childNode.__kind === "record_discriminated"))
         return createScopedProxy(childNode, rawVal, path, store);
-      }
       return rawVal;
     }
   });
@@ -14613,7 +14616,15 @@ function createScopedProxy(node, targetObj, prefix, store) {
 const NeoscopeStoreContext = reactExports.createContext(null);
 new TextDecoder();
 function model(schema) {
-  return schema;
+  return {
+    set(partial) {
+      this.set(partial);
+    },
+    get() {
+      return this.get();
+    },
+    ...schema
+  };
 }
 function field(defaultValue, opts) {
   return { __kind: "field", default: defaultValue, ...opts };
@@ -14684,6 +14695,8 @@ function buildInitialState(schema) {
       state[key] = structuredClone(node.default);
     } else if (node.__kind === "record_discriminated") {
       state[key] = structuredClone(node.default);
+    } else if (node.__kind === "private_field") {
+      state[key] = typeof node.default === "function" ? node.default() : node.default;
     }
   }
   return state;
@@ -14772,17 +14785,14 @@ function serializeNode(node, value) {
     case "submodel":
       const out = {};
       for (const [k, childNode] of Object.entries(node.schema)) {
-        if (typeof childNode !== "function" && k in value) {
+        if (typeof childNode !== "function" && childNode.__kind !== "private_field" && k in value)
           out[k] = serializeNode(childNode, value[k]);
-        }
       }
       return out;
     case "submodel_discriminated":
       const typeTag = value?.[node.discriminatorKey] ?? node.defaultSchemaKey;
       const targetSchema = typeTag ? node.schemas[typeTag] : void 0;
-      if (targetSchema) {
-        return serializeNode({ __kind: "submodel", schema: targetSchema }, value);
-      }
+      if (targetSchema) return serializeNode({ __kind: "submodel", schema: targetSchema }, value);
       return value;
     case "record":
       const outRecord = {};
@@ -14867,7 +14877,7 @@ function computeStateDiff(schema, prevState, nextState, prefix = "", diff = {}) 
     const prevVal = prevState?.[key];
     const nextVal = nextState?.[key];
     if (prevVal === nextVal) continue;
-    if (node.__kind === "cached_field" || node.__kind === "event" || node.__kind === "command") {
+    if (node.__kind === "cached_field" || node.__kind === "private_field" || node.__kind === "event" || node.__kind === "command") {
       continue;
     } else if (node.__kind === "field") {
       diff[path] = serializeNode(node, nextVal);
@@ -14942,6 +14952,13 @@ function computeStateDiff(schema, prevState, nextState, prefix = "", diff = {}) 
     }
   }
   return diff;
+}
+function hasShallowDiff(prev, patch) {
+  if (!prev) return true;
+  for (const key of Object.keys(patch)) {
+    if (!Object.is(prev[key], patch[key])) return true;
+  }
+  return false;
 }
 const ResourceLoadingContext = reactExports.createContext(null);
 function ResourceLoadingProvider({

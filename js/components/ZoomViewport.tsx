@@ -79,11 +79,7 @@ export function ZoomViewport({
         </div>
 
         {cursorGroup != null && (
-          <CursorOverlay
-            sceneDomain={zoomState.sceneDomain}
-            cursorPos={() => useCursorStore(cursorGroup, (state) => state.cursorPos || null)}
-            transform={zoomState}
-          />
+          <CursorOverlay sceneDomain={zoomState.sceneDomain} cursorGroup={cursorGroup} transform={zoomState} />
         )}
       </div>
     </div>
