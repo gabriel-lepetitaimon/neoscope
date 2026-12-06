@@ -34,6 +34,7 @@ class BaseWidgetModel(BaseModel):
     _command_watchers: list[Callable[[str, list[Any]], None]] = PrivateAttr(default_factory=list)
     _pending_commands: list[dict[str, Any]] = PrivateAttr(default_factory=list)
     _silence_change_notifications: ContextFlag = PrivateAttr(default_factory=ContextFlag)
+    _anywidget_instance: NeoscopeAnyWidget[Self] | None = PrivateAttr(default=None)
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -44,6 +45,7 @@ class BaseWidgetModel(BaseModel):
         self._command_watchers = []
         self._pending_commands = []
         self._silence_change_notifications = ContextFlag()
+        self._anywidget_instance = None
 
     @classmethod
     def widget_name(cls) -> str:
@@ -121,9 +123,14 @@ class BaseWidgetModel(BaseModel):
 
     ### ANYWIDGET INTEGRATION ###
     def anywidget(self) -> NeoscopeAnyWidget[Self]:
-        from .anywidget import render_anywidget
+        if self._anywidget_instance is None:
+            from .anywidget import render_anywidget
 
-        return render_anywidget(self)
+            self._anywidget_instance = render_anywidget(self)
+        return self._anywidget_instance
+
+    def _repr_mimebundle_(self, **kwargs: Any) -> tuple[dict[str, Any], dict[str, Any]] | dict[str, Any] | None:
+        return self.anywidget()._repr_mimebundle_(**kwargs)
 
     ### STREAMLIT INTEGRATION ###
     @classmethod
