@@ -1,9 +1,8 @@
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal
 
-from pydantic import Field, SerializeAsAny, WrapValidator, computed_field
-
 from glakit.geometry import Point, Rect
 from glakit.transform import AffineTransform
+from pydantic import Field, SerializeAsAny, WrapValidator
 
 from ..base import BaseModel
 from ..base.fields import AbsRelPoint
@@ -34,7 +33,7 @@ class BaseLayer2D(BaseModel):
     opacity: float = 1.0
 
     if TYPE_CHECKING:
-        transform: AffineTransform | Rect | str
+        transform: AffineTransform | Rect | str = Field(default_factory=AffineTransform.identity)
     else:
         transform: AffineTransform | Rect = Field(default_factory=AffineTransform.identity)
 

@@ -155,8 +155,8 @@ def _serialize_image_field(image) -> str:
 
     Returns
     -------
-        list
-            The serialized list.
+        str
+            The serialized base64 string.
     """
     if isinstance(image, (str, Path)):
         try:
@@ -164,8 +164,9 @@ def _serialize_image_field(image) -> str:
         except Exception as e:
             raise PydanticSerializationError(f"Failed to load image: {e}") from e
     if isinstance(image, np.ndarray):
+        ext = "png" if (image.ndim == 3 and image.shape[-1] == 4) or image.ndim == 2 else "jpg"
         try:
-            return encode_image_to_base64(image, ext="jpg", format="neoscope")
+            return encode_image_to_base64(image, ext=ext, format="neoscope")
         except Exception as e:
             raise PydanticSerializationError(f"Failed to encode image to base64: {e}") from e
     raise PydanticSerializationError(f"Invalid image type: {type(image)}. Must be str, Path, or np.ndarray.")

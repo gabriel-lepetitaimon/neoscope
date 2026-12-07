@@ -3,6 +3,7 @@ import {
   createNeoscopeRenderer,
   createNeoscopeStore,
   field,
+  InferModel,
   ModelSchema,
   recordOfDiscriminated,
   StoreBySchema,
@@ -23,7 +24,7 @@ export const ViewerWidgetSchemas: Record<string, ViewerWidget> = {
   ImageViewer: ImageViewerSchema,
 };
 
-const VIEWER_WIDGET_COMPONENTS: Record<string, ViewerWidgetComponent<any>> = { View2D, ImageViewer };
+const VIEWER_WIDGET_COMPONENTS = { View2D, ImageViewer } as unknown as Record<string, ViewerWidgetComponent<any>>;
 
 // ==========================================
 //   --- MOSAIC SCHEMA ---
@@ -33,9 +34,9 @@ export const MosaicSchema = {
   widgets: recordOfDiscriminated("widget_type", ViewerWidgetSchemas),
   rows: field<number>(1),
   cols: field<number>(1),
-  row_headers: field<string[] | null>(null),
-  col_headers: field<string[] | null>(null),
-  highlighted: field<string[] | null>(null),
+  row_titles: field<string[] | null>(null),
+  col_titles: field<string[] | null>(null),
+  highlighted: field<number[] | null>(null),
 } satisfies ModelSchema;
 
 // Enregistrement récursif après initialisation de MosaicSchema
@@ -47,15 +48,26 @@ const [createMosaicStore, mosaicStore] = createNeoscopeStore(MosaicSchema);
 //   --- MOSAIC COMPONENT ---
 // ==========================================
 export const MosaicView: ViewerWidgetComponent<typeof MosaicSchema> = ({ store }) => {
-  const { rows, cols, row_headers, col_headers, widgets, highlighted } = store.use();
+  const { rows, cols, row_titles, col_titles, widgets, highlighted } = store.use();
   const highlightedSet = React.useMemo(() => new Set(highlighted ?? []), [highlighted]);
   const widgetsStore = store.sub("widgets");
 
-  const hasRowHeaders = Boolean(row_headers && row_headers.length > 0);
-  const hasColHeaders = Boolean(col_headers && col_headers.length > 0);
+  const hasRowHeaders = Boolean(row_titles && row_titles.length > 0);
+  const hasColHeaders = Boolean(col_titles && col_titles.length > 0);
 
-  // Associe chaque cellule soit par sa clé "r,c", soit séquentiellement dans l'ordre du dictionnaire
-  const orderedKeys = React.useMemo(() => Object.keys(widgets), [widgets]);
+  const cellEntries = React.useMemo(() => {
+    const arr: Array<{ rawKey: string; name?: string; model: InferModel<ViewerWidget> } | undefined> = new Array(
+      rows * cols,
+    );
+    for (const [rawKey, model] of Object.entries(widgets)) {
+      const sep = rawKey.indexOf("|");
+      const idx = sep === -1 ? Number(rawKey) : Number(rawKey.slice(0, sep));
+      if (!Number.isNaN(idx) && idx >= 0 && idx < arr.length) {
+        arr[idx] = { rawKey, name: sep === -1 ? undefined : rawKey.slice(sep + 1), model };
+      }
+    }
+    return arr;
+  }, [widgets, rows, cols]);
 
   const gridStyle: React.CSSProperties = {
     display: "grid",
@@ -79,7 +91,7 @@ export const MosaicView: ViewerWidgetComponent<typeof MosaicSchema> = ({ store }
           className="mosaic-col-header"
           style={{ gridRow: 1, gridColumn: (hasRowHeaders ? 2 : 1) + c }}
         >
-          {col_headers?.[c] ?? ""}
+          {col_titles?.[c] ?? ""}
         </div>,
       );
     }
@@ -91,17 +103,16 @@ export const MosaicView: ViewerWidgetComponent<typeof MosaicSchema> = ({ store }
     if (hasRowHeaders) {
       cells.push(
         <div key={`rh-${r}`} className="mosaic-row-header" style={{ gridRow, gridColumn: 1 }}>
-          {row_headers?.[r] ?? ""}
+          {row_titles?.[r] ?? ""}
         </div>,
       );
     }
 
     for (let c = 0; c < cols; c++) {
       const gridCol = (hasRowHeaders ? 2 : 1) + c;
-      const coordKey = `${r},${c}`;
-      const cellKey = coordKey in widgets ? coordKey : orderedKeys[r * cols + c];
-      const widgetModel = cellKey ? widgets[cellKey] : undefined;
-      const isHighlighted = Boolean(cellKey && highlightedSet.has(cellKey));
+      const linearIdx = r * cols + c;
+      const entry = cellEntries[linearIdx];
+      const isHighlighted = highlightedSet.has(linearIdx);
 
       cells.push(
         <div
@@ -109,10 +120,10 @@ export const MosaicView: ViewerWidgetComponent<typeof MosaicSchema> = ({ store }
           className={`mosaic-cell${isHighlighted ? " is-highlighted" : ""}`}
           style={{ gridRow, gridColumn: gridCol }}
         >
-          {widgetModel && (
+          {entry && (
             <MosaicCell
-              widgetType={widgetModel.widget_type}
-              widgetStore={widgetsStore.sub(cellKey) as unknown as StoreBySchema<ViewerWidget>}
+              widgetType={entry.model.widget_type}
+              widgetStore={widgetsStore.sub(entry.rawKey) as unknown as StoreBySchema<ViewerWidget>}
             />
           )}
         </div>,
@@ -139,7 +150,7 @@ const MosaicCell = React.memo(function MosaicCell({
   return <Component store={widgetStore} />;
 });
 
-VIEWER_WIDGET_COMPONENTS.Mosaic = MosaicView;
+VIEWER_WIDGET_COMPONENTS.Mosaic = MosaicView as unknown as ViewerWidgetComponent<any>;
 
 export default createNeoscopeRenderer(() => <MosaicView store={mosaicStore} />, createMosaicStore, {
   maximizableHeight: true,
