@@ -20685,17 +20685,25 @@ const View2DSchema = {
   ...ViewerWidgetSchema,
   layers: recordOfDiscriminated("layer_type", LayerSchemas),
   domain: fieldRectOrNull(),
-  leftRuler: field(true),
-  topRuler: field(true),
-  cursorGroup: field(null),
-  transformGroup: field(null),
+  left_ruler: field(true),
+  top_ruler: field(true),
+  cursor_group: field(null),
+  transform_group: field(null),
   click: event(),
   resetView: command(),
   onShowRect: command()
 };
 createNeoscopeStore(View2DSchema);
 const View2D = ({ store }) => {
-  const { click, resetView, onShowRect, leftRuler, topRuler, cursorGroup, transformGroup } = store.use();
+  const {
+    click,
+    resetView,
+    onShowRect,
+    left_ruler: leftRuler,
+    top_ruler: topRuler,
+    cursor_group: cursorGroup,
+    transform_group: transformGroup
+  } = store.use();
   const fallbackCursorId = reactExports.useId();
   const activeCursorGroup = cursorGroup ?? fallbackCursorId;
   const domain = store.use(
@@ -20807,19 +20815,31 @@ const MosaicSchema = {
   widgets: recordOfDiscriminated("widget_type", ViewerWidgetSchemas),
   rows: field(1),
   cols: field(1),
-  row_headers: field(null),
-  col_headers: field(null),
+  row_titles: field(null),
+  col_titles: field(null),
   highlighted: field(null)
 };
 ViewerWidgetSchemas.Mosaic = MosaicSchema;
 const [createMosaicStore, mosaicStore] = createNeoscopeStore(MosaicSchema);
 const MosaicView = ({ store }) => {
-  const { rows, cols, row_headers, col_headers, widgets, highlighted } = store.use();
+  const { rows, cols, row_titles, col_titles, widgets, highlighted } = store.use();
   const highlightedSet = reactExports.useMemo(() => new Set(highlighted ?? []), [highlighted]);
   const widgetsStore = store.sub("widgets");
-  const hasRowHeaders = Boolean(row_headers && row_headers.length > 0);
-  const hasColHeaders = Boolean(col_headers && col_headers.length > 0);
-  const orderedKeys = reactExports.useMemo(() => Object.keys(widgets), [widgets]);
+  const hasRowHeaders = Boolean(row_titles && row_titles.length > 0);
+  const hasColHeaders = Boolean(col_titles && col_titles.length > 0);
+  const cellEntries = reactExports.useMemo(() => {
+    const arr = new Array(
+      rows * cols
+    );
+    for (const [rawKey, model2] of Object.entries(widgets)) {
+      const sep = rawKey.indexOf("|");
+      const idx = sep === -1 ? Number(rawKey) : Number(rawKey.slice(0, sep));
+      if (!Number.isNaN(idx) && idx >= 0 && idx < arr.length) {
+        arr[idx] = { rawKey, name: sep === -1 ? void 0 : rawKey.slice(sep + 1), model: model2 };
+      }
+    }
+    return arr;
+  }, [widgets, rows, cols]);
   const gridStyle = {
     display: "grid",
     width: "100%",
@@ -20840,7 +20860,7 @@ const MosaicView = ({ store }) => {
           {
             className: "mosaic-col-header",
             style: { gridRow: 1, gridColumn: (hasRowHeaders ? 2 : 1) + c2 },
-            children: col_headers?.[c2] ?? ""
+            children: col_titles?.[c2] ?? ""
           },
           `ch-${c2}`
         )
@@ -20851,26 +20871,25 @@ const MosaicView = ({ store }) => {
     const gridRow = (hasColHeaders ? 2 : 1) + r;
     if (hasRowHeaders) {
       cells.push(
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mosaic-row-header", style: { gridRow, gridColumn: 1 }, children: row_headers?.[r] ?? "" }, `rh-${r}`)
+        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "mosaic-row-header", style: { gridRow, gridColumn: 1 }, children: row_titles?.[r] ?? "" }, `rh-${r}`)
       );
     }
     for (let c2 = 0; c2 < cols; c2++) {
       const gridCol = (hasRowHeaders ? 2 : 1) + c2;
-      const coordKey = `${r},${c2}`;
-      const cellKey = coordKey in widgets ? coordKey : orderedKeys[r * cols + c2];
-      const widgetModel = cellKey ? widgets[cellKey] : void 0;
-      const isHighlighted = Boolean(cellKey && highlightedSet.has(cellKey));
+      const linearIdx = r * cols + c2;
+      const entry = cellEntries[linearIdx];
+      const isHighlighted = highlightedSet.has(linearIdx);
       cells.push(
         /* @__PURE__ */ jsxRuntimeExports.jsx(
           "div",
           {
             className: `mosaic-cell${isHighlighted ? " is-highlighted" : ""}`,
             style: { gridRow, gridColumn: gridCol },
-            children: widgetModel && /* @__PURE__ */ jsxRuntimeExports.jsx(
+            children: entry && /* @__PURE__ */ jsxRuntimeExports.jsx(
               MosaicCell,
               {
-                widgetType: widgetModel.widget_type,
-                widgetStore: widgetsStore.sub(cellKey)
+                widgetType: entry.model.widget_type,
+                widgetStore: widgetsStore.sub(entry.rawKey)
               }
             )
           },

@@ -24,10 +24,10 @@ export const View2DSchema = {
   ...ViewerWidgetSchema,
   layers: recordOfDiscriminated("layer_type", LayerSchemas),
   domain: fieldRectOrNull(),
-  leftRuler: field(true),
-  topRuler: field(true),
-  cursorGroup: field<string | number | null>(null),
-  transformGroup: field<string | number | null>(null),
+  left_ruler: field(true),
+  top_ruler: field(true),
+  cursor_group: field<string | number | null>(null),
+  transform_group: field<string | number | null>(null),
   click: event<(y: number, x: number, modifiers: Set<ModifierKey>) => void>(),
   resetView: command<() => void>(),
   onShowRect: command<(rect: RectLike, animate?: boolean) => void>(),
@@ -39,7 +39,15 @@ const [createView2DStore, view2DStore] = createNeoscopeStore(View2DSchema);
  *  === View2D COMPONENT ===
  *************************************************************************/
 export const View2D: ViewerWidgetComponent<typeof View2DSchema> = ({ store }) => {
-  const { click, resetView, onShowRect, leftRuler, topRuler, cursorGroup, transformGroup } = store.use();
+  const {
+    click,
+    resetView,
+    onShowRect,
+    left_ruler: leftRuler,
+    top_ruler: topRuler,
+    cursor_group: cursorGroup,
+    transform_group: transformGroup,
+  } = store.use();
 
   const fallbackCursorId = React.useId();
   const activeCursorGroup = cursorGroup ?? fallbackCursorId;

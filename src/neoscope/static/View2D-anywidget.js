@@ -20676,17 +20676,25 @@ const View2DSchema = {
   ...ViewerWidgetSchema,
   layers: recordOfDiscriminated("layer_type", LayerSchemas),
   domain: fieldRectOrNull(),
-  leftRuler: field(true),
-  topRuler: field(true),
-  cursorGroup: field(null),
-  transformGroup: field(null),
+  left_ruler: field(true),
+  top_ruler: field(true),
+  cursor_group: field(null),
+  transform_group: field(null),
   click: event(),
   resetView: command(),
   onShowRect: command()
 };
 const [createView2DStore, view2DStore] = createNeoscopeStore(View2DSchema);
 const View2D = ({ store }) => {
-  const { click, resetView, onShowRect, leftRuler, topRuler, cursorGroup, transformGroup } = store.use();
+  const {
+    click,
+    resetView,
+    onShowRect,
+    left_ruler: leftRuler,
+    top_ruler: topRuler,
+    cursor_group: cursorGroup,
+    transform_group: transformGroup
+  } = store.use();
   const fallbackCursorId = reactExports.useId();
   const activeCursorGroup = cursorGroup ?? fallbackCursorId;
   const domain = store.use(

@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import copy
+from collections.abc import Mapping, Sequence
 from typing import Literal
 
-from glakit.geometry import IntRect
 from pydantic import Field
 
+from glakit.geometry import IntRect
+
 from .base import ViewerWidget, command, event_subscribe
-from .layers2d.layer2d_base import Layer2D
+from .layers2d.layer2d_base import BaseLayer2D, Layer2D
 
 
 class View2D(ViewerWidget, widget="View2D"):
@@ -21,16 +24,16 @@ class View2D(ViewerWidget, widget="View2D"):
     domain: IntRect | None = None
     """ The domain of the image viewer, defined by a rectangle. This is the default visible area of the viewer (even though the user may pan and zoom outside if the layers bounding box is larger). If not set, the domain will be automatically determined based on the layers added to the viewer. """
 
-    leftRuler: bool = True
+    left_ruler: bool = True
     """ Whether to display the left ruler. """
 
-    topRuler: bool = True
+    top_ruler: bool = True
     """ Whether to display the top ruler. """
 
-    transformGroup: str | int | None = None
+    transform_group: str | int | None = None
     """ The transform group for the view. This allows multiple widgets to share the same zoom and pan state. If not set, the view will have its own independent transform state. """
 
-    cursorGroup: str | int | None = None
+    cursor_group: str | int | None = None
     """ The cursor group for the view. This allows multiple widgets to share the same cursor state. If not set, the view will have its own independent cursor state. """
 
     @event_subscribe("click")
@@ -71,3 +74,29 @@ class View2D(ViewerWidget, widget="View2D"):
 
     def __delitem__(self, key) -> None:
         del self.layers[key]
+
+
+class View2DGroup(tuple[View2D, ...]):
+    """Tuple of `View2D` instances supporting batch layer assignment and view commands."""
+
+    def add_layer(self, name: str, layer: Layer2D | Sequence[Layer2D]) -> None:
+        if isinstance(layer, (BaseLayer2D, Mapping)):
+            for idx, v in enumerate(self):
+                v.add_layer(name, layer if idx == 0 else copy.copy(layer))
+        else:
+            layers = list(layer)
+            if len(layers) != len(self):
+                raise ValueError(f"Expected {len(self)} layers, got {len(layers)}")
+            for v, lyr in zip(self, layers, strict=True):
+                v.add_layer(name, lyr)
+
+    def __setitem__(self, key: str, value: Layer2D | Sequence[Layer2D]) -> None:
+        self.add_layer(key, value)
+
+    def __delitem__(self, key: str) -> None:
+        for v in self:
+            del v[key]
+
+    def show_rect(self, rect: IntRect, animate: bool = True) -> None:
+        for v in self:
+            v.show_rect(rect, animate=animate)
