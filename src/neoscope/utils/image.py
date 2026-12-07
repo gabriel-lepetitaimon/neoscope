@@ -3,13 +3,15 @@ from __future__ import annotations
 import base64
 import os
 import re
+import sys
 from pathlib import Path
-from typing import Annotated, Literal, TypeAlias, overload
+from typing import Annotated, Literal, overload
 
 import numpy as np
+from pydantic import PlainSerializer, PlainValidator, WithJsonSchema
+from pydantic_core import PydanticSerializationError
+
 from glakit.color import RGB, ColorLike
-from pydantic import BeforeValidator, PlainSerializer, PlainValidator, WithJsonSchema
-from pydantic_core import PydanticSerializationError, core_schema
 
 
 def load_image_from_url(url: str | Path):
@@ -52,8 +54,15 @@ def encode_image_to_base64(
 ) -> str | bytes:
     from .safe_import import cv2
 
+    if img.dtype == np.float32:
+        img = (np.clip(img, 0.0, 1.0) * 255.0).round().astype(np.uint8)
+
     if img.ndim == 3:
-        img = img[:, :, ::-1]
+        if img.shape[-1] == 4:
+            img = np.concatenate([img[:, :, 2::-1], img[:, :, 3:4]], axis=-1)
+        elif img.shape[-1] == 3:
+            img = img[:, :, ::-1]
+
     _, buffer = cv2.imencode("." + ext, img)
     if buffer is None:
         raise ValueError("Failed to encode image to base64.")
@@ -105,32 +114,30 @@ def checkerboard(
     return img[: shape_[0], : shape_[1]]
 
 
+def _is_pil_image(obj: object) -> bool:
+    pil_image_mod = sys.modules.get("PIL.Image")
+    return pil_image_mod is not None and isinstance(obj, pil_image_mod.Image)
+
+
 def _validate_image_field(obj: object) -> np.ndarray:
-    """Validate that the object is an image-like object.
-
-    Parameters
-    ----------
-        obj : object
-            Object to validate.
-
-    Returns
-    -------
-        np.ndarray
-            The validated image.
-
-    Raises
-    ------
-        ValueError
-            If the object is not an image-like object.
-    """
+    """Validate that the object is an image-like object (path/URL, PIL Image, HWC/CHW/2D ndarray)."""
     if isinstance(obj, (str, Path)):
         try:
             return load_image_from_url(obj)
         except Exception as e:
             raise PydanticSerializationError(f"Failed to load image: {e}") from e
-    elif isinstance(obj, np.ndarray):
+
+    if _is_pil_image(obj):
+        obj = np.asarray(obj)
+
+    if isinstance(obj, np.ndarray):
+        if obj.ndim == 3 and obj.shape[0] in (1, 3, 4) and obj.shape[-1] not in (1, 3, 4):
+            obj = np.transpose(obj, (1, 2, 0))
+
         if obj.ndim not in (2, 3):
             raise ValueError("Array must be 2D or 3D.")
+        if obj.ndim == 3 and obj.shape[-1] not in (1, 3, 4):
+            raise ValueError(f"Invalid channel count: {obj.shape[-1]}. Expected 1, 3, or 4.")
         if obj.dtype not in (np.uint8, np.float32):
             raise ValueError("Array must be of type uint8 or float32.")
         return obj
