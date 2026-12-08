@@ -53,6 +53,26 @@ export interface NamedColorMap<K extends string | number = string | number> {
   mapping: Map<K, Color>;
 }
 
+type RawColorEntries = Record<string, HexColor> | [string | number, HexColor][];
+type RawColorLayer = [string, RawColorEntries];
+
+function parseColorMapKey(key: string | number): string | number {
+  if (typeof key === "number") return key;
+  const trimmed = key.trim();
+  if (trimmed === "") return key;
+  const num = Number(trimmed);
+  return Number.isNaN(num) ? key : num;
+}
+
+function deserializeColorMap(entries: RawColorEntries): Map<string | number, Color> {
+  const pairs = Array.isArray(entries) ? entries : Object.entries(entries);
+  return new Map(pairs.map(([k, hex]) => [parseColorMapKey(k), Color.from(hex)]));
+}
+
+function serializeColorMap(mapping: Map<string | number, Color>): [string | number, HexColor][] {
+  return Array.from(mapping.entries(), ([k, color]) => [k, color.toHex()]);
+}
+
 export function fieldDiscreteColorScale(defaultPalette: HexColor[] = []) {
   return subModel({
     palette: field<Color[]>(() => defaultPalette.map((c) => Color.from(c)), {
@@ -60,13 +80,9 @@ export function fieldDiscreteColorScale(defaultPalette: HexColor[] = []) {
       deserialize: jsonDeserializer((raw: HexColor[]) => raw.map((c) => Color.from(c))),
     }),
     mappings: field<NamedColorMap[]>([], {
-      serialize: (layers) =>
-        layers.map(({ name, mapping }) => [name, Array.from(mapping.entries(), ([k, c]) => [k, c.toHex()])]),
-      deserialize: jsonDeserializer((raw: DiscreteColorScaleLayerJSON[]) =>
-        raw.map(([name, entries]) => ({
-          name,
-          mapping: new Map(entries.map(([k, hex]) => [k, Color.from(hex)])),
-        })),
+      serialize: (layers) => layers.map(({ name, mapping }) => [name, serializeColorMap(mapping)]),
+      deserialize: jsonDeserializer((raw: RawColorLayer[]) =>
+        raw.map(([name, entries]) => ({ name, mapping: deserializeColorMap(entries) })),
       ),
     }),
   });

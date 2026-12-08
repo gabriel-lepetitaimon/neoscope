@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Annotated, Any, TypeAliasType, Union, get_args
 import pydantic
 from pydantic import GetCoreSchemaHandler
 from pydantic_core import CoreSchema, core_schema
+import pydantic_core
 
 RSC_PREFIX = "rsc::"
 
@@ -251,22 +252,25 @@ class _CachedResourceMarker:
 
     def __get_pydantic_core_schema__(self, source_type: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
         inner_schema = handler(source_type)
-        inner_adapter: pydantic.TypeAdapter[Any] | None = None
+        inner_validator: pydantic_core.SchemaValidator | None = None
+        inner_serializer: pydantic_core.SchemaSerializer | None = None
 
-        def _get_adapter() -> pydantic.TypeAdapter[Any]:
-            nonlocal inner_adapter
-            if inner_adapter is None:
-                inner_adapter = pydantic.TypeAdapter(source_type)
-            return inner_adapter
+        def _get_codecs() -> tuple[pydantic_core.SchemaValidator, pydantic_core.SchemaSerializer]:
+            nonlocal inner_validator, inner_serializer
+            if inner_validator is None or inner_serializer is None:
+                resolved = handler.resolve_ref_schema(inner_schema)
+                inner_validator = pydantic_core.SchemaValidator(resolved)
+                inner_serializer = pydantic_core.SchemaSerializer(resolved)
+            return inner_validator, inner_serializer
 
         def _to_bytes(typed_val: Any) -> bytes:
-            adapter = _get_adapter()
-            serialized = adapter.dump_python(typed_val)
+            _, ser = _get_codecs()
+            serialized = ser.to_python(typed_val)
             if isinstance(serialized, bytes):
                 return serialized
             if isinstance(serialized, str):
                 return serialized.encode("utf-8")
-            return adapter.dump_json(typed_val)
+            return ser.to_json(typed_val)
 
         def _validate(val: Any, validator: core_schema.ValidatorFunctionWrapHandler) -> _CachedValue | None:
             if val is None:
@@ -289,7 +293,8 @@ class _CachedResourceMarker:
                 return None
             if isinstance(raw_val, _CachedValue):
                 return raw_val
-            handle, typed_val = ResourceManager.get().preload(raw_val, owner, _get_adapter().validate_python, _to_bytes)
+            val_codec, _ = _get_codecs()
+            handle, typed_val = ResourceManager.get().preload(raw_val, owner, val_codec.validate_python, _to_bytes)
             return _CachedValue(typed_val, handle)
 
         self._preload_fns[source_type] = _preload
@@ -298,7 +303,8 @@ class _CachedResourceMarker:
             if wrapper is None:
                 return None
             if info.context and info.context.get("inline_resources"):
-                return _get_adapter().dump_python(wrapper.value, mode="json")
+                _, ser = _get_codecs()
+                return ser.to_python(wrapper.value, mode="json")
             return wrapper.key
 
         return core_schema.no_info_wrap_validator_function(
@@ -312,14 +318,24 @@ class _CachedResourceMarker:
         )
 
     def preload_for_type(self, source_type: Any, raw_val: Any, owner: Any) -> _CachedValue | None:
+        def _unwrap(tp: Any) -> Any:
+            while True:
+                if isinstance(tp, TypeAliasType):
+                    tp = tp.__value__
+                elif get_origin(tp) is Annotated:
+                    tp = get_args(tp)[0]
+                else:
+                    return tp
+
         preload_fn = self._preload_fns.get(source_type)
         if preload_fn is None:
-            # Unwrap PEP 695 TypeAliasType on both the queried type and registered keys
-            unwrapped_query = getattr(source_type, "__value__", source_type)
+            unwrapped_query = _unwrap(source_type)
             preload_fn = next(
-                (fn for tp, fn in self._preload_fns.items() if getattr(tp, "__value__", tp) == unwrapped_query),
+                (fn for tp, fn in self._preload_fns.items() if _unwrap(tp) == unwrapped_query),
                 None,
             )
+        if preload_fn is None and len(self._preload_fns) == 1:
+            preload_fn = next(iter(self._preload_fns.values()))
         if preload_fn is None:
             raise TypeError(f"No preload handler registered for type {source_type!r}")
         return preload_fn(raw_val, owner)

@@ -189,8 +189,12 @@ _Image = Annotated[
     PlainSerializer(_serialize_image_field, return_type=str),
     WithJsonSchema({"type": "string", "format": "data-url"}),
 ]
-type CachedImageField = Coerced[CachedResource[_Image], CachedResource[ImageLike]]
-type ImageField = Coerced[_Image, ImageLike]
+if TYPE_CHECKING:
+    type CachedImageField = Coerced[CachedResource[_Image], CachedResource[ImageLike]]
+    type ImageField = Coerced[_Image, ImageLike]
+else:
+    CachedImageField = CachedResource[_Image]
+    ImageField = _Image
 
 
 ##############################################################################
@@ -266,5 +270,9 @@ _UIntMap = Annotated[
     PlainSerializer(_serialize_uint_map_field, return_type=str),
     WithJsonSchema({"type": "string", "format": "data-url"}),
 ]
-type CachedUIntMapField = Coerced[CachedResource[_UIntMap], CachedResource[UIntMapLike]]
-type UIntMapField = Coerced[_UIntMap, UIntMapLike]
+if TYPE_CHECKING:
+    type CachedUIntMapField = Coerced[CachedResource[_UIntMap], CachedResource[UIntMapLike]]
+    type UIntMapField = Coerced[_UIntMap, UIntMapLike]
+else:
+    CachedUIntMapField = CachedResource[_UIntMap]
+    UIntMapField = _UIntMap

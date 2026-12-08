@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any, Self, overload
+from typing import Annotated, Any, Self, overload
 
-from pydantic import Field, PrivateAttr, model_serializer, model_validator
+from pydantic import BeforeValidator, Field, PrivateAttr, model_serializer, model_validator
 
 from glakit.color import RGBA, ColorLike, colormap
 from neoscope.base import BaseModel
+from neoscope.base.fields import Coerced
 
 type ColorMapEntry = tuple[str, dict[Any, RGBA]]
 type ColorMapInput = Mapping[Any, ColorLike]
@@ -55,6 +56,18 @@ def _normalize_palette(palette: Sequence[ColorLike] | ColorLike | None) -> list[
     raise TypeError(f"Invalid palette format: {palette!r}")
 
 
+type DiscreteColorScaleLike = (
+    DiscreteColorScale
+    | ColorLike
+    | Sequence[ColorLike]
+    | ColorMapInput
+    | tuple[
+        Sequence[ColorLike] | ColorLike | None,
+        ColorMapInput | Sequence[tuple[str, ColorMapInput]] | None,
+    ]
+)
+
+
 class DiscreteColorScale(BaseModel):
     """Discrete color scale with a named stack of explicit mappings and sequential palette fallback."""
 
@@ -86,34 +99,23 @@ class DiscreteColorScale(BaseModel):
             data.setdefault("mappings", _normalize_mappings_stack(mapping))
         super().__init__(**data)
 
-    @model_validator(mode="before")
-    @classmethod
-    def _validate_input(cls, value: Any) -> Any:
-        if isinstance(value, cls):
-            return value
-        if isinstance(value, dict):
-            out = dict(value)
-            if "palette" in out:
-                out["palette"] = _normalize_palette(out["palette"])
-            if "mappings" in out:
-                out["mappings"] = _normalize_mappings_stack(out["mappings"])
-            elif "mapping" in out:
-                out["mappings"] = _normalize_mappings_stack(out.pop("mapping"))
-            return out
-        parsed = cls.parse(value)
-        return {"palette": parsed.palette, "mappings": parsed.mappings}
-
-    @model_serializer(mode="plain")
-    def _serialize(self) -> tuple[list[RGBA], list[tuple[str, list[tuple[Any, RGBA]]]]]:
-        return (
-            self.palette,
-            [(name, list(layer_map.items())) for name, layer_map in self.mappings],
-        )
-
-    def push(self, name: str, colormap: ColorMapInput) -> Self:
+    def push(self, name: str, colormap: ColorMapInput, *, on_top: bool = False) -> Self:
         """Push a named colormap onto the top of the stack (replacing any existing layer with the same name)."""
         normalized = _normalize_mapping(colormap)
-        self.mappings = [*(entry for entry in self.mappings if entry[0] != name), (name, normalized)]
+        new_layer = [(name, normalized)]
+        existing_id = None
+        for idx, (layer_name, _) in enumerate(self.mappings):
+            if layer_name == name:
+                existing_id = idx
+                break
+        if existing_id is not None:
+            before, after = self.mappings[:existing_id], self.mappings[existing_id + 1 :]
+            if on_top:
+                self.mappings = before + after + new_layer
+            else:
+                self.mappings = before + new_layer + after
+        else:
+            self.mappings = self.mappings + new_layer
         for k in normalized:
             self._assigned.pop(k, None)
         return self
@@ -219,3 +221,17 @@ class DiscreteColorScale(BaseModel):
 
     def reset_assigned(self) -> None:
         self._assigned.clear()
+
+
+def _coerce_discrete_color_scale(value: Any) -> DiscreteColorScale:
+    if isinstance(value, DiscreteColorScale):
+        return value
+    return DiscreteColorScale.parse(value)
+
+
+_DiscreteColorScaleAnnotated = Annotated[
+    DiscreteColorScale,
+    BeforeValidator(_coerce_discrete_color_scale),
+]
+
+type DiscreteColorScaleField = Coerced[_DiscreteColorScaleAnnotated, DiscreteColorScaleLike]

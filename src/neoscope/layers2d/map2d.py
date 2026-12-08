@@ -1,6 +1,6 @@
 from pydantic import Field
 
-from ..utils.color_scale import DiscreteColorScale
+from ..utils.color_scale import DiscreteColorScale, DiscreteColorScaleField
 from ..utils.image import CachedImageField, CachedUIntMapField
 from .layer2d_base import BaseLayer2D
 
@@ -16,7 +16,7 @@ class ColorMapLayer(BaseLayer2D, layer_type="ColorMap"):
 
 class LabelMapLayer(BaseLayer2D, layer_type="LabelMap"):
     map: CachedUIntMapField
-    colors: DiscreteColorScale = Field(default_factory=DiscreteColorScale)
+    colors: DiscreteColorScaleField = Field(default_factory=DiscreteColorScale)  # pyright: ignore[reportAssignmentType]
 
 
 # class InstanceMap(BaseLayer2D):

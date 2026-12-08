@@ -10,7 +10,7 @@ from glakit.typing import IntPairArrayLike, as_int_pairs
 
 from ..base.base_model import BaseModel, command
 from ..base.fields import IntPairArrayField, OptionalCoerced, PointArrayField
-from ..utils.color_scale import DiscreteColorScale
+from ..utils.color_scale import DiscreteColorScale, DiscreteColorScaleField
 from .layer2d_base import BaseLayer2D
 
 # fmt: off
@@ -29,10 +29,10 @@ class GraphNodes(BaseModel):
     symbol: Symbol | list[Symbol] = "circle"
     """ Symbol used to represent nodes. Can be a single symbol for all nodes or a list of symbols for each node."""
 
-    color: DiscreteColorScale = Field(default_factory=DiscreteColorScale.default)
+    color: DiscreteColorScaleField = Field(default_factory=DiscreteColorScale.default)  # pyright: ignore[reportAssignmentType]
     """ Color scale for the node colors. Can be a single color for all nodes or a mapping of node indices to colors."""
 
-    stroke_color: DiscreteColorScale = Field(default_factory=lambda: DiscreteColorScale.parse("white"))
+    stroke_color: DiscreteColorScaleField = Field(default_factory=lambda: DiscreteColorScale.parse("white"))  # type: ignore
     """ Color scale for the node stroke colors. Can be a single color for all nodes or a mapping of node indices to colors."""
 
     size: float | list[float] = 7.0
@@ -79,7 +79,7 @@ class GraphEdges(BaseModel):
     mode: Literal["line", "bspline", "curve", "auto"] = "auto"
     """ Mode of rendering the graph. Can be 'line' for straight lines in between nodes, 'bspline' for B-spline curves, or 'curves' for pixel-based curves."""
 
-    color: DiscreteColorScale = Field(default_factory=DiscreteColorScale.default)
+    color: DiscreteColorScaleField = Field(default_factory=DiscreteColorScale.default)  # pyright: ignore[reportAssignmentType]
     """ Color scale for edge colors. Can be a single color for all edges or a mapping of edge indices to colors."""
 
     line_width: float | list[float] = 2.5

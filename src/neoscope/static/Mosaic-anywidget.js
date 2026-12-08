@@ -19090,6 +19090,20 @@ function fieldTransformOrRect(defaultValue = TransformMatrix.identity) {
     })
   });
 }
+function parseColorMapKey(key) {
+  if (typeof key === "number") return key;
+  const trimmed = key.trim();
+  if (trimmed === "") return key;
+  const num = Number(trimmed);
+  return Number.isNaN(num) ? key : num;
+}
+function deserializeColorMap(entries) {
+  const pairs = Array.isArray(entries) ? entries : Object.entries(entries);
+  return new Map(pairs.map(([k2, hex2]) => [parseColorMapKey(k2), Color.from(hex2)]));
+}
+function serializeColorMap(mapping) {
+  return Array.from(mapping.entries(), ([k2, color2]) => [k2, color2.toHex()]);
+}
 function fieldDiscreteColorScale(defaultPalette = []) {
   return subModel({
     palette: field(() => defaultPalette.map((c2) => Color.from(c2)), {
@@ -19097,12 +19111,9 @@ function fieldDiscreteColorScale(defaultPalette = []) {
       deserialize: jsonDeserializer((raw) => raw.map((c2) => Color.from(c2)))
     }),
     mappings: field([], {
-      serialize: (layers) => layers.map(({ name, mapping }) => [name, Array.from(mapping.entries(), ([k2, c2]) => [k2, c2.toHex()])]),
+      serialize: (layers) => layers.map(({ name, mapping }) => [name, serializeColorMap(mapping)]),
       deserialize: jsonDeserializer(
-        (raw) => raw.map(([name, entries]) => ({
-          name,
-          mapping: new Map(entries.map(([k2, hex2]) => [k2, Color.from(hex2)]))
-        }))
+        (raw) => raw.map(([name, entries]) => ({ name, mapping: deserializeColorMap(entries) }))
       )
     })
   });
