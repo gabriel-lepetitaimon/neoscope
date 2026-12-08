@@ -879,12 +879,21 @@ export class ZoomAreaController {
     this.panBy(new Point(delta, 0), coord, anim);
   }
 
-  setVisibleRect(visibleRect: Rect, coord: Coord = "scene", anim?: ZoomAnimOpts) {
+  setVisibleRect(
+    visibleRect: Rect,
+    coord: Coord = "scene",
+    anim?: ZoomAnimOpts,
+    allow_zoom: "in-out" | "in" | "out" | "none" = "in-out",
+  ) {
     if (visibleRect.isEmpty()) return;
     const [prevTr] = this._actionInit();
 
     visibleRect = this.state.toSceneCoord(visibleRect, coord);
     const nextTr = this.state.zoomArea.visibleArea2Transform(visibleRect, "scene");
+
+    if (allow_zoom === "in" && nextTr.zoom < prevTr.zoom) nextTr.zoom = prevTr.zoom;
+    else if (allow_zoom === "out" && nextTr.zoom > prevTr.zoom) nextTr.zoom = prevTr.zoom;
+    else if (allow_zoom === "none") nextTr.zoom = prevTr.zoom;
 
     if (anim) this._animateZoomPan(prevTr, nextTr, anim);
     else this._setTransform(nextTr);

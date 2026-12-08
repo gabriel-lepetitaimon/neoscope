@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from glakit.geometry import IntRect
+from glakit.geometry import IntRect, Point, Rect
 
 from .base import ViewerWidget, command, event_subscribe
 from .layers2d.layer2d_base import BaseLayer2D, Layer2D
@@ -47,9 +47,26 @@ class View2D(ViewerWidget, widget="View2D"):
             modifiers (list[Literal['alt', 'ctrl', 'shift', 'meta']]): The modifier keys pressed during the click event.
         """
 
-    @command("onShowRect")
-    def show_rect(self, rect: IntRect, animate: bool = True) -> None:
-        """Zoom the view to the specified scene rectangular region."""
+    @command("onSetView")
+    def set_view(
+        self, rect: Rect, animate: bool = True, allow_zoom: Literal["in-out", "in", "out", "none"] = "in-out"
+    ) -> None:
+        """Zoom the view to the specified scene rectangular region.
+
+        Parameters
+        ----------
+            rect (Rect): The rectangular region to zoom to.
+            animate (bool, optional): Whether to animate the zoom. Defaults to True.
+            allow_zoom (Literal['in-out', 'in', 'out', 'none'], optional): The allowed zoom direction. Defaults to 'in-out'.
+        """
+
+    @command("onCenterView")
+    def center_view(self, center: Point, animate: bool = True) -> None:
+        """Center the view on the specified scene point."""
+
+    @command("onResetView")
+    def reset_view(self, animate: bool = True) -> None:
+        """Reset the view to the default zoom and position."""
 
     def add_layer(self, name: str, layer: Layer2D) -> None:
         """Add a layer to the image viewer.

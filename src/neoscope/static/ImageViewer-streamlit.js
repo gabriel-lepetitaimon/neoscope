@@ -17005,11 +17005,14 @@ class ZoomAreaController {
   panVerticallyBy(delta, coord = "view", anim) {
     this.panBy(new Point(delta, 0), coord, anim);
   }
-  setVisibleRect(visibleRect, coord = "scene", anim) {
+  setVisibleRect(visibleRect, coord = "scene", anim, allow_zoom = "in-out") {
     if (visibleRect.isEmpty()) return;
     const [prevTr] = this._actionInit();
     visibleRect = this.state.toSceneCoord(visibleRect, coord);
     const nextTr = this.state.zoomArea.visibleArea2Transform(visibleRect, "scene");
+    if (allow_zoom === "in" && nextTr.zoom < prevTr.zoom) nextTr.zoom = prevTr.zoom;
+    else if (allow_zoom === "out" && nextTr.zoom > prevTr.zoom) nextTr.zoom = prevTr.zoom;
+    else if (allow_zoom === "none") nextTr.zoom = prevTr.zoom;
     if (anim) this._animateZoomPan(prevTr, nextTr, anim);
     else this._setTransform(nextTr);
   }
@@ -17909,7 +17912,8 @@ const ImageViewerSchema = {
   transformGroup: field(null),
   click: event(),
   onResetView: command(),
-  onEnsureVisible: command()
+  onSetView: command(),
+  onCenterView: command()
 };
 const [createImageViewerStore, imgViewStore] = createNeoscopeStore(ImageViewerSchema);
 const ImageViewer = ({ store }) => {
@@ -17917,7 +17921,8 @@ const ImageViewer = ({ store }) => {
     image,
     click,
     onResetView,
-    onEnsureVisible,
+    onSetView,
+    onCenterView,
     domain,
     leftRuler,
     topRuler,
@@ -17934,8 +17939,11 @@ const ImageViewer = ({ store }) => {
     reactExports.useCallback((pos) => useCursorStore.getState(activeCursorGroup).setCursorPos(pos), [activeCursorGroup])
   );
   onResetView((animate) => zoomController.resetTransform(animate ? { duration: 500 } : void 0));
-  onEnsureVisible(
-    (rect, animate) => zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : void 0)
+  onSetView(
+    (rect, animate, allow_zoom) => zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : void 0, allow_zoom)
+  );
+  onCenterView(
+    (center, animate) => zoomController.setCenter(asPoint(center), "scene", animate ? { duration: 500 } : void 0)
   );
   const pixelSize = zoomState.scale * domain.width / zoomState.sceneDomain.width;
   return /* @__PURE__ */ jsxRuntimeExports.jsx(

@@ -31,6 +31,12 @@ from .mosaic import Mosaic
 from .view2d import View2D
 
 
+class layers:
+    Image = ColorMapLayer
+    Graph = GraphLayer
+    Label = LabelMapLayer
+
+
 ###################################################
 # Define vscode_theme()
 ###################################################

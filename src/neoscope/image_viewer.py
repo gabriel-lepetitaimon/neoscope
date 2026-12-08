@@ -1,4 +1,6 @@
-from glakit.geometry import Rect
+from typing import Literal
+
+from glakit.geometry import Point, Rect
 
 from .base import CachedResource, ViewerWidget, command, computed_field, event_subscribe
 from .utils.image import ImageField
@@ -38,11 +40,19 @@ class ImageViewer(ViewerWidget, widget="ImageViewer"):
     def reset_view(self, animate: bool = True) -> None:
         """Reset the view to the default zoom and position."""
 
-    @command("onEnsureVisible")
-    def ensure_visible(self, rect: Rect, animate: bool = True) -> None:
-        """Ensure that the specified rectangle is visible in the view.
+    @command("onSetView")
+    def set_view(
+        self, rect: Rect, animate: bool = True, allow_zoom: Literal["in-out", "in", "out", "none"] = "in-out"
+    ) -> None:
+        """Zoom the view to the specified scene rectangular region.
 
-        Args:
-            rect (Rect): The rectangle to make visible.
-            animate (bool): Whether to animate the transition. Defaults to True.
+        Parameters
+        ----------
+            rect (Rect): The rectangular region to zoom to.
+            animate (bool, optional): Whether to animate the zoom. Defaults to True.
+            allow_zoom (Literal['in-out', 'in', 'out', 'none'], optional): The allowed zoom direction. Defaults to 'in-out'.
         """
+
+    @command("onCenterView")
+    def center_view(self, center: Point, animate: bool = True) -> None:
+        """Center the view on the specified scene point."""

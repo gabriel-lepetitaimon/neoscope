@@ -12,7 +12,7 @@ import {
 } from "./framework-glue/base";
 import { useZoomTransform } from "./utils/zoom-area-controller";
 import { useSceneMouseEventListener, ModifierKey, useCursorStore } from "./utils/zoom-area-events";
-import { asRect, asRectOrNull, Point, Rect, RectLike } from "./utils/geometry";
+import { asPoint, asRect, asRectOrNull, Point, PointLike, Rect, RectLike } from "./utils/geometry";
 import { fieldRectOrNull } from "./framework-glue/basic-fields";
 import { LayerSchemas, LayersRenderer } from "./layers-2d/layers-renderer";
 import { ZoomViewport } from "./components/ZoomViewport";
@@ -29,8 +29,9 @@ export const View2DSchema = {
   cursor_group: field<string | number | null>(null),
   transform_group: field<string | number | null>(null),
   click: event<(y: number, x: number, modifiers: Set<ModifierKey>) => void>(),
-  resetView: command<() => void>(),
-  onShowRect: command<(rect: RectLike, animate?: boolean) => void>(),
+  onSetView: command<(rect: RectLike, animate: boolean, allow_zoom: "in-out" | "in" | "out" | "none") => void>(),
+  onCenterView: command<(center: PointLike, animate?: boolean) => void>(),
+  onResetView: command<(animate: boolean) => void>(),
 } satisfies ModelSchema;
 
 const [createView2DStore, view2DStore] = createNeoscopeStore(View2DSchema);
@@ -41,8 +42,9 @@ const [createView2DStore, view2DStore] = createNeoscopeStore(View2DSchema);
 export const View2D: ViewerWidgetComponent<typeof View2DSchema> = ({ store }) => {
   const {
     click,
-    resetView,
-    onShowRect,
+    onCenterView,
+    onSetView,
+    onResetView,
     left_ruler: leftRuler,
     top_ruler: topRuler,
     cursor_group: cursorGroup,
@@ -75,11 +77,13 @@ export const View2D: ViewerWidgetComponent<typeof View2DSchema> = ({ store }) =>
     { onClick: (ev) => click(ev.cursor.y, ev.cursor.x, ev.modifiers) },
     setCursorPos,
   );
-  resetView(() => zoomController.setZoom(0));
-  onShowRect((rect, animate) => {
-    zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : undefined);
+  onSetView((rect, animate, allow_zoom) => {
+    zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : undefined, allow_zoom);
   });
-
+  onCenterView((center, animate) => {
+    zoomController.setCenter(asPoint(center), "scene", animate ? { duration: 500 } : undefined);
+  });
+  onResetView((animate) => zoomController.setZoom(0, animate ? { duration: 500 } : undefined));
   const pixelSize = (zoomState.scale * domain.width) / zoomState.sceneDomain.width;
 
   // === RENDER ===

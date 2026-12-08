@@ -13,7 +13,7 @@ import {
 } from "./framework-glue/base";
 import { useZoomTransform } from "./utils/zoom-area-controller";
 import { ModifierKey, useCursorStore, useSceneMouseEventListener } from "./utils/zoom-area-events";
-import { asRect, Point, Rect, RectLike } from "./utils/geometry";
+import { asPoint, asRect, Point, PointLike, Rect, RectLike } from "./utils/geometry";
 import { ImageStr, parseImageString } from "./utils/image";
 
 import { fieldRect } from "./framework-glue/basic-fields";
@@ -33,7 +33,8 @@ export const ImageViewerSchema = {
 
   click: event<(y: number, x: number, modifiers: Set<ModifierKey>) => void>(),
   onResetView: command<(animate?: boolean) => void>(),
-  onEnsureVisible: command<(rect: RectLike, animate?: boolean) => void>(),
+  onSetView: command<(rect: RectLike, animate: boolean, allow_zoom: "in-out" | "in" | "out" | "none") => void>(),
+  onCenterView: command<(center: PointLike, animate?: boolean) => void>(),
 } satisfies ModelSchema;
 
 const [createImageViewerStore, imgViewStore] = createNeoscopeStore(ImageViewerSchema);
@@ -47,7 +48,8 @@ export const ImageViewer: ViewerWidgetComponent<typeof ImageViewerSchema> = ({ s
     image,
     click,
     onResetView,
-    onEnsureVisible,
+    onSetView,
+    onCenterView,
     domain,
     leftRuler,
     topRuler,
@@ -66,10 +68,12 @@ export const ImageViewer: ViewerWidgetComponent<typeof ImageViewerSchema> = ({ s
     React.useCallback((pos) => useCursorStore.getState(activeCursorGroup).setCursorPos(pos), [activeCursorGroup]),
   );
   onResetView((animate) => zoomController.resetTransform(animate ? { duration: 500 } : undefined));
-  onEnsureVisible((rect, animate) =>
-    zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : undefined),
+  onSetView((rect, animate, allow_zoom) =>
+    zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : undefined, allow_zoom),
   );
-
+  onCenterView((center, animate) =>
+    zoomController.setCenter(asPoint(center), "scene", animate ? { duration: 500 } : undefined),
+  );
   const pixelSize = (zoomState.scale * domain.width) / zoomState.sceneDomain.width;
 
   return (
