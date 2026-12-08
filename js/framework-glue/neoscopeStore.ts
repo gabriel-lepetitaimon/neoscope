@@ -49,6 +49,7 @@ export function createNeoscopeStore<S extends ModelSchema>(
     const initialState = buildInitialState(schema);
     const commandHandlers = new Map<string, (...args: any[]) => any>();
     const commandHooks = new Map<string, CommandHook<any>>();
+    const pendingCommands: Array<{ name: string; args: any[]; kwargs?: Record<string, any> }> = [];
 
     const store = create<Model>(() => ({ ...initialState })) as NeoscopeStore<Model>;
 
@@ -58,6 +59,15 @@ export function createNeoscopeStore<S extends ModelSchema>(
 
     store.registerCommand = (name, handler) => {
       commandHandlers.set(name, handler);
+
+      for (let i = 0; i < pendingCommands.length; ) {
+        if (pendingCommands[i].name === name) {
+          const [cmd] = pendingCommands.splice(i, 1);
+          if (cmd.kwargs && Object.keys(cmd.kwargs).length > 0) handler(...cmd.args, cmd.kwargs);
+          else handler(...cmd.args);
+        } else i++;
+      }
+
       return () => {
         if (commandHandlers.get(name) === handler) {
           commandHandlers.delete(name);
@@ -68,7 +78,7 @@ export function createNeoscopeStore<S extends ModelSchema>(
     store.dispatchCommand = (name, args = [], kwargs) => {
       const handler = commandHandlers.get(name);
       if (!handler) {
-        console.warn(`[Neoscope] No handler registered for command "${name}".`);
+        pendingCommands.push({ name, args, kwargs });
         return undefined;
       }
       if (kwargs && Object.keys(kwargs).length > 0) return handler(...args, kwargs);
