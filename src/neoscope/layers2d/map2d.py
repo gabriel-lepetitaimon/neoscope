@@ -1,14 +1,12 @@
 from pydantic import Field
 
-from neoscope.base.resources import CachedResource
-
 from ..utils.color_scale import DiscreteColorScale
-from ..utils.image import ImageField, UIntMapField
+from ..utils.image import CachedImageField, CachedUIntMapField
 from .layer2d_base import BaseLayer2D
 
 
 class ColorMapLayer(BaseLayer2D, layer_type="ColorMap"):
-    image: CachedResource[ImageField]
+    image: CachedImageField
 
 
 # class IntensityMap(BaseLayer2D):
@@ -17,7 +15,7 @@ class ColorMapLayer(BaseLayer2D, layer_type="ColorMap"):
 
 
 class LabelMapLayer(BaseLayer2D, layer_type="LabelMap"):
-    map: CachedResource[UIntMapField]
+    map: CachedUIntMapField
     colors: DiscreteColorScale = Field(default_factory=DiscreteColorScale)
 
 

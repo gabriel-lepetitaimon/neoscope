@@ -5,11 +5,11 @@ from typing import ClassVar, Literal, Self
 from pydantic import Field, model_validator
 
 from glakit.bezier import BSpline, BSplineLike
-from glakit.geometry import IntPointArray, PointArray
-from neoscope.base.base_model import command
+from glakit.geometry import IntPointArray, IntPointArrayLike
+from glakit.typing import IntPairArrayLike, as_int_pairs
 
-from ..base import BaseModel
-from ..base.fields import IntPairArray
+from ..base.base_model import BaseModel, command
+from ..base.fields import IntPairArrayField, OptionalCoerced, PointArrayField
 from ..utils.color_scale import DiscreteColorScale
 from .layer2d_base import BaseLayer2D
 
@@ -19,7 +19,7 @@ type Symbol = Literal['asterisk', 'circle', 'cross', 'diamond', 'diamond2', 'plu
 
 
 class GraphNodes(BaseModel):
-    pos: PointArray
+    pos: PointArrayField
     """ Node positions in 2D space. Each node is represented by a point (x, y). """
 
     label: list[str] | Literal["index"] | None = None
@@ -57,14 +57,18 @@ class GraphNodes(BaseModel):
         """
 
 
+type _BSplinesWithDash = list[BSpline | list[tuple[BSpline, str | None]]]
+type _BSplinesLikeWithDash = Sequence[BSplineLike | Sequence[tuple[BSplineLike, str | None]]]
+
+
 class GraphEdges(BaseModel):
-    adj_list: IntPairArray
+    adj_list: IntPairArrayField
     """ List of edges, where each edge is represented by a pair of node indices."""
 
-    curve: list[IntPointArray] | None = None
+    curve: OptionalCoerced[list[IntPointArray], Sequence[IntPointArrayLike]] = None  # pyright: ignore[reportAssignmentType]
     """ Optional list of edge curves, where each curve is represented by a sequence of pixels."""
 
-    bspline: Sequence[BSpline | Sequence[tuple[BSpline, str | None]]] | None = None
+    bspline: OptionalCoerced[_BSplinesWithDash, _BSplinesLikeWithDash] = None  # pyright: ignore[reportAssignmentType]
     """ Optional list of edge paths, where each path is represented by a B-spline curve.
         Alternatively, an edge path can be represented by a sequence of pairs composed of a B-spline curve and a string specifying the dash pattern (e.g., "5 2" for a dashed line with 5 pixels on and 2 pixels off, "none" for a solid line). This allows part of the edge to be dashed and part to be solid.
         """
@@ -101,17 +105,17 @@ class GraphEdges(BaseModel):
 
     def set(
         self,
-        adj_list: IntPairArray,
-        curve: list[IntPointArray] | None | EllipsisType = ...,
-        bspline: Sequence[BSplineLike | Sequence[tuple[BSplineLike, str | None]]] | None | EllipsisType = ...,
+        adj_list: IntPairArrayLike,
+        curve: Sequence[IntPointArrayLike] | None | EllipsisType = ...,
+        bspline: _BSplinesLikeWithDash | None | EllipsisType = ...,
     ) -> Self:
         """Set the edges of the graph.
 
         Parameters
         ----------
-            adj_list (IntPairArray):
+            adj_list (IntPairArrayLike):
                 List of edges, where each edge is represented by a pair of node indices.
-            curves (list[IntPointArray] | None):
+            curves (list[IntPointArrayLike] | None):
                 Optional list of edge curves, where each curve is represented by a sequence of pixels.
             paths (list[BSpline | list[tuple[BSpline, str]]] | None):
                 Optional list of edge paths, where each path is represented by a B-spline curve or a sequence of pairs composed of a B-spline curve and a string specifying the dash pattern.
@@ -120,6 +124,8 @@ class GraphEdges(BaseModel):
         -------
             The updated GraphEdges instance.
         """
+        adj_list = as_int_pairs(adj_list)
+
         if curve is ...:
             curve = self.curve
             if curve is not None and len(curve) != len(adj_list):

@@ -549,7 +549,7 @@ def _format_validation_error(exc: pydantic.ValidationError, full_path: str) -> p
         line_errors.append(
             {
                 "type": pydantic_core.PydanticCustomError(
-                    err["type"],
+                    err["type"],  # pyright: ignore[reportArgumentType]
                     "{prefix}{message}",
                     {"prefix": prefix, "message": err["msg"]},
                 ),

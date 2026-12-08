@@ -7,7 +7,7 @@ import weakref
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Annotated, Any, TypeAliasType, Union, get_args, get_origin
+from typing import TYPE_CHECKING, Annotated, Any, TypeAliasType, Union, get_args, get_origin
 
 import pydantic
 from pydantic import GetCoreSchemaHandler
@@ -289,9 +289,7 @@ class _CachedResourceMarker:
                 return None
             if isinstance(raw_val, _CachedValue):
                 return raw_val
-            handle, typed_val = ResourceManager.get().preload(
-                raw_val, owner, _get_adapter().validate_python, _to_bytes
-            )
+            handle, typed_val = ResourceManager.get().preload(raw_val, owner, _get_adapter().validate_python, _to_bytes)
             return _CachedValue(typed_val, handle)
 
         self._preload_fns[source_type] = _preload
@@ -327,7 +325,10 @@ class _CachedResourceMarker:
         return preload_fn(raw_val, owner)
 
 
-type CachedResource[T] = Annotated[T, _CachedResourceMarker()]
+if TYPE_CHECKING:
+    type CachedResource[T] = T
+else:
+    type CachedResource[T] = Annotated[T, _CachedResourceMarker()]
 
 
 def to_cached_annotation(field_info: pydantic.fields.FieldInfo) -> _CachedResourceMarker | None:

@@ -1,11 +1,12 @@
-from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
-from glakit.geometry import Point, Rect
-from glakit.transform import AffineTransform
 from pydantic import Field, SerializeAsAny, WrapValidator
 
+from glakit.geometry import Point, Rect, RectLike
+from glakit.transform import AffineTransform, AffineTransformLike
+
 from ..base import BaseModel
-from ..base.fields import AbsRelPoint
+from ..base.fields import AbsRelPointField, Coerced
 
 type TransformMatrix = tuple[tuple[float, float, float], tuple[float, float, float]]
 # fmt: off
@@ -32,12 +33,11 @@ class BaseLayer2D(BaseModel):
     blend_mode: BlendMode = Field(default="normal")
     opacity: float = 1.0
 
-    if TYPE_CHECKING:
-        transform: AffineTransform | Rect | str = Field(default_factory=AffineTransform.identity)
-    else:
-        transform: AffineTransform | Rect = Field(default_factory=AffineTransform.identity)
+    transform: Coerced[AffineTransform | Rect, AffineTransformLike | RectLike] = Field(
+        default_factory=AffineTransform.identity
+    )  # pyright: ignore[reportAssignmentType]
 
-    transform_origin: AbsRelPoint = Field(default_factory=lambda: (Point(0, 0), "abs"))
+    transform_origin: AbsRelPointField = (Point(0, 0), "abs")  # pyright: ignore[reportAssignmentType]
     visibility: bool = True
     z_index: int | None = None
 

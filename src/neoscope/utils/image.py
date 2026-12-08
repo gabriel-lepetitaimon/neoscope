@@ -5,13 +5,18 @@ import os
 import re
 import sys
 from pathlib import Path
-from typing import Annotated, Literal, overload
+from typing import TYPE_CHECKING, Annotated, Literal, overload
 
 import numpy as np
 from pydantic import PlainSerializer, PlainValidator, WithJsonSchema
 from pydantic_core import PydanticSerializationError
 
 from glakit.color import RGB, ColorLike
+from neoscope.base.fields import Coerced
+from neoscope.base.resources import CachedResource
+
+if TYPE_CHECKING:
+    import PIL.Image
 
 
 def load_image_from_url(url: str | Path):
@@ -114,12 +119,18 @@ def checkerboard(
     return img[: shape_[0], : shape_[1]]
 
 
+##############################################################################
+# === ImageField ===
+##############################################################################
+type ImageLike = str | Path | np.ndarray | "PIL.Image.Image"
+
+
 def _is_pil_image(obj: object) -> bool:
     pil_image_mod = sys.modules.get("PIL.Image")
     return pil_image_mod is not None and isinstance(obj, pil_image_mod.Image)
 
 
-def _validate_image_field(obj: object) -> np.ndarray:
+def _validate_image_field(obj: ImageLike) -> np.ndarray:
     """Validate that the object is an image-like object (path/URL, PIL Image, HWC/CHW/2D ndarray)."""
     if isinstance(obj, (str, Path)):
         try:
@@ -145,7 +156,7 @@ def _validate_image_field(obj: object) -> np.ndarray:
     raise TypeError("The provided object is not an image-like object.")
 
 
-def _serialize_image_field(image) -> str:
+def _serialize_image_field(image: _Image) -> str:
     """Serialize an image-like object to a base64 string.
 
     Parameters
@@ -172,15 +183,20 @@ def _serialize_image_field(image) -> str:
     raise PydanticSerializationError(f"Invalid image type: {type(image)}. Must be str, Path, or np.ndarray.")
 
 
-type ImageField = Annotated[
+_Image = Annotated[
     np.ndarray,
     PlainValidator(_validate_image_field, json_schema_input_type=str),
     PlainSerializer(_serialize_image_field, return_type=str),
     WithJsonSchema({"type": "string", "format": "data-url"}),
 ]
+type CachedImageField = Coerced[CachedResource[_Image], CachedResource[ImageLike]]
+type ImageField = Coerced[_Image, ImageLike]
 
 
-type UIntMapLike = np.ndarray
+##############################################################################
+# === UIntMapField ===
+##############################################################################
+type UIntMapLike = np.ndarray[tuple[int, int], np.dtype[np.unsignedinteger]]
 
 
 def _validate_uint_map_field(obj: UIntMapLike) -> np.ndarray[tuple[int, int], np.dtype[np.uint32]]:
@@ -213,7 +229,7 @@ def _validate_uint_map_field(obj: UIntMapLike) -> np.ndarray[tuple[int, int], np
     raise TypeError("The provided object is not an integer map-like object.")
 
 
-def _serialize_uint_map_field(map: UIntMapField) -> str:
+def _serialize_uint_map_field(map: _UIntMap) -> str:
     """Serialize an integer map-like object to a base64 string.
 
     Parameters
@@ -244,9 +260,11 @@ def _serialize_uint_map_field(map: UIntMapField) -> str:
     return f"{max_val:d}|" + encode_image_to_base64(rgb_map, ext="png", format="neoscope")
 
 
-type UIntMapField = Annotated[
+_UIntMap = Annotated[
     np.ndarray[tuple[int, int], np.dtype[np.uint32]],
     PlainValidator(_validate_uint_map_field, json_schema_input_type=str),
     PlainSerializer(_serialize_uint_map_field, return_type=str),
     WithJsonSchema({"type": "string", "format": "data-url"}),
 ]
+type CachedUIntMapField = Coerced[CachedResource[_UIntMap], CachedResource[UIntMapLike]]
+type UIntMapField = Coerced[_UIntMap, UIntMapLike]
