@@ -15576,15 +15576,6 @@ function createStreamlitRenderer(render, createStore2, debounceMs = 50) {
     if (!instance.hasFullSync) {
       instance.hasFullSync = true;
       setTriggerValue("syncFull", Date.now());
-      root.render(render(store, transport));
-      return () => {
-        const currentInstance = instances.get(parentElement);
-        if (currentInstance) {
-          currentInstance.unsubscribe?.();
-          currentInstance.root.unmount();
-          instances.delete(parentElement);
-        }
-      };
     }
     let sendTimeout = null;
     let pendingPatch = {};
@@ -16850,7 +16841,9 @@ class ZoomAreaController {
     changed += this.state.zoomArea.setSceneOuterRect(sceneOuterRect || null) ? 1 : 0;
     changed += this.state.zoomArea.setMaxScale(maxScale) ? 1 : 0;
     if (changed <= 0) return false;
-    return this._constrainCurrentTransform(redraw_on_change);
+    this.state.setTransform(this.state.transform, true);
+    if (!this._constrainCurrentTransform(redraw_on_change) && redraw_on_change) this.redraw(false);
+    return true;
   }
   get areaNode() {
     return this._areaNode;

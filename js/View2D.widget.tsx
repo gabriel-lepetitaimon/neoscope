@@ -16,6 +16,7 @@ import { asPoint, asRect, asRectOrNull, Point, PointLike, Rect, RectLike } from 
 import { fieldRectOrNull } from "./framework-glue/basic-fields";
 import { LayerSchemas, LayersRenderer } from "./layers-2d/layers-renderer";
 import { ZoomViewport } from "./components/ZoomViewport";
+import { usePendingQueue } from "./utils/react";
 
 /*************************************************************************
  *  === View2D MODEL ===
@@ -55,19 +56,25 @@ export const View2D: ViewerWidgetComponent<typeof View2DSchema> = ({ store }) =>
   const activeCursorGroup = cursorGroup ?? fallbackCursorId;
 
   // Compute domain from the store, or fallback to the bounding box of all layers if domain is null
-  const domain = store.use(
-    (s) => {
+  const [domain, isDomainReady] = store.use(
+    (s): [Rect, boolean] => {
       let d = asRectOrNull(s.domain);
+      const hasLayers = Object.keys(s.layers).length > 0;
       if (!d) {
         d = Object.values(s.layers).reduce((acc, layer) => acc.union(layer._bbox), Rect.EMPTY);
       }
-      return d.isEmpty() ? new Rect(new Point(0, 0), new Point(1, 1)) : d;
+      const ready = !d.isEmpty() || !hasLayers;
+      return [d.isEmpty() ? new Rect(new Point(0, 0), new Point(1, 1)) : d, ready];
     },
-    (a, b) => a.equals(b),
+    ([a, ra], [b, rb]) => ra === rb && a.equals(b),
   );
+
+  const [delay] = usePendingQueue(!isDomainReady);
 
   // === USE ZOOM CONTROLLER ===
   const [zoomState, zoomController, ref] = useZoomTransform(domain, 50, undefined, transformGroup);
+  const pixelSize = (zoomState.scale * domain.width) / zoomState.sceneDomain.width;
+
   const setCursorPos = React.useCallback(
     (pos: Point | null) => useCursorStore.getState(activeCursorGroup).setCursorPos(pos),
     [activeCursorGroup],
@@ -78,13 +85,14 @@ export const View2D: ViewerWidgetComponent<typeof View2DSchema> = ({ store }) =>
     setCursorPos,
   );
   onSetView((rect, animate, allow_zoom) => {
-    zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : undefined, allow_zoom);
+    delay(() =>
+      zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : undefined, allow_zoom),
+    );
   });
   onCenterView((center, animate) => {
-    zoomController.setCenter(asPoint(center), "scene", animate ? { duration: 500 } : undefined);
+    delay(() => zoomController.setCenter(asPoint(center), "scene", animate ? { duration: 500 } : undefined));
   });
-  onResetView((animate) => zoomController.setZoom(0, animate ? { duration: 500 } : undefined));
-  const pixelSize = (zoomState.scale * domain.width) / zoomState.sceneDomain.width;
+  onResetView((animate) => delay(() => zoomController.setZoom(0, animate ? { duration: 500 } : undefined)));
 
   // === RENDER ===
   return (

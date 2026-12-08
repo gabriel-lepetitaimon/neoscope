@@ -688,8 +688,13 @@ export class ZoomAreaController {
 
     if (changed <= 0) return false;
 
-    // Ensure current transform is still valid
-    return this._constrainCurrentTransform(redraw_on_change);
+    // Recompute cached `_scale` for the new `defaultScale` while keeping relative transform intact
+    this.state.setTransform(this.state.transform, true);
+
+    // Ensure current transform still respects updated zoom/center bounds
+    if (!this._constrainCurrentTransform(redraw_on_change) && redraw_on_change) this.redraw(false);
+
+    return true;
   }
 
   get areaNode(): HTMLElement | null {

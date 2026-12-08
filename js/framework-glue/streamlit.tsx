@@ -150,15 +150,15 @@ export function createStreamlitRenderer<Model extends Record<string, any>>(
     if (!instance.hasFullSync) {
       instance.hasFullSync = true;
       setTriggerValue("syncFull", Date.now());
-      root.render(render(store, transport));
-      return () => {
-        const currentInstance = instances.get(parentElement);
-        if (currentInstance) {
-          currentInstance.unsubscribe?.();
-          currentInstance.root.unmount();
-          instances.delete(parentElement);
-        }
-      };
+      // root.render(render(store, transport));
+      // return () => {
+      //   const currentInstance = instances.get(parentElement);
+      //   if (currentInstance) {
+      //     currentInstance.unsubscribe?.();
+      //     currentInstance.root.unmount();
+      //     instances.delete(parentElement);
+      //   }
+      // };
     }
 
     // 3. Frontend (Zustand) -> Python (Batched flat state diff)

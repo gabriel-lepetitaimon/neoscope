@@ -15524,15 +15524,6 @@ function createStreamlitRenderer(render, createStore2, debounceMs = 50) {
     if (!instance.hasFullSync) {
       instance.hasFullSync = true;
       setTriggerValue("syncFull", Date.now());
-      root.render(render(store, transport));
-      return () => {
-        const currentInstance = instances.get(parentElement);
-        if (currentInstance) {
-          currentInstance.unsubscribe?.();
-          currentInstance.root.unmount();
-          instances.delete(parentElement);
-        }
-      };
     }
     let sendTimeout = null;
     let pendingPatch = {};

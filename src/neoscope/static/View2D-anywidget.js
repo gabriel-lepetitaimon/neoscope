@@ -15591,15 +15591,6 @@ function createStreamlitRenderer(render, createStore2, debounceMs = 50) {
     if (!instance.hasFullSync) {
       instance.hasFullSync = true;
       setTriggerValue("syncFull", Date.now());
-      root.render(render(store, transport));
-      return () => {
-        const currentInstance = instances.get(parentElement);
-        if (currentInstance) {
-          currentInstance.unsubscribe?.();
-          currentInstance.root.unmount();
-          instances.delete(parentElement);
-        }
-      };
     }
     let sendTimeout = null;
     let pendingPatch = {};
@@ -16997,7 +16988,9 @@ class ZoomAreaController {
     changed += this.state.zoomArea.setSceneOuterRect(sceneOuterRect || null) ? 1 : 0;
     changed += this.state.zoomArea.setMaxScale(maxScale) ? 1 : 0;
     if (changed <= 0) return false;
-    return this._constrainCurrentTransform(redraw_on_change);
+    this.state.setTransform(this.state.transform, true);
+    if (!this._constrainCurrentTransform(redraw_on_change) && redraw_on_change) this.redraw(false);
+    return true;
   }
   get areaNode() {
     return this._areaNode;
@@ -19219,6 +19212,32 @@ function useAsyncValue(factory, deps, initialValue) {
   }, deps);
   return state;
 }
+function usePendingQueue(waiting) {
+  const waitingRef = reactExports.useRef(waiting);
+  waitingRef.current = waiting;
+  const queueRef = reactExports.useRef([]);
+  reactExports.useEffect(() => {
+    if (!waiting && queueRef.current.length > 0) {
+      const tasks = queueRef.current.splice(0);
+      for (const task of tasks) task();
+    }
+  }, [waiting]);
+  const delay = reactExports.useMemo(() => {
+    const fn = (...rawArgs) => {
+      const task = typeof rawArgs[0] === "function" ? () => rawArgs[0](...rawArgs.slice(1)) : () => rawArgs[0][rawArgs[1]](...rawArgs.slice(2));
+      if (waitingRef.current) {
+        queueRef.current.push(task);
+      } else {
+        task();
+      }
+    };
+    fn.clear = () => {
+      queueRef.current.length = 0;
+    };
+    return fn;
+  }, []);
+  return [delay];
+}
 const parseImageString = textDeserializer((imageString) => {
   const headerIndex = imageString.indexOf("|");
   const header = imageString.slice(0, headerIndex);
@@ -20839,17 +20858,21 @@ const View2D = ({ store }) => {
   } = store.use();
   const fallbackCursorId = reactExports.useId();
   const activeCursorGroup = cursorGroup ?? fallbackCursorId;
-  const domain = store.use(
+  const [domain, isDomainReady] = store.use(
     (s2) => {
       let d = asRectOrNull(s2.domain);
+      const hasLayers = Object.keys(s2.layers).length > 0;
       if (!d) {
         d = Object.values(s2.layers).reduce((acc, layer) => acc.union(layer._bbox), Rect.EMPTY);
       }
-      return d.isEmpty() ? new Rect(new Point(0, 0), new Point(1, 1)) : d;
+      const ready = !d.isEmpty() || !hasLayers;
+      return [d.isEmpty() ? new Rect(new Point(0, 0), new Point(1, 1)) : d, ready];
     },
-    (a2, b) => a2.equals(b)
+    ([a2, ra], [b, rb]) => ra === rb && a2.equals(b)
   );
+  const [delay] = usePendingQueue(!isDomainReady);
   const [zoomState, zoomController, ref] = useZoomTransform(domain, 50, void 0, transformGroup);
+  const pixelSize = zoomState.scale * domain.width / zoomState.sceneDomain.width;
   const setCursorPos = reactExports.useCallback(
     (pos) => useCursorStore.getState(activeCursorGroup).setCursorPos(pos),
     [activeCursorGroup]
@@ -20860,13 +20883,14 @@ const View2D = ({ store }) => {
     setCursorPos
   );
   onSetView((rect, animate, allow_zoom) => {
-    zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : void 0, allow_zoom);
+    delay(
+      () => zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : void 0, allow_zoom)
+    );
   });
   onCenterView((center, animate) => {
-    zoomController.setCenter(asPoint(center), "scene", animate ? { duration: 500 } : void 0);
+    delay(() => zoomController.setCenter(asPoint(center), "scene", animate ? { duration: 500 } : void 0));
   });
-  onResetView((animate) => zoomController.setZoom(0, animate ? { duration: 500 } : void 0));
-  const pixelSize = zoomState.scale * domain.width / zoomState.sceneDomain.width;
+  onResetView((animate) => delay(() => zoomController.setZoom(0, animate ? { duration: 500 } : void 0)));
   return /* @__PURE__ */ jsxRuntimeExports.jsx(
     ZoomViewport,
     {
