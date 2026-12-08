@@ -126,7 +126,9 @@ def command[S: BaseModel, **P, R](
             serialized_args: list[Any] = []
             for param_name, val in list(bound.arguments.items())[1:]:
                 if param_name in param_adapters:
-                    serialized_args.append(param_adapters[param_name].dump_python(val, mode="json"))
+                    adapter = param_adapters[param_name]
+                    validated = adapter.validate_python(val)
+                    serialized_args.append(adapter.dump_python(validated, mode="json"))
                 elif val is not None and hasattr(type(val), "__get_pydantic_core_schema__"):
                     serialized_args.append(pydantic.TypeAdapter(type(val)).dump_python(val, mode="json"))
                 elif isinstance(val, pydantic.BaseModel):
