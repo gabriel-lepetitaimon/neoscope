@@ -11,20 +11,24 @@ export const useCursorStore = createInstanciatedStore<CursorStore>("Viewer2D.cur
   cursorPos: null,
   setCursorPos: (pos) => set({ cursorPos: pos }),
 }));
-export interface MouseEventsListener {
-  onMouseDown?: (ev: SceneMouseEvent, ctrls: ZoomControls) => void;
-  withMouseDownOrClick?: (ev: SceneMouseEvent, ctrls: ZoomControls) => void;
-  onMouseUp?: (ev: SceneMouseEvent, ctrls: ZoomControls) => void;
-  onMouseMove?: (ev: SceneMouseEvent, ctrls: ZoomControls) => void;
-  onMouseEnter?: (ev: SceneMouseEvent, ctrls: ZoomControls) => void;
-  onMouseLeave?: (ev: SceneMouseEvent, ctrls: ZoomControls) => void;
-  onClick?: (ev: SceneMouseEvent, ctrls: ZoomControls) => void;
+
+export interface PointerEventsListener {
+  onDown?: (ev: ScenePointerEvent, ctrls: ZoomControls) => void;
+  withDownOrClick?: (ev: ScenePointerEvent, ctrls: ZoomControls) => void;
+  onUp?: (ev: ScenePointerEvent, ctrls: ZoomControls) => void;
+  onMove?: (ev: ScenePointerEvent, ctrls: ZoomControls) => void;
+  onEnter?: (ev: ScenePointerEvent, ctrls: ZoomControls) => void;
+  onLeave?: (ev: ScenePointerEvent, ctrls: ZoomControls) => void;
+  onClick?: (ev: ScenePointerEvent, ctrls: ZoomControls) => void;
   onWheel?: (ev: SceneWheelEvent, ctrls: ZoomControls) => void;
 }
 
-export function useSceneMouseEventListener(
+const DRAG_THRESHOLD_PX = 5;
+const PINCH_THRESHOLD_PX = 4;
+
+export function useScenePointerEventListener(
   zoomController: ZoomAreaController,
-  userEvents?: MouseEventsListener,
+  userEvents?: PointerEventsListener,
   onCursorChange?: (cursor: Point | null) => void,
 ) {
   const userEventsRef = useRef(userEvents);
@@ -32,34 +36,30 @@ export function useSceneMouseEventListener(
 
   const onCursorChangeRef = useRef(onCursorChange);
   onCursorChangeRef.current = onCursorChange;
+  useEffect(() => () => onCursorChange?.(null), [onCursorChange]);
 
-  // Clear cursor in the previous cursor group if the callback / group changes dynamically
-  useEffect(() => {
-    return () => {
-      onCursorChange?.(null);
-    };
-  }, [onCursorChange]);
-
-  // === DISPATCH MOUSE EVENTS ===
   useEffect(() => {
     const area = zoomController.areaNode;
     if (!area) return;
-    const zoomCtrls = new ZoomControls(zoomController, area);
-    const zoomState = zoomController.state;
 
-    // === DEFAULT USER EVENTS ===
-    const getUserEvents = (): MouseEventsListener => ({
-      onMouseDown: (ev, ctrls) => {
-        if (ev.button === 0 || ev.button === 1) {
+    const prevTouchAction = area.style.touchAction;
+    area.style.touchAction = "none";
+
+    const zoomCtrls = new ZoomControls(zoomController, area, (c) => onCursorChangeRef.current?.(c));
+    const zoomState = zoomController.state;
+    const pointers = new Map<number, TrackedPointer>();
+
+    let pinch: PinchState | null = null;
+
+    const getUserEvents = (): PointerEventsListener => ({
+      onDown: (ev, ctrls) => {
+        if (ev.button === 0 || ev.button === 1 || ev.pointerType === "touch") {
           ctrls.startPan(ev);
-          onCursorChangeRef.current?.(null);
         }
       },
       onWheel: (ev, ctrls) => {
         const delta = -ev.deltaY / 200;
-        const zoomState = zoomController.state;
         if (delta < 0 && zoomState.isMinZoom()) {
-          // If the user is zooming out but already at min zoom, pan towards the center
           const pan = zoomState.relativeCenter.subtract(0.5).clip_norm(-delta * 0.5);
           zoomController.panBy(pan.neg(), "relative", { duration: 200, cancelable: false });
         } else {
@@ -69,190 +69,227 @@ export function useSceneMouseEventListener(
       ...userEventsRef.current,
     });
 
-    // === MOUSE EVENTS ===
-    const events: MouseEventsListener = {
-      onMouseDown: (ev, ctrls) => {
-        const userEvents = getUserEvents();
-        userEvents.onMouseDown?.(ev, ctrls);
-        userEvents.withMouseDownOrClick?.(ev, ctrls);
-      },
-      onMouseMove: (ev, ctrls) => {
-        if (ctrls.panning && ctrls.lastEvent) ctrls.pan(ev.movementView.neg(), false, "view");
-        else {
-          onCursorChangeRef.current?.(ev.cursor);
-          getUserEvents().onMouseMove?.(ev, ctrls);
-        }
-      },
-      onMouseUp: (ev, ctrls) => {
-        if (ctrls.panning && ev.button === ctrls.initialEvent?.button) {
-          ctrls.endPan();
-          onCursorChangeRef.current?.(ev.cursor);
-        } else getUserEvents().onMouseUp?.(ev, ctrls);
-      },
-      onClick: (ev, ctrls) => {
-        const userEvents = getUserEvents();
-        if (ctrls.panning && ev.button === ctrls.initialEvent?.button) ctrls.endPan();
-        else userEvents.onClick?.(ev, ctrls);
-        userEvents.withMouseDownOrClick?.(ev, ctrls);
-      },
-      onMouseEnter: (ev, ctrls) => {
-        getUserEvents().onMouseEnter?.(ev, ctrls);
-        onCursorChangeRef.current?.(ev.cursor);
-      },
-      onMouseLeave: (ev, ctrls) => {
-        if (ctrls.panning) ctrls.endPan();
-        getUserEvents().onMouseLeave?.(ev, ctrls);
-        onCursorChangeRef.current?.(null);
-      },
-      onWheel: getUserEvents().onWheel,
+    const releaseCaptureSafe = (pointerId: number) => {
+      if (area.hasPointerCapture?.(pointerId)) area.releasePointerCapture(pointerId);
     };
 
-    // --- Wheel events ---
-    const wheelEL = (ev: WheelEvent) => {
-      if (events?.onWheel) {
-        ev.preventDefault();
-        events.onWheel(createSceneWheelEvent(ev, zoomState), zoomCtrls);
+    const getTwoPointers = (): [TrackedPointer, TrackedPointer] | null => {
+      if (pointers.size !== 2) return null;
+      const [p1, p2] = Array.from(pointers.values());
+      return [p1, p2];
+    };
+
+    const resetAllPointers = () => {
+      for (const id of pointers.keys()) releaseCaptureSafe(id);
+      pointers.clear();
+      pinch = null;
+      if (zoomCtrls.panning) zoomCtrls.endPan();
+      zoomCtrls.constrainView(true);
+    };
+
+    const onPointerDown = (ev: PointerEvent) => {
+      ev.preventDefault();
+
+      if (ev.pointerType !== "touch") {
+        pointers.clear();
+        pinch = null;
+      } else {
+        for (const [id, p] of pointers) {
+          if (p.downEvent.pointerType !== "touch") pointers.delete(id);
+        }
+        if (pointers.size >= 2) {
+          pointers.clear();
+          pinch = null;
+        }
+      }
+
+      const sceneEv = createScenePointerEvent(ev, zoomState, null);
+      pointers.set(ev.pointerId, {
+        startPos: sceneEv.cursorView,
+        lastPos: sceneEv.cursorView,
+        dragging: false,
+        downEvent: sceneEv,
+      });
+      area.setPointerCapture?.(ev.pointerId);
+
+      if (pointers.size === 2) {
+        if (zoomCtrls.panning) zoomCtrls.endPan();
+        onCursorChangeRef.current?.(null);
+        const [p1, p2] = Array.from(pointers.values());
+        pinch = {
+          phase: "active",
+          lastDist: p2.lastPos.subtract(p1.lastPos).norm(),
+          lastMid: p1.lastPos.add(p2.lastPos).divide(2),
+        };
       }
     };
 
-    // --- Mouse events ---
-    const clickTimers: { [id: number]: ClickTimer | null } = {
-      0: null,
-      1: null,
-      2: null,
-      3: null,
-      4: null,
-    };
+    const onPointerMove = (ev: PointerEvent) => {
+      let tracked = pointers.get(ev.pointerId);
 
-    const mouseEL = (ev: MouseEvent) => {
-      ev.preventDefault();
-      const sceneMouseEvent = createSceneMouseEvent(ev, zoomState);
-      const viewPos = sceneMouseEvent.cursorView;
+      // Clean up stale mouse/pen entry if buttons were released outside the window
+      if (tracked && ev.pointerType !== "touch" && ev.buttons === 0) {
+        pointers.delete(ev.pointerId);
+        releaseCaptureSafe(ev.pointerId);
+        if (pointers.size < 2) pinch = null;
+        if (zoomCtrls.panning) zoomCtrls.endPan();
+        tracked = undefined;
+      }
 
-      // A lot of complicated stuff to handle click vs drag events. The idea is to delay the onMouseDown event until we know if the user is dragging or clicking. If the user moves the mouse more than 5 pixels, we consider it a drag and fire the onMouseDown event. If the user releases the mouse button without moving more than 5 pixels, we consider it a click and fire the onClick event.
-      const clickTimer = clickTimers[ev.button];
-      if (ev.type === "mousemove") {
-        if (clickTimer) {
-          if (viewPos.subtract(clickTimer.startPos).norm() < 5) {
-            clickTimer.lastPos = viewPos;
-            return;
+      const sceneEv = createScenePointerEvent(ev, zoomState, tracked?.lastPos ?? null);
+      if (tracked) tracked.lastPos = sceneEv.cursorView;
+
+      // 1. Two-finger pinch-to-zoom + pan
+      if (pointers.size === 2 && tracked && pinch && pinch.phase !== "releasing") {
+        ev.preventDefault();
+        const [p1, p2] = Array.from(pointers.values());
+        const dist = p2.lastPos.subtract(p1.lastPos).norm();
+        const mid = p1.lastPos.add(p2.lastPos).divide(2);
+
+        if (pinch.lastDist > 0 && dist > 0) {
+          if (pinch.phase === "zooming" || Math.abs(dist - pinch.lastDist) > PINCH_THRESHOLD_PX) {
+            pinch.phase = "zooming";
+            zoomCtrls.zoom(Math.log2(dist / pinch.lastDist), mid, false, false);
+            pinch.lastDist = dist;
           }
-          clearTimeout(clickTimer.timeout);
-          clickTimers[ev.button] = null;
-          events?.onMouseDown?.(clickTimer.mouseDownEvent, zoomCtrls);
-
-          // Compute mouse movement from ignored event during timer
-          const deltaView = clickTimer.lastPos.subtract(clickTimer.startPos);
-          const delta = deltaView.divide(zoomState.scale);
-          sceneMouseEvent.movementView = sceneMouseEvent.movementView.add(deltaView);
-          sceneMouseEvent.cursorView = sceneMouseEvent.cursorView.add(deltaView);
-          sceneMouseEvent.movement = sceneMouseEvent.movement.add(delta);
-          sceneMouseEvent.cursor = sceneMouseEvent.cursor.add(delta);
         }
-        events?.onMouseMove?.(sceneMouseEvent, zoomCtrls);
-      } else if (ev.type === "mousedown") {
-        if (clickTimer) {
-          clearTimeout(clickTimer.timeout);
-        }
-        clickTimers[ev.button] = {
-          startPos: viewPos,
-          lastPos: viewPos,
-          mouseDownEvent: sceneMouseEvent,
-          timeout: setTimeout(() => {
-            const c = clickTimers[ev.button];
-            if (c) {
-              clickTimers[ev.button] = null;
-              events?.onMouseDown?.(c.mouseDownEvent, zoomCtrls);
+        zoomCtrls.pan(mid.subtract(pinch.lastMid).neg(), false, "view", false);
+        pinch.lastMid = mid;
+        return;
+      }
 
-              // Compute mouse movement from ignored event during timer
-              const deltaView = c.lastPos.subtract(c.startPos);
-              const delta = deltaView.divide(zoomState.scale);
-              sceneMouseEvent.movementView = deltaView;
-              sceneMouseEvent.cursorView = sceneMouseEvent.cursorView.add(deltaView);
-              sceneMouseEvent.movement = delta;
-              sceneMouseEvent.cursor = sceneMouseEvent.cursor.add(delta);
-              events?.onMouseMove?.(sceneMouseEvent, zoomCtrls);
-            }
-          }, 750),
-        };
-      } else if (ev.type === "mouseup") {
-        if (clickTimer) {
-          clearTimeout(clickTimer.timeout);
-          clickTimers[ev.button] = null;
-          events?.onClick?.(sceneMouseEvent, zoomCtrls);
+      // 2. Active single-pointer drag / pan
+      if (tracked) {
+        ev.preventDefault();
+        if (!tracked.dragging) {
+          if (sceneEv.cursorView.subtract(tracked.startPos).norm() < DRAG_THRESHOLD_PX) return;
+          tracked.dragging = true;
+          const uEvents = getUserEvents();
+          uEvents.onDown?.(tracked.downEvent, zoomCtrls);
+          uEvents.withDownOrClick?.(tracked.downEvent, zoomCtrls);
+        }
+
+        if (zoomCtrls.panning && zoomCtrls.initialEvent?.pointerId === ev.pointerId) {
+          zoomCtrls.lastEvent = sceneEv;
+          zoomCtrls.pan(sceneEv.movementView.neg(), false, "view");
         } else {
-          events?.onMouseUp?.(sceneMouseEvent, zoomCtrls);
+          if (ev.pointerType !== "touch") onCursorChangeRef.current?.(sceneEv.cursor);
+          getUserEvents().onMove?.(sceneEv, zoomCtrls);
         }
-      } else if (ev.type === "mouseenter") events?.onMouseEnter?.(sceneMouseEvent, zoomCtrls);
-      else if (ev.type === "mouseleave") events?.onMouseLeave?.(sceneMouseEvent, zoomCtrls);
+        return;
+      }
+
+      // 3. Hover move (mouse or hovering pen)
+      if (ev.pointerType !== "touch") {
+        onCursorChangeRef.current?.(sceneEv.cursor);
+        getUserEvents().onMove?.(sceneEv, zoomCtrls);
+      }
     };
 
-    area.addEventListener("mousedown", mouseEL);
-    area.addEventListener("mouseup", mouseEL);
-    area.addEventListener("mousemove", mouseEL);
-    area.addEventListener("mouseenter", mouseEL);
-    area.addEventListener("mouseleave", mouseEL);
+    const releasePointer = (pointerId: number, isCancel: boolean) => {
+      const tracked = pointers.get(pointerId);
+      pointers.delete(pointerId);
+      releaseCaptureSafe(pointerId);
 
+      if (!tracked) return false;
+
+      if (isCancel || pinch !== null) {
+        if (zoomCtrls.panning) zoomCtrls.endPan();
+        for (const remaining of pointers.values()) remaining.dragging = true;
+
+        if (pointers.size === 0) {
+          pinch = null;
+          zoomCtrls.constrainView(true);
+        } else if (pinch) pinch.phase = "releasing";
+        return true;
+      }
+      return false;
+    };
+
+    const onPointerUpOrCancel = (ev: PointerEvent) => {
+      const tracked = pointers.get(ev.pointerId);
+      const sceneEv = createScenePointerEvent(ev, zoomState, tracked?.lastPos ?? null);
+      if (!tracked) return;
+
+      if (releasePointer(ev.pointerId, ev.type === "pointercancel")) return;
+
+      const uEvents = getUserEvents();
+      if (!tracked.dragging) {
+        uEvents.onClick?.(sceneEv, zoomCtrls);
+        uEvents.withDownOrClick?.(sceneEv, zoomCtrls);
+      } else if (zoomCtrls.panning && zoomCtrls.initialEvent?.pointerId === ev.pointerId) {
+        zoomCtrls.endPan();
+        zoomCtrls.constrainView(true);
+        if (ev.pointerType !== "touch") onCursorChangeRef.current?.(sceneEv.cursor);
+      } else {
+        uEvents.onUp?.(sceneEv, zoomCtrls);
+      }
+    };
+
+    const onLostPointerCapture = (ev: PointerEvent) => {
+      if (!pointers.has(ev.pointerId)) return;
+      if (
+        !releasePointer(ev.pointerId, false) &&
+        zoomCtrls.panning &&
+        zoomCtrls.initialEvent?.pointerId === ev.pointerId
+      ) {
+        zoomCtrls.endPan();
+        zoomCtrls.constrainView(true);
+      }
+    };
+
+    const onPointerEnter = (ev: PointerEvent) => {
+      if (ev.pointerType === "touch") return;
+      const sceneEv = createScenePointerEvent(ev, zoomState, null);
+      getUserEvents().onEnter?.(sceneEv, zoomCtrls);
+      onCursorChangeRef.current?.(sceneEv.cursor);
+    };
+
+    const onPointerLeave = (ev: PointerEvent) => {
+      if (pointers.has(ev.pointerId)) return; // Captured pointer stays active until pointerup
+      const sceneEv = createScenePointerEvent(ev, zoomState, null);
+      getUserEvents().onLeave?.(sceneEv, zoomCtrls);
+      if (ev.pointerType !== "touch") onCursorChangeRef.current?.(null);
+    };
+
+    const wheelEL = (ev: WheelEvent) => {
+      const onWheel = getUserEvents().onWheel;
+      if (onWheel) {
+        ev.preventDefault();
+        onWheel(createSceneWheelEvent(ev, zoomState), zoomCtrls);
+      }
+    };
+
+    area.addEventListener("pointerdown", onPointerDown);
+    area.addEventListener("pointermove", onPointerMove);
+    area.addEventListener("pointerup", onPointerUpOrCancel);
+    area.addEventListener("pointercancel", onPointerUpOrCancel);
+    area.addEventListener("pointerenter", onPointerEnter);
+    area.addEventListener("pointerleave", onPointerLeave);
     area.addEventListener("wheel", wheelEL, { passive: false });
+    area.addEventListener("lostpointercapture", onLostPointerCapture);
+    window.addEventListener("blur", resetAllPointers);
 
     return () => {
-      area.removeEventListener("mousedown", mouseEL);
-      area.removeEventListener("mouseup", mouseEL);
-      area.removeEventListener("mousemove", mouseEL);
-      area.removeEventListener("mouseenter", mouseEL);
-      area.removeEventListener("mouseleave", mouseEL);
+      area.style.touchAction = prevTouchAction;
+      area.removeEventListener("pointerdown", onPointerDown);
+      area.removeEventListener("pointermove", onPointerMove);
+      area.removeEventListener("pointerup", onPointerUpOrCancel);
+      area.removeEventListener("pointercancel", onPointerUpOrCancel);
+      area.removeEventListener("pointerenter", onPointerEnter);
+      area.removeEventListener("pointerleave", onPointerLeave);
       area.removeEventListener("wheel", wheelEL);
       zoomCtrls.endPan();
     };
   }, [zoomController, zoomController.areaNode]);
 }
 
-// =========================================================================
-//          --- SCENE MOUSE EVENT Listener ---
-// =========================================================================
-class ZoomControls {
-  public panning = false;
-  public initialEvent: SceneMouseEvent | undefined = undefined;
-  public lastEvent: SceneMouseEvent | undefined = undefined;
-
-  constructor(
-    protected controller: ZoomAreaController,
-    protected area: HTMLElement,
-    protected onCursorChange?: (cursor: Point | null) => void,
-  ) {}
-
-  startPan(ev: SceneMouseEvent): void {
-    this.area?.requestPointerLock();
-    this.onCursorChange?.(null);
-    this.panning = true;
-    this.lastEvent = ev;
-    this.initialEvent = ev;
-  }
-
-  endPan(): void {
-    document.exitPointerLock();
-    this.panning = false;
-    this.lastEvent = undefined;
-    this.initialEvent = undefined;
-  }
-
-  pan(translate: Point, animate: boolean = false, coord: "view" | "scene" = "view"): void {
-    if (translate.isZero()) return;
-    this.controller.panBy(translate, coord, animate ? { duration: 200, cancelable: false } : undefined);
-  }
-
-  zoom(factor: number, center?: Point, animate: boolean = false): void {
-    this.controller.zoomBy(factor, center, "view", animate ? { duration: 200, cancelable: false } : undefined);
-  }
-}
-
-// =========================================================================
-//          --- SCENE MOUSE EVENT ---
-// =========================================================================
-
+/************************************
+ *  === Event types and helpers ===
+ *************************************/
 export type ModifierKey = "alt" | "ctrl" | "shift" | "meta";
 
-interface BaseMouseEvent {
+interface BaseInputEvent {
   altKey: boolean;
   ctrlKey: boolean;
   shiftKey: boolean;
@@ -262,8 +299,20 @@ interface BaseMouseEvent {
   modifiers: Set<ModifierKey>;
 }
 
-function createBaseMouseEvent(ev: MouseEvent | WheelEvent): BaseMouseEvent {
-  let modifiers = new Set<ModifierKey>();
+export interface ScenePointerEvent extends BaseInputEvent {
+  cursor: Point;
+  cursorView: Point;
+  movement: Point;
+  movementView: Point;
+  pointerId: number;
+  pointerType: "mouse" | "pen" | "touch";
+  pressure: number;
+  tiltX: number;
+  tiltY: number;
+}
+
+function createBaseInputEvent(ev: MouseEvent | WheelEvent): BaseInputEvent {
+  const modifiers = new Set<ModifierKey>();
   if (ev.altKey) modifiers.add("alt");
   if (ev.ctrlKey) modifiers.add("ctrl");
   if (ev.shiftKey) modifiers.add("shift");
@@ -279,26 +328,28 @@ function createBaseMouseEvent(ev: MouseEvent | WheelEvent): BaseMouseEvent {
   };
 }
 
-export interface SceneMouseEvent extends BaseMouseEvent {
-  cursor: Point;
-  cursorView: Point;
-  movement: Point;
-  movementView: Point;
-}
-
-function createSceneMouseEvent(ev: MouseEvent, zoomAreaState: ZoomAreaState): SceneMouseEvent {
-  const viewCursor = zoomAreaState.client2view(new Point(ev.y, ev.x));
-  const sceneEv = {
-    ...createBaseMouseEvent(ev),
-    cursor: zoomAreaState.view2scene(viewCursor),
-    cursorView: viewCursor,
-    movement: new Point(ev.movementY, ev.movementX).divide(zoomAreaState.scale),
-    movementView: new Point(ev.movementY, ev.movementX),
+function createScenePointerEvent(
+  ev: PointerEvent,
+  zoomAreaState: ZoomAreaState,
+  lastPosView: Point | null,
+): ScenePointerEvent {
+  const cursorView = zoomAreaState.client2view(new Point(ev.y, ev.x));
+  const movementView = lastPosView ? cursorView.subtract(lastPosView) : new Point(0, 0);
+  return {
+    ...createBaseInputEvent(ev),
+    cursor: zoomAreaState.view2scene(cursorView),
+    cursorView,
+    movement: movementView.divide(zoomAreaState.scale),
+    movementView,
+    pointerId: ev.pointerId,
+    pointerType: (ev.pointerType as "mouse" | "pen" | "touch") || "mouse",
+    pressure: ev.pressure,
+    tiltX: ev.tiltX,
+    tiltY: ev.tiltY,
   };
-  return sceneEv;
 }
 
-export interface SceneWheelEvent extends BaseMouseEvent {
+export interface SceneWheelEvent extends BaseInputEvent {
   cursor: Point;
   viewCursor: Point;
   deltaX: number;
@@ -307,11 +358,7 @@ export interface SceneWheelEvent extends BaseMouseEvent {
 
 function createSceneWheelEvent(ev: WheelEvent, zoomAreaState: ZoomAreaState): SceneWheelEvent {
   let { deltaX, deltaY } = ev;
-  // Normalize deltaX, deltaY across browsers
   switch (ev.deltaMode) {
-    case WheelEvent.DOM_DELTA_PIXEL:
-      // Nothing to do
-      break;
     case WheelEvent.DOM_DELTA_LINE:
       deltaX *= 16;
       deltaY *= 16;
@@ -323,7 +370,7 @@ function createSceneWheelEvent(ev: WheelEvent, zoomAreaState: ZoomAreaState): Sc
   }
   const viewCursor = zoomAreaState.client2view(ev.y, ev.x);
   return {
-    ...createBaseMouseEvent(ev),
+    ...createBaseInputEvent(ev),
     cursor: zoomAreaState.view2scene(viewCursor),
     viewCursor,
     deltaX,
@@ -331,11 +378,70 @@ function createSceneWheelEvent(ev: WheelEvent, zoomAreaState: ZoomAreaState): Sc
   };
 }
 
-type Timeout = ReturnType<typeof setTimeout>;
+/************************************
+ *  === Zoom controller ===
+ *************************************/
+class ZoomControls {
+  public panning = false;
+  public initialEvent: ScenePointerEvent | undefined = undefined;
+  public lastEvent: ScenePointerEvent | undefined = undefined;
 
-interface ClickTimer {
-  timeout: Timeout;
+  constructor(
+    protected controller: ZoomAreaController,
+    protected area: HTMLElement,
+    protected onCursorChange?: (cursor: Point | null) => void,
+  ) {}
+
+  startPan(ev: ScenePointerEvent): void {
+    this.onCursorChange?.(null);
+    this.panning = true;
+    this.lastEvent = ev;
+    this.initialEvent = ev;
+  }
+
+  endPan(): void {
+    this.panning = false;
+    this.lastEvent = undefined;
+    this.initialEvent = undefined;
+  }
+
+  pan(translate: Point, animate: boolean = false, coord: "view" | "scene" = "view", constrain: boolean = true): void {
+    if (translate.isZero()) return;
+    this.controller.panBy(translate, coord, { ...(animate && { duration: 200, cancelable: false }), constrain });
+  }
+
+  zoom(factor: number, center?: Point, animate: boolean = false, constrain: boolean = true): void {
+    this.controller.zoomBy(factor, {
+      ...(animate && { duration: 200, cancelable: false }),
+      zoomCenter: center,
+      coord: "view",
+      constrain,
+    });
+  }
+
+  constrainView(animate: boolean = false): void {
+    const t = this.controller.state.transform;
+    const contrainedT = this.controller.state.zoomArea.constraintTransform(t);
+    if (!this.controller.state.zoomArea.isSameTransform(contrainedT, t)) {
+      this.controller.setTransform(contrainedT, {
+        ...(animate && { duration: 200, cancelable: false }),
+        constrain: false,
+      });
+    }
+  }
+}
+
+interface TrackedPointer {
   startPos: Point;
   lastPos: Point;
-  mouseDownEvent: SceneMouseEvent;
+  dragging: boolean;
+  downEvent: ScenePointerEvent;
+}
+
+type PinchPhase = "active" | "zooming" | "releasing";
+
+interface PinchState {
+  phase: PinchPhase;
+  lastDist: number;
+  lastMid: Point;
 }

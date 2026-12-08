@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef } from "react";
 import { Animation, Animator, EasingFunction } from "./animator";
-import { ORIGIN, Point, Rect, Transform, asPoint, isSameTransform } from "./geometry";
+import { ORIGIN, Point, Rect, Transform, asPoint } from "./geometry";
 import { createInstanciatedStore } from "./zustand";
 
 type SyncedTransformStore = {
@@ -406,6 +406,17 @@ class ZoomAreaCalculator {
     };
   }
 
+  public isSameTransform(t1: Transform, t2: Transform): boolean {
+    if (t1.coord === t2.coord) {
+      return t1.zoom === t2.zoom && t1.center.equals(t2.center);
+    } else {
+      if (t1.zoom != t2.zoom) return false;
+      const t1r = this.relativeTransform(t1);
+      const t2r = this.relativeTransform(t2);
+      return t1r.center.equals(t2r.center, 1e-6);
+    }
+  }
+
   // === Constraint Safeguards ===
   public constraintZoom(zoom: number): number {
     return Math.min(Math.max(zoom, this.minZoom), this.maxZoom);
@@ -431,14 +442,18 @@ class ZoomAreaCalculator {
     return this.constraintCenter({ ...t, zoom: zoom });
   }
 
-  public applyZoom(t: Transform, dZoom: number, zoomCenter?: Point, coord: Coord = "scene"): Transform {
-    const newZoom = this.constraintZoom(t.zoom + dZoom);
+  public applyZoom(
+    t: Transform,
+    dZoom: number,
+    zoomCenter?: Point,
+    coord: Coord = "scene",
+    constrain: boolean = true,
+  ): Transform {
+    const newZoom = constrain ? this.constraintZoom(t.zoom + dZoom) : t.zoom + dZoom;
     dZoom = newZoom - t.zoom;
-    if (dZoom === 0) {
-      return t;
-    }
+    if (dZoom === 0) return t;
 
-    // If the zoom center is different from the view center, we need to translate the scene.
+    // If the zoom center is specified, we need to translate the scene.
     if (zoomCenter) {
       let center = this.centerInSceneCoord(t);
       let dCenter: Point; // Translation value
@@ -463,7 +478,7 @@ class ZoomAreaCalculator {
         zoom: newZoom,
       };
     } else {
-      return this.constraintCenter({ ...t, zoom: newZoom });
+      return constrain ? this.constraintCenter({ ...t, zoom: newZoom }) : { ...t, zoom: newZoom };
     }
   }
 }
@@ -498,7 +513,7 @@ export class ZoomAreaState {
   }
 
   setTransform(t: Transform, assume_different: boolean = false): boolean {
-    if (!assume_different && isSameTransform(t, this._t)) return false;
+    if (!assume_different && this.zoomArea.isSameTransform(t, this._t)) return false;
     this._t = t;
     this._scale = this.zoomArea.zoom2scale(t.zoom);
     return true;
@@ -594,12 +609,22 @@ export class ZoomAreaState {
 // =========================================================================
 //          === ZOOM AREA CONTROLLER ===
 // =========================================================================
-interface ZoomAnimOpts {
+interface TransformOpts {
   duration?: number;
   centerAnim?: Animation<Point>;
   zoomAnim?: Animation<number>;
   easing?: EasingFunction;
   cancelable?: boolean;
+  constrain?: boolean;
+}
+
+function _hasAnim(opts: TransformOpts | undefined): boolean {
+  return opts?.duration !== undefined || opts?.zoomAnim !== undefined || opts?.centerAnim !== undefined;
+}
+
+export interface ZoomOpts extends TransformOpts {
+  coord?: Coord;
+  zoomCenter?: Point;
 }
 
 /**
@@ -631,7 +656,7 @@ export class ZoomAreaController {
   }
 
   protected _setTransform(t: Transform, redraw_on_change: boolean = true, assume_different: boolean = false): boolean {
-    if (!assume_different && isSameTransform(t, this.state.transform)) return false;
+    if (!assume_different && this.state.zoomArea.isSameTransform(t, this.state.transform)) return false;
     this.state.transform = t;
     if (redraw_on_change) this.redraw(false);
 
@@ -643,7 +668,7 @@ export class ZoomAreaController {
     const t = this.state.transform;
     const newT = this.state.zoomArea.constraintTransform(t);
 
-    if (isSameTransform(t, newT)) return false;
+    if (this.state.zoomArea.isSameTransform(t, newT)) return false;
 
     this.state.transform = newT;
     if (redraw_on_change) this.redraw(false);
@@ -692,7 +717,7 @@ export class ZoomAreaController {
     nextTr: Transform,
     zoomAnim: Animation<number>,
     relativeCenterAnim: Animation<Point> | null,
-    opts?: ZoomAnimOpts,
+    opts?: TransformOpts,
     cb?: (t: { zoom: number; center: Point }) => void,
   ) {
     if (opts?.cancelable === false) this.state.animTarget = nextTr;
@@ -712,7 +737,7 @@ export class ZoomAreaController {
     );
   }
 
-  protected _animateZoomPan(lastTr: Transform, nextTr: Transform, opts?: ZoomAnimOpts) {
+  protected _animateZoomPan(lastTr: Transform, nextTr: Transform, opts?: TransformOpts) {
     const area = this.state.zoomArea;
 
     // BIND PAN ANIMATION if provided
@@ -773,8 +798,9 @@ export class ZoomAreaController {
    * @param zoomCenter The center point of the zoom. /!\ Must be in scene coordinates!
    * @param opts Animation options.
    */
-  protected _animateZoom(lastTr: Transform, nextTr: Transform, zoomCenter?: Point, opts?: ZoomAnimOpts) {
+  protected _animateZoom(lastTr: Transform, nextTr: Transform, opts?: ZoomOpts) {
     const area = this.state.zoomArea;
+    const sceneZoomCenter = opts?.zoomCenter ? area.toSceneCoord(opts.zoomCenter, lastTr, opts.coord) : undefined;
 
     let zoomAnim = opts?.zoomAnim;
     if (zoomAnim) zoomAnim.setFirstLastValues(lastTr.zoom, nextTr.zoom);
@@ -782,7 +808,11 @@ export class ZoomAreaController {
 
     // RUN ANIMATION
     const animTick = (t: { zoom: number; center: Point }) =>
-      this._setTransform(area.applyZoom(lastTr, t.zoom - lastTr.zoom, zoomCenter, "scene"), true, true);
+      this._setTransform(
+        area.applyZoom(lastTr, t.zoom - lastTr.zoom, sceneZoomCenter, "scene", opts?.constrain),
+        true,
+        true,
+      );
     this._animatorRun(lastTr, nextTr, zoomAnim, null, opts, animTick);
   }
 
@@ -798,104 +828,100 @@ export class ZoomAreaController {
     return [currentTr, tr, this.state.zoomArea];
   }
 
-  resetTransform(anim?: ZoomAnimOpts) {
+  resetTransform(anim?: TransformOpts) {
     const [prevTr] = this._actionInit();
     const nextTr = this.state.zoomArea.constraintTransform({ zoom: 0, center: new Point(0.5, 0.5), coord: "relative" });
 
-    if (anim) this._animateZoomPan(prevTr, nextTr, anim);
+    if (_hasAnim(anim)) this._animateZoomPan(prevTr, nextTr, anim);
     else this._setTransform(nextTr);
   }
 
-  setTransform(t: Transform, anim?: ZoomAnimOpts) {
+  setTransform(t: Transform, opt?: TransformOpts) {
     const [prevTr] = this._actionInit();
-    t = this.state.zoomArea.constraintTransform(t);
+    if (opt?.constrain ?? true) t = this.state.zoomArea.constraintTransform(t);
 
-    if (anim) this._animateZoomPan(prevTr, t, anim);
+    if (_hasAnim(opt)) this._animateZoomPan(prevTr, t, opt);
     else this._setTransform(t);
   }
 
-  setCenter(center: Point, coord: Coord = "scene", anim?: ZoomAnimOpts) {
+  setCenter(center: Point, coord: Coord = "scene", opt?: TransformOpts) {
     const [prevTr, tr, area] = this._actionInit();
     // Convert center to scene coordinates
     if (coord === "relative") center = center.multiply(area.sceneDomain.size);
     else if (coord === "view") center = center.divide(this.state.scale).add(area.centerInSceneCoord(tr));
 
-    const nextTr = area.constraintCenter(
-      {
-        zoom: tr.zoom,
-        center: center,
-      },
-      area.centerInSceneCoord(tr),
-    );
-    if (anim) this._animateZoomPan(prevTr, nextTr, anim);
+    let nextTr = { zoom: tr.zoom, center: center } as Transform;
+    if (opt?.constrain ?? true) nextTr = area.constraintCenter(nextTr, area.centerInSceneCoord(tr));
+    if (_hasAnim(opt)) this._animateZoomPan(prevTr, nextTr, opt);
     else this._setTransform(nextTr);
   }
 
-  setCenterX(centerX: number, coord: Coord = "scene", anim?: ZoomAnimOpts) {
+  setCenterX(centerX: number, coord: Coord = "scene", opt?: TransformOpts) {
     centerX = this.state.toSceneCoord(new Point(0, centerX), coord).x;
-    this.setCenter(new Point(this.state.center.y, centerX), "scene", anim);
+    this.setCenter(new Point(this.state.center.y, centerX), "scene", opt);
   }
 
-  setCenterY(centerY: number, coord: Coord = "scene", anim?: ZoomAnimOpts) {
+  setCenterY(centerY: number, coord: Coord = "scene", opt?: TransformOpts) {
     centerY = this.state.toSceneCoord(new Point(centerY, 0), coord).y;
-    this.setCenter(new Point(centerY, this.state.center.x), "scene", anim);
+    this.setCenter(new Point(centerY, this.state.center.x), "scene", opt);
   }
 
-  setZoom(zoom: number, anim?: ZoomAnimOpts) {
+  setZoom(zoom: number, opt?: TransformOpts) {
     const [prevTr, _, area] = this._actionInit();
-    const nextTr = area.constraintTransform({
-      zoom: zoom,
-      center: this.state.center,
-    });
+    let nextTr = { zoom: zoom, center: this.state.center };
+    if (opt?.constrain ?? true) nextTr = area.constraintTransform(nextTr);
 
-    if (anim) this._animateZoom(prevTr, nextTr, this.state.center, anim);
+    if (_hasAnim(opt)) this._animateZoom(prevTr, nextTr, opt);
     else this._setTransform(nextTr);
   }
 
-  zoomBy(dZoom: number, zoomCenter?: Point, coord?: Coord, anim?: ZoomAnimOpts) {
+  zoomBy(dZoom: number, opt?: ZoomOpts) {
     const [prevTr, tr, area] = this._actionInit();
-    const nextTr = area.applyZoom(tr, dZoom, zoomCenter, coord);
+    const nextTr = area.applyZoom(tr, dZoom, opt?.zoomCenter, opt?.coord, opt?.constrain ?? true);
 
-    if (anim) this._animateZoom(prevTr, nextTr, zoomCenter, anim);
+    if (_hasAnim(opt)) this._animateZoom(prevTr, nextTr, opt);
     else this._setTransform(nextTr);
   }
 
-  panBy(dCenter: Point, coord: Coord = "view", anim?: ZoomAnimOpts) {
+  panBy(dCenter: Point, coord: Coord = "view", opt?: TransformOpts) {
     const [prevTr, tr, area] = this._actionInit();
     // Convert dCenter to scene coordinates
     if (coord === "relative") dCenter = dCenter.multiply(area.sceneDomain.size);
     else if (coord === "view") dCenter = dCenter.divide(this.state.scale);
     const center = area.centerInSceneCoord(tr);
-    const nextTr = area.constraintCenter({ zoom: tr.zoom, center: center.add(dCenter), coord: "scene" }, center);
-    if (anim) this._animateZoomPan(prevTr, nextTr, anim);
+    let nextTr = { zoom: tr.zoom, center: center.add(dCenter), coord: "scene" } as Transform;
+    if (opt?.constrain ?? true) nextTr = area.constraintCenter(nextTr, center);
+    if (_hasAnim(opt)) this._animateZoomPan(prevTr, nextTr, opt);
     else this._setTransform(nextTr);
   }
 
-  panHorizontallyBy(delta: number, coord: Coord = "view", anim?: ZoomAnimOpts) {
-    this.panBy(new Point(0, delta), coord, anim);
+  panHorizontallyBy(delta: number, coord: Coord = "view", opt?: TransformOpts) {
+    this.panBy(new Point(0, delta), coord, opt);
   }
 
-  panVerticallyBy(delta: number, coord: Coord = "view", anim?: ZoomAnimOpts) {
-    this.panBy(new Point(delta, 0), coord, anim);
+  panVerticallyBy(delta: number, coord: Coord = "view", opt?: TransformOpts) {
+    this.panBy(new Point(delta, 0), coord, opt);
   }
 
   setVisibleRect(
     visibleRect: Rect,
     coord: Coord = "scene",
-    anim?: ZoomAnimOpts,
+    opt?: TransformOpts,
     allow_zoom: "in-out" | "in" | "out" | "none" = "in-out",
   ) {
     if (visibleRect.isEmpty()) return;
     const [prevTr] = this._actionInit();
 
     visibleRect = this.state.toSceneCoord(visibleRect, coord);
-    const nextTr = this.state.zoomArea.visibleArea2Transform(visibleRect, "scene");
+    let nextTr = this.state.zoomArea.visibleArea2Transform(visibleRect, "scene");
 
     if (allow_zoom === "in" && nextTr.zoom < prevTr.zoom) nextTr.zoom = prevTr.zoom;
     else if (allow_zoom === "out" && nextTr.zoom > prevTr.zoom) nextTr.zoom = prevTr.zoom;
     else if (allow_zoom === "none") nextTr.zoom = prevTr.zoom;
 
-    if (anim) this._animateZoomPan(prevTr, nextTr, anim);
+    if (opt?.constrain ?? true) nextTr = this.state.zoomArea.constraintTransform(nextTr);
+
+    if (_hasAnim(opt)) this._animateZoomPan(prevTr, nextTr, opt);
     else this._setTransform(nextTr);
   }
 }

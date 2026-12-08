@@ -11,7 +11,7 @@ import {
   ViewerWidgetComponent,
 } from "./framework-glue/base";
 import { useZoomTransform } from "./utils/zoom-area-controller";
-import { useSceneMouseEventListener, ModifierKey, useCursorStore } from "./utils/zoom-area-events";
+import { useScenePointerEventListener, ModifierKey, useCursorStore } from "./utils/zoom-area-events";
 import { asPoint, asRect, asRectOrNull, Point, PointLike, Rect, RectLike } from "./utils/geometry";
 import { fieldRectOrNull } from "./framework-glue/basic-fields";
 import { LayerSchemas, LayersRenderer } from "./layers-2d/layers-renderer";
@@ -72,7 +72,7 @@ export const View2D: ViewerWidgetComponent<typeof View2DSchema> = ({ store }) =>
     (pos: Point | null) => useCursorStore.getState(activeCursorGroup).setCursorPos(pos),
     [activeCursorGroup],
   );
-  useSceneMouseEventListener(
+  useScenePointerEventListener(
     zoomController,
     { onClick: (ev) => click(ev.cursor.y, ev.cursor.x, ev.modifiers) },
     setCursorPos,

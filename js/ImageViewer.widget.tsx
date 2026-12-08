@@ -12,7 +12,7 @@ import {
   field,
 } from "./framework-glue/base";
 import { useZoomTransform } from "./utils/zoom-area-controller";
-import { ModifierKey, useCursorStore, useSceneMouseEventListener } from "./utils/zoom-area-events";
+import { ModifierKey, useCursorStore, useScenePointerEventListener } from "./utils/zoom-area-events";
 import { asPoint, asRect, Point, PointLike, Rect, RectLike } from "./utils/geometry";
 import { ImageStr, parseImageString } from "./utils/image";
 
@@ -62,7 +62,7 @@ export const ImageViewer: ViewerWidgetComponent<typeof ImageViewerSchema> = ({ s
   const activeCursorGroup = cursor_group ?? fallbackId;
 
   const [zoomState, zoomController, ref] = useZoomTransform(domain, 50, undefined, transform_group);
-  useSceneMouseEventListener(
+  useScenePointerEventListener(
     zoomController,
     { onClick: (ev) => click(ev.cursor.y, ev.cursor.x, ev.modifiers) },
     React.useCallback((pos) => useCursorStore.getState(activeCursorGroup).setCursorPos(pos), [activeCursorGroup]),

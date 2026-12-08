@@ -152,8 +152,9 @@ export class Point implements PointLike {
     return this.x === 0 && this.y === 0;
   }
 
-  equals(p: Point): boolean {
-    return this.x === p.x && this.y === p.y;
+  equals(p: Point, tol: number = 0): boolean {
+    if (tol === 0) return this.x === p.x && this.y === p.y;
+    return Math.abs(this.x - p.x) < tol && Math.abs(this.y - p.y) < tol;
   }
 }
 
@@ -525,8 +526,4 @@ export interface Transform {
   center: Point;
   coord?: "scene" | "relative";
   zoom: number;
-}
-
-export function isSameTransform(t1: Transform, t2: Transform): boolean {
-  return t1.center.equals(t2.center) && t1.zoom === t2.zoom;
 }
