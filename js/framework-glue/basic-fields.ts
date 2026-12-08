@@ -1,4 +1,4 @@
-import { DiscreteColorScale } from "../utils/color";
+import { Color, DiscreteColorScale, DiscreteColorScaleLayerJSON, HexColor } from "../utils/color";
 import {
   asRect,
   asTransformMatrix,
@@ -8,7 +8,7 @@ import {
   TransformMatrix,
   TransformMatrixLike,
 } from "../utils/geometry";
-import { field, FieldDef, jsonDeserializer } from "./neoscopeStore";
+import { field, FieldDef, jsonDeserializer, subModel } from "./neoscopeStore";
 
 export function fieldRect(
   defaultValue: Rect | (() => Rect) = () => new Rect(new Point(0, 0), new Point(0, 0)),
@@ -48,9 +48,26 @@ export function fieldTransformOrRect(
   });
 }
 
-export function fieldDiscreteColorScale(defaultValue?: DiscreteColorScale | (() => DiscreteColorScale)) {
-  return field<DiscreteColorScale>(defaultValue || (() => new DiscreteColorScale()), {
-    serialize: (scale) => scale.toJSON(),
-    deserialize: jsonDeserializer((json) => DiscreteColorScale.fromJSON(json)),
+export interface NamedColorMap<K extends string | number = string | number> {
+  name: string;
+  mapping: Map<K, Color>;
+}
+
+export function fieldDiscreteColorScale(defaultPalette: HexColor[] = []) {
+  return subModel({
+    palette: field<Color[]>(() => defaultPalette.map((c) => Color.from(c)), {
+      serialize: (colors) => colors.map((c) => c.toHex()),
+      deserialize: jsonDeserializer((raw: HexColor[]) => raw.map((c) => Color.from(c))),
+    }),
+    mappings: field<NamedColorMap[]>([], {
+      serialize: (layers) =>
+        layers.map(({ name, mapping }) => [name, Array.from(mapping.entries(), ([k, c]) => [k, c.toHex()])]),
+      deserialize: jsonDeserializer((raw: DiscreteColorScaleLayerJSON[]) =>
+        raw.map(([name, entries]) => ({
+          name,
+          mapping: new Map(entries.map(([k, hex]) => [k, Color.from(hex)])),
+        })),
+      ),
+    }),
   });
 }

@@ -3,7 +3,6 @@ import * as d3 from "d3";
 export type HexColor = `#${string}`;
 export type RGBATuple = readonly [number, number, number, number];
 export type ColorLike = Color | HexColor | string | readonly [number, number, number, number?];
-export type DiscreteColorScaleJSON<K extends string | number = string | number> = [HexColor[], [K, HexColor][]];
 
 /**
  * Immutable 8-bit RGBA color storing channels as [r, g, b, a] in.
@@ -151,63 +150,96 @@ export class Color {
   }
 }
 
+export type DiscreteColorScaleLayerJSON<K extends string | number = string | number> = [string, [K, HexColor][]];
+export type DiscreteColorScaleJSON<K extends string | number = string | number> = [
+  HexColor[],
+  DiscreteColorScaleLayerJSON<K>[],
+];
+
 export class DiscreteColorScale<K extends string | number = string | number> {
   private palette: Color[];
-  private mapping: Map<K, Color>;
+  private colorMaps: Array<{ name: string; map: Map<K, Color> }>;
   private ordinalScale: d3.ScaleOrdinal<K, Color, never>;
 
-  constructor(palette: Iterable<ColorLike> = [], mapping: Iterable<[K, ColorLike]> = []) {
+  constructor(
+    palette: Iterable<ColorLike> = [],
+    mappings: Iterable<{ name: string; mapping: Map<K, Color> } | [string, Iterable<[K, ColorLike]>]> = [],
+  ) {
     this.palette = Array.from(palette, (c) => Color.from(c));
-    this.mapping = new Map<K, Color>(Array.from(mapping, ([k, c]) => [k, Color.from(c)]));
+    this.colorMaps = Array.from(mappings, (entry) =>
+      Array.isArray(entry)
+        ? { name: entry[0], map: new Map<K, Color>(Array.from(entry[1], ([k, c]) => [k, Color.from(c)])) }
+        : { name: entry.name, map: entry.mapping },
+    );
 
-    // d3.scaleOrdinal stores and returns Color instances directly
     this.ordinalScale = d3.scaleOrdinal<K, Color, never>().range(this.palette);
   }
 
-  /**
-   * Deserialize from the JSON payload produced by Pydantic: [palette, entries].
-   */
   static fromJSON<K extends string | number = string | number>(
     data: DiscreteColorScaleJSON<K> | string,
   ): DiscreteColorScale<K> {
     const parsed: DiscreteColorScaleJSON<K> = typeof data === "string" ? JSON.parse(data) : data;
 
     if (!Array.isArray(parsed) || parsed.length !== 2) {
-      throw new Error("Invalid DiscreteColorScale JSON format: expected [palette, entries].");
+      throw new Error("Invalid DiscreteColorScale JSON format: expected [palette, layers].");
     }
 
-    const [palette, entries] = parsed;
-    return new DiscreteColorScale<K>(palette, entries);
+    const [palette, layers] = parsed;
+    return new DiscreteColorScale<K>(palette, layers);
   }
 
-  /**
-   * Serialize to the JSON tuple format expected by Pydantic: [palette, entries].
-   */
   toJSON(): DiscreteColorScaleJSON<K> {
-    return [this.palette.map((c) => c.toHex()), Array.from(this.mapping.entries(), ([k, c]) => [k, c.toHex()])];
+    return [
+      this.palette.map((c) => c.toHex()),
+      this.colorMaps.map(({ name, map }) => [name, Array.from(map.entries(), ([k, c]) => [k, c.toHex()])]),
+    ];
   }
 
-  /**
-   * Return the Color mapped to key, or assign and cache the next Color from the palette via d3.scaleOrdinal.
-   */
+  push(name: string, entries: Iterable<[K, ColorLike]>): this {
+    this.colorMaps = this.colorMaps.filter((layer) => layer.name !== name);
+    this.colorMaps.push({
+      name,
+      map: new Map<K, Color>(Array.from(entries, ([k, c]) => [k, Color.from(c)])),
+    });
+    return this;
+  }
+
+  pop(name?: string): Map<K, Color> | undefined {
+    if (name === undefined) {
+      return this.colorMaps.pop()?.map;
+    }
+    for (let i = this.colorMaps.length - 1; i >= 0; i--) {
+      if (this.colorMaps[i].name === name) {
+        const [removed] = this.colorMaps.splice(i, 1);
+        return removed.map;
+      }
+    }
+    return undefined;
+  }
+
   get(key: K): Color {
-    const explicit = this.mapping.get(key);
-    if (explicit !== undefined) {
-      return explicit;
+    for (let i = this.colorMaps.length - 1; i >= 0; i--) {
+      const explicit = this.colorMaps[i].map.get(key);
+      if (explicit !== undefined) {
+        return explicit;
+      }
     }
 
     if (this.palette.length === 0) {
-      throw new Error(`Key "${String(key)}" not found in mapping and fallback palette is empty.`);
+      throw new Error(`Key "${String(key)}" not found in any colormap layer and fallback palette is empty.`);
     }
 
     return this.ordinalScale(key);
   }
 
-  /**
-   * Set or update an explicit mapping entry.
-   */
   set(key: K, color: ColorLike): this {
-    this.mapping.set(key, Color.from(color));
+    const c = Color.from(color);
+    const top = this.colorMaps[this.colorMaps.length - 1];
+    if (top && top.name === "default") {
+      top.map.set(key, c);
+    } else {
+      this.colorMaps.push({ name: "default", map: new Map([[key, c]]) });
+    }
     return this;
   }
 

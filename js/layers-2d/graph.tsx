@@ -35,8 +35,8 @@ export const GraphNodesSchema = {
   pos: field<PointTuple[]>([]),
   label: field<string[] | "index" | null>(null),
   symbol: field<SymbolName | SymbolName[]>("circle"),
-  color: fieldDiscreteColorScale(() => new DiscreteColorScale(["white"])),
-  stroke_color: fieldDiscreteColorScale(() => new DiscreteColorScale(["white"])),
+  color: fieldDiscreteColorScale(["#ffffff"]),
+  stroke_color: fieldDiscreteColorScale(["#ffffff"]),
   size: field<number | number[]>(10.0),
   line_width: field<number>(2.0),
   highlighted: field<number[] | null>(null),
@@ -49,7 +49,7 @@ export const GraphEdgesSchema = {
   bspline: fieldBSpline(),
   label: field<string[] | "index" | null>(null),
   mode: field<"line" | "bspline" | "curve" | "auto">("auto"),
-  color: fieldDiscreteColorScale(() => new DiscreteColorScale(["white"])),
+  color: fieldDiscreteColorScale(["#ffffff"]),
   line_width: field<number | number[]>(3.0),
   mid_arrow: field<ArrowDirection | ArrowDirection[]>(0),
   highlighted: field<number[] | null>(null),
@@ -107,16 +107,25 @@ export const GraphLayer = memoLayer<typeof GraphSchema>(
     }, []);
 
     // 2. Compute node attributes
+    const nodeFillScale = React.useMemo(
+      () => new DiscreteColorScale(nodes.color.palette, nodes.color.mappings),
+      [nodes.color.palette, nodes.color.mappings],
+    );
+    const nodeStrokeScale = React.useMemo(
+      () => new DiscreteColorScale(nodes.stroke_color.palette, nodes.stroke_color.mappings),
+      [nodes.stroke_color.palette, nodes.stroke_color.mappings],
+    );
+
     const nodeData = React.useMemo<ComputedNode[]>(() => {
       return nodes.pos.map((pos, i) => ({
         pos: new Point(pos[0], pos[1]),
         symbol: Array.isArray(nodes.symbol) ? (nodes.symbol[i] ?? "circle") : nodes.symbol,
         size: Array.isArray(nodes.size) ? (nodes.size[i] ?? 10.0) : nodes.size,
         lineWidth: nodes.line_width,
-        fillColor: nodes.color.get(i),
-        strokeColor: nodes.stroke_color.get(i),
+        fillColor: nodeFillScale.get(i),
+        strokeColor: nodeStrokeScale.get(i),
       }));
-    }, [nodes.pos, nodes.symbol, nodes.color, nodes.stroke_color, nodes.size, nodes.line_width]);
+    }, [nodes.pos, nodes.symbol, nodeFillScale, nodeStrokeScale, nodes.size, nodes.line_width]);
 
     // 3. Render nodes
     const nodePaths = React.useMemo(() => {
@@ -176,6 +185,11 @@ export const GraphLayer = memoLayer<typeof GraphSchema>(
     if (edgesMode === "auto") edgesMode = (edges.bspline && "bspline") ?? (edges.curve && "curve") ?? "line";
     const edgesSourceDep = { bspline: edges.bspline, curve: edges.curve, line: nodes.pos }[edgesMode];
 
+    const edgeColorScale = React.useMemo(
+      () => new DiscreteColorScale(edges.color.palette, edges.color.mappings),
+      [edges.color.palette, edges.color.mappings],
+    );
+
     const edgeData = React.useMemo<(ComputedEdge | null)[]>(() => {
       return edges.adj_list.map((pair, i) => {
         let curve: BSpline | null = null;
@@ -194,9 +208,9 @@ export const GraphLayer = memoLayer<typeof GraphSchema>(
         const lineWidth = Array.isArray(edges.line_width) ? (edges.line_width[i] ?? 3.0) : edges.line_width;
         const dir: ArrowDirection = Array.isArray(edges.mid_arrow) ? (edges.mid_arrow[i] ?? 0) : edges.mid_arrow;
 
-        return { curve, color: edges.color.get(i), lineWidth, dir };
+        return { curve, color: edgeColorScale.get(i), lineWidth, dir };
       });
-    }, [edgesMode, edgesSourceDep, edges.color, edges.line_width, edges.mid_arrow, nodes.pos]);
+    }, [edgesMode, edgesSourceDep, edgeColorScale, edges.line_width, edges.mid_arrow, nodes.pos]);
 
     // 6. Render edges
     const edgePaths = React.useMemo(() => {

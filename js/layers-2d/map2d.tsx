@@ -4,6 +4,7 @@ import { ImageStr, LabelMap, parseImageString } from "../utils/image";
 import { BaseLayer2DSchema, memoLayer } from "./base-layer";
 import { fieldDiscreteColorScale } from "../framework-glue/basic-fields";
 import { Point, Rect } from "../utils/geometry";
+import { DiscreteColorScale } from "../utils/color";
 
 function imageField() {
   return cachedField<ImageStr>(() => ({ width: 0, height: 0, data: "" }), {
@@ -60,7 +61,11 @@ export const LabelMapSchema = {
 export const LabelMapLayer = memoLayer<typeof LabelMapSchema>(
   ({ model, pixelSize }) => {
     const [map] = useCache(model.map);
-    const data = map.useColorScale(model.colors);
+    const colorScale = React.useMemo(
+      () => new DiscreteColorScale(model.colors.palette, model.colors.mappings),
+      [model.colors.palette, model.colors.mappings],
+    );
+    const data = map.useColorScale(colorScale);
 
     if (!data) return null;
     return (

@@ -18989,46 +18989,68 @@ class Color {
   }
 }
 class DiscreteColorScale {
-  constructor(palette = [], mapping = []) {
+  constructor(palette = [], mappings = []) {
     this.palette = Array.from(palette, (c2) => Color.from(c2));
-    this.mapping = new Map(Array.from(mapping, ([k2, c2]) => [k2, Color.from(c2)]));
+    this.colorMaps = Array.from(
+      mappings,
+      (entry) => Array.isArray(entry) ? { name: entry[0], map: new Map(Array.from(entry[1], ([k2, c2]) => [k2, Color.from(c2)])) } : { name: entry.name, map: entry.mapping }
+    );
     this.ordinalScale = ordinal().range(this.palette);
   }
-  /**
-   * Deserialize from the JSON payload produced by Pydantic: [palette, entries].
-   */
   static fromJSON(data) {
     const parsed = typeof data === "string" ? JSON.parse(data) : data;
     if (!Array.isArray(parsed) || parsed.length !== 2) {
-      throw new Error("Invalid DiscreteColorScale JSON format: expected [palette, entries].");
+      throw new Error("Invalid DiscreteColorScale JSON format: expected [palette, layers].");
     }
-    const [palette, entries] = parsed;
-    return new DiscreteColorScale(palette, entries);
+    const [palette, layers] = parsed;
+    return new DiscreteColorScale(palette, layers);
   }
-  /**
-   * Serialize to the JSON tuple format expected by Pydantic: [palette, entries].
-   */
   toJSON() {
-    return [this.palette.map((c2) => c2.toHex()), Array.from(this.mapping.entries(), ([k2, c2]) => [k2, c2.toHex()])];
+    return [
+      this.palette.map((c2) => c2.toHex()),
+      this.colorMaps.map(({ name, map }) => [name, Array.from(map.entries(), ([k2, c2]) => [k2, c2.toHex()])])
+    ];
   }
-  /**
-   * Return the Color mapped to key, or assign and cache the next Color from the palette via d3.scaleOrdinal.
-   */
+  push(name, entries) {
+    this.colorMaps = this.colorMaps.filter((layer) => layer.name !== name);
+    this.colorMaps.push({
+      name,
+      map: new Map(Array.from(entries, ([k2, c2]) => [k2, Color.from(c2)]))
+    });
+    return this;
+  }
+  pop(name) {
+    if (name === void 0) {
+      return this.colorMaps.pop()?.map;
+    }
+    for (let i = this.colorMaps.length - 1; i >= 0; i--) {
+      if (this.colorMaps[i].name === name) {
+        const [removed] = this.colorMaps.splice(i, 1);
+        return removed.map;
+      }
+    }
+    return void 0;
+  }
   get(key) {
-    const explicit = this.mapping.get(key);
-    if (explicit !== void 0) {
-      return explicit;
+    for (let i = this.colorMaps.length - 1; i >= 0; i--) {
+      const explicit = this.colorMaps[i].map.get(key);
+      if (explicit !== void 0) {
+        return explicit;
+      }
     }
     if (this.palette.length === 0) {
-      throw new Error(`Key "${String(key)}" not found in mapping and fallback palette is empty.`);
+      throw new Error(`Key "${String(key)}" not found in any colormap layer and fallback palette is empty.`);
     }
     return this.ordinalScale(key);
   }
-  /**
-   * Set or update an explicit mapping entry.
-   */
   set(key, color2) {
-    this.mapping.set(key, Color.from(color2));
+    const c2 = Color.from(color2);
+    const top = this.colorMaps[this.colorMaps.length - 1];
+    if (top && top.name === "default") {
+      top.map.set(key, c2);
+    } else {
+      this.colorMaps.push({ name: "default", map: /* @__PURE__ */ new Map([[key, c2]]) });
+    }
     return this;
   }
   toLUT32(length) {
@@ -19068,10 +19090,21 @@ function fieldTransformOrRect(defaultValue = TransformMatrix.identity) {
     })
   });
 }
-function fieldDiscreteColorScale(defaultValue) {
-  return field(defaultValue || (() => new DiscreteColorScale()), {
-    serialize: (scale) => scale.toJSON(),
-    deserialize: jsonDeserializer((json) => DiscreteColorScale.fromJSON(json))
+function fieldDiscreteColorScale(defaultPalette = []) {
+  return subModel({
+    palette: field(() => defaultPalette.map((c2) => Color.from(c2)), {
+      serialize: (colors) => colors.map((c2) => c2.toHex()),
+      deserialize: jsonDeserializer((raw) => raw.map((c2) => Color.from(c2)))
+    }),
+    mappings: field([], {
+      serialize: (layers) => layers.map(({ name, mapping }) => [name, Array.from(mapping.entries(), ([k2, c2]) => [k2, c2.toHex()])]),
+      deserialize: jsonDeserializer(
+        (raw) => raw.map(([name, entries]) => ({
+          name,
+          mapping: new Map(entries.map(([k2, hex2]) => [k2, Color.from(hex2)]))
+        }))
+      )
+    })
   });
 }
 function useAsyncValue(factory, deps, initialValue) {
@@ -19243,7 +19276,11 @@ const LabelMapSchema = {
 const LabelMapLayer = memoLayer(
   ({ model: model2, pixelSize }) => {
     const [map] = useCache(model2.map);
-    const data = map.useColorScale(model2.colors);
+    const colorScale = reactExports.useMemo(
+      () => new DiscreteColorScale(model2.colors.palette, model2.colors.mappings),
+      [model2.colors.palette, model2.colors.mappings]
+    );
+    const data = map.useColorScale(colorScale);
     if (!data) return null;
     return /* @__PURE__ */ jsxRuntimeExports.jsx(
       "image",
@@ -19594,8 +19631,8 @@ const GraphNodesSchema = {
   pos: field([]),
   label: field(null),
   symbol: field("circle"),
-  color: fieldDiscreteColorScale(() => new DiscreteColorScale(["white"])),
-  stroke_color: fieldDiscreteColorScale(() => new DiscreteColorScale(["white"])),
+  color: fieldDiscreteColorScale(["#ffffff"]),
+  stroke_color: fieldDiscreteColorScale(["#ffffff"]),
   size: field(10),
   line_width: field(2),
   highlighted: field(null),
@@ -19607,7 +19644,7 @@ const GraphEdgesSchema = {
   bspline: fieldBSpline(),
   label: field(null),
   mode: field("auto"),
-  color: fieldDiscreteColorScale(() => new DiscreteColorScale(["white"])),
+  color: fieldDiscreteColorScale(["#ffffff"]),
   line_width: field(3),
   mid_arrow: field(0),
   highlighted: field(null),
@@ -19636,16 +19673,24 @@ const GraphLayer = memoLayer(
         cache.set(name, generator.type(symType)() ?? "");
       return cache;
     }, []);
+    const nodeFillScale = reactExports.useMemo(
+      () => new DiscreteColorScale(nodes.color.palette, nodes.color.mappings),
+      [nodes.color.palette, nodes.color.mappings]
+    );
+    const nodeStrokeScale = reactExports.useMemo(
+      () => new DiscreteColorScale(nodes.stroke_color.palette, nodes.stroke_color.mappings),
+      [nodes.stroke_color.palette, nodes.stroke_color.mappings]
+    );
     const nodeData = reactExports.useMemo(() => {
       return nodes.pos.map((pos, i) => ({
         pos: new Point(pos[0], pos[1]),
         symbol: Array.isArray(nodes.symbol) ? nodes.symbol[i] ?? "circle" : nodes.symbol,
         size: Array.isArray(nodes.size) ? nodes.size[i] ?? 10 : nodes.size,
         lineWidth: nodes.line_width,
-        fillColor: nodes.color.get(i),
-        strokeColor: nodes.stroke_color.get(i)
+        fillColor: nodeFillScale.get(i),
+        strokeColor: nodeStrokeScale.get(i)
       }));
-    }, [nodes.pos, nodes.symbol, nodes.color, nodes.stroke_color, nodes.size, nodes.line_width]);
+    }, [nodes.pos, nodes.symbol, nodeFillScale, nodeStrokeScale, nodes.size, nodes.line_width]);
     const nodePaths = reactExports.useMemo(() => {
       if (only_highlight) return [];
       return nodeData.map((n, i) => /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -19696,6 +19741,10 @@ const GraphLayer = memoLayer(
     let edgesMode = edges.mode;
     if (edgesMode === "auto") edgesMode = (edges.bspline && "bspline") ?? (edges.curve && "curve") ?? "line";
     const edgesSourceDep = { bspline: edges.bspline, curve: edges.curve, line: nodes.pos }[edgesMode];
+    const edgeColorScale = reactExports.useMemo(
+      () => new DiscreteColorScale(edges.color.palette, edges.color.mappings),
+      [edges.color.palette, edges.color.mappings]
+    );
     const edgeData = reactExports.useMemo(() => {
       return edges.adj_list.map((pair, i) => {
         let curve = null;
@@ -19712,9 +19761,9 @@ const GraphLayer = memoLayer(
         if (!curve || curve.length === 0) return null;
         const lineWidth = Array.isArray(edges.line_width) ? edges.line_width[i] ?? 3 : edges.line_width;
         const dir = Array.isArray(edges.mid_arrow) ? edges.mid_arrow[i] ?? 0 : edges.mid_arrow;
-        return { curve, color: edges.color.get(i), lineWidth, dir };
+        return { curve, color: edgeColorScale.get(i), lineWidth, dir };
       });
-    }, [edgesMode, edgesSourceDep, edges.color, edges.line_width, edges.mid_arrow, nodes.pos]);
+    }, [edgesMode, edgesSourceDep, edgeColorScale, edges.line_width, edges.mid_arrow, nodes.pos]);
     const edgePaths = reactExports.useMemo(() => {
       if (only_highlight) return [];
       return edgeData.flatMap((e, i) => {

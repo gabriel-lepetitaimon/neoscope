@@ -1,49 +1,142 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any, Self
+from typing import Any, Self, overload
+
+from pydantic import Field, PrivateAttr, model_serializer, model_validator
 
 from glakit.color import RGBA, ColorLike, colormap
-from pydantic import GetCoreSchemaHandler
-from pydantic_core import CoreSchema
+from neoscope.base import BaseModel
+
+type ColorMapEntry = tuple[str, dict[Any, RGBA]]
+type ColorMapInput = Mapping[Any, ColorLike]
 
 
-class DiscreteColorScale:
-    """Discrete color scale with explicit item mapping and sequential palette fallback."""
+def _normalize_mapping(mapping: Mapping[Any, ColorLike]) -> dict[Any, RGBA]:
+    if not isinstance(mapping, Mapping):
+        raise TypeError(f"Mapping must be a dictionary, got: {type(mapping).__name__}")
+    return {k: RGBA.as_color(v, copy=True) for k, v in mapping.items()}
 
-    mapping: dict[Any, RGBA]
-    """ Explicit mapping of items to colors. """
 
-    palette: list[RGBA]
+def _normalize_mappings_stack(
+    mappings: Mapping[Any, ColorLike]
+    | Sequence[tuple[str, Mapping[Any, ColorLike] | Sequence[tuple[Any, ColorLike]]]]
+    | None,
+) -> list[ColorMapEntry]:
+    if mappings is None:
+        return []
+    if isinstance(mappings, Mapping):
+        return [("default", _normalize_mapping(mappings))] if mappings else []
+    if isinstance(mappings, Sequence) and not isinstance(mappings, (str, bytes)):
+        stack: list[ColorMapEntry] = []
+        for entry in mappings:
+            if not (isinstance(entry, (tuple, list)) and len(entry) == 2 and isinstance(entry[0], str)):
+                raise TypeError(f"Expected (name, mapping) pair, got: {entry!r}")
+            name, raw_map = entry
+            if isinstance(raw_map, Mapping):
+                normalized = _normalize_mapping(raw_map)
+            elif isinstance(raw_map, Sequence) and not isinstance(raw_map, (str, bytes)):
+                normalized = _normalize_mapping(dict(raw_map))
+            else:
+                raise TypeError(f"Invalid mapping for layer {name!r}: {raw_map!r}")
+            stack.append((name, normalized))
+        return stack
+    raise TypeError(f"Invalid mappings format: {mappings!r}")
+
+
+def _normalize_palette(palette: Sequence[ColorLike] | ColorLike | None) -> list[RGBA]:
+    if palette is None:
+        return []
+    single_color = DiscreteColorScale.as_single_color(palette)
+    if single_color is not None:
+        return [single_color]
+    if isinstance(palette, Sequence) and not isinstance(palette, (str, bytes)):
+        return [RGBA.as_color(c, copy=True) for c in palette]  # type: ignore
+    raise TypeError(f"Invalid palette format: {palette!r}")
+
+
+class DiscreteColorScale(BaseModel):
+    """Discrete color scale with a named stack of explicit mappings and sequential palette fallback."""
+
+    palette: list[RGBA] = Field(default_factory=list)
     """ Sequential palette of colors to assign to unmapped items. """
 
+    mappings: list[ColorMapEntry] = Field(default_factory=list)
+    """ Ordered stack of (name, mapping) layers; later layers override earlier ones. """
+
+    _assigned: dict[Any, RGBA] = PrivateAttr(default_factory=dict)
+
+    @overload
     def __init__(
         self,
         palette: Sequence[ColorLike] | ColorLike | None = None,
-        mapping: Mapping[Any, ColorLike] | None = None,
+        mapping: ColorMapInput | Sequence[tuple[str, ColorMapInput]] | None = None,
+    ) -> None: ...
+    @overload
+    def __init__(self, **data: Any) -> None: ...
+    def __init__(
+        self,
+        palette: Sequence[ColorLike] | ColorLike | None = None,
+        mapping: ColorMapInput | Sequence[tuple[str, ColorMapInput]] | None = None,
+        **data: Any,
     ) -> None:
-        self.palette: list[RGBA] = []
-        self.mapping: dict[Any, RGBA] = {}
-        self._assigned: dict[Any, RGBA] = {}
-
         if palette is not None:
-            single_color = self.as_single_color(palette)
-            if single_color is not None:
-                self.palette = [single_color]
-            elif isinstance(palette, Sequence) and not isinstance(palette, (str, bytes)):
-                self.palette = [RGBA.as_color(c, copy=True) for c in palette]  # type: ignore
-            else:
-                raise TypeError(f"Invalid palette format: {palette!r}")
-
+            data.setdefault("palette", _normalize_palette(palette))
         if mapping is not None:
-            if not isinstance(mapping, Mapping):
-                raise TypeError(f"Mapping must be a dictionary, got: {type(mapping).__name__}")
-            self.mapping = {k: RGBA.as_color(v, copy=True) for k, v in mapping.items()}
+            data.setdefault("mappings", _normalize_mappings_stack(mapping))
+        super().__init__(**data)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _validate_input(cls, value: Any) -> Any:
+        if isinstance(value, cls):
+            return value
+        if isinstance(value, dict):
+            out = dict(value)
+            if "palette" in out:
+                out["palette"] = _normalize_palette(out["palette"])
+            if "mappings" in out:
+                out["mappings"] = _normalize_mappings_stack(out["mappings"])
+            elif "mapping" in out:
+                out["mappings"] = _normalize_mappings_stack(out.pop("mapping"))
+            return out
+        parsed = cls.parse(value)
+        return {"palette": parsed.palette, "mappings": parsed.mappings}
+
+    @model_serializer(mode="plain")
+    def _serialize(self) -> tuple[list[RGBA], list[tuple[str, list[tuple[Any, RGBA]]]]]:
+        return (
+            self.palette,
+            [(name, list(layer_map.items())) for name, layer_map in self.mappings],
+        )
+
+    def push(self, name: str, colormap: ColorMapInput) -> Self:
+        """Push a named colormap onto the top of the stack (replacing any existing layer with the same name)."""
+        normalized = _normalize_mapping(colormap)
+        self.mappings = [*(entry for entry in self.mappings if entry[0] != name), (name, normalized)]
+        for k in normalized:
+            self._assigned.pop(k, None)
+        return self
+
+    def pop(self, name: str | None = None) -> dict[Any, RGBA]:
+        """Remove and return a named colormap layer (or the top layer if `name` is None)."""
+        if not self.mappings:
+            raise KeyError("Cannot pop from an empty colormap stack.")
+        if name is None:
+            new_stack = list(self.mappings)
+            _, removed = new_stack.pop()
+            self.mappings = new_stack
+            return removed
+        for idx in range(len(self.mappings) - 1, -1, -1):
+            if self.mappings[idx][0] == name:
+                new_stack = list(self.mappings)
+                _, removed = new_stack.pop(idx)
+                self.mappings = new_stack
+                return removed
+        raise KeyError(f"No colormap layer named {name!r} in DiscreteColorScale.")
 
     @staticmethod
     def as_single_color(value: Any) -> RGBA | None:
-        """Attempt to parse value as a single RGBA color. Return None if it is a list or non-color collection."""
-        # A list is always treated as a palette, never as a single color
         if isinstance(value, list):
             return None
         try:
@@ -63,50 +156,50 @@ class DiscreteColorScale:
 
         # 2. Single color -> e.g., "red", (255, 0, 0), RGB(...)
         if cls.as_single_color(value) is not None:
-            return cls(palette=[value], mapping={})
+            return cls(palette=[value], mapping=[])
 
-        # 3. Tuple/list of 2 elements (palette, mapping)
-        # Supports both dict ({1: "black"}) and JSON-decoded entries ([[1, "black"]])
+        # 3. Tuple/list of 2 elements (palette, mappings_or_mapping)
         if isinstance(value, (tuple, list)) and len(value) == 2:
             palette_part, mapping_part = value
             if isinstance(mapping_part, Mapping):
                 return cls(palette=palette_part, mapping=mapping_part)
-            if (
-                isinstance(mapping_part, Sequence)
-                and not isinstance(mapping_part, (str, bytes))
-                and all(isinstance(item, (tuple, list)) and len(item) == 2 for item in mapping_part)
-            ):
-                return cls(palette=palette_part, mapping=dict(mapping_part))
+            if isinstance(mapping_part, Sequence) and not isinstance(mapping_part, (str, bytes)):
+                if all(
+                    isinstance(item, (tuple, list)) and len(item) == 2 and isinstance(item[0], str)
+                    for item in mapping_part
+                ):
+                    return cls(palette=palette_part, mapping=mapping_part)
+                if all(isinstance(item, (tuple, list)) and len(item) == 2 for item in mapping_part):
+                    return cls(palette=palette_part, mapping=dict(mapping_part))
 
         # 4. Sequence of colors -> e.g., ["red", "blue"]
         if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
-            return cls(palette=value, mapping={})
+            return cls(palette=value, mapping=[])
 
         raise ValueError(f"Cannot convert {value!r} to {cls.__name__}")
 
     @classmethod
     def from_colormap(cls, cmap: Any) -> Self:
-        """Create a DiscreteColorScale from a colormap object (e.g., matplotlib colormap)."""
         try:
-            return cls(palette=colormap(cmap), mapping={})
+            return cls(palette=colormap(cmap), mapping=[])
         except Exception as e:
             raise ValueError(f"Cannot convert {cmap!r} to {cls.__name__}") from e
 
     @classmethod
     def default(cls) -> Self:
-        """Return a default DiscreteColorScale with a predefined palette."""
-        return cls(palette=colormap(), mapping={})
+        return cls(palette=colormap(), mapping=[])
 
     def __getitem__(self, key: Any) -> RGBA:
-        """Return the mapped color, or assign and cache the next color from the palette."""
-        if key in self.mapping:
-            return self.mapping[key]
+        """Return the color from the highest-priority layer containing `key`, or assign from palette."""
+        for _, layer_map in reversed(self.mappings):
+            if key in layer_map:
+                return layer_map[key]
 
         if key in self._assigned:
             return self._assigned[key]
 
         if not self.palette:
-            raise KeyError(f"Key {key!r} not found in mapping and fallback palette is empty.")
+            raise KeyError(f"Key {key!r} not found in any colormap layer and fallback palette is empty.")
 
         next_idx = len(self._assigned) % len(self.palette)
         color = self.palette[next_idx]
@@ -114,50 +207,15 @@ class DiscreteColorScale:
         return color
 
     def __setitem__(self, key: Any, value: ColorLike) -> None:
-        """Set or update an explicit mapping entry and remove it from auto-assigned cache if present."""
-        self.mapping[key] = RGBA.as_color(value, copy=True)
+        """Set or update an entry in the top 'default' layer (pushing it if not at the top)."""
+        color = RGBA.as_color(value, copy=True)
+        new_stack = list(self.mappings)
+        if new_stack and new_stack[-1][0] == "default":
+            new_stack[-1] = ("default", {**new_stack[-1][1], key: color})
+        else:
+            new_stack.append(("default", {key: color}))
+        self.mappings = new_stack
         self._assigned.pop(key, None)
 
     def reset_assigned(self) -> None:
-        """Clear the cache of auto-assigned palette colors."""
         self._assigned.clear()
-
-    def __repr__(self) -> str:
-        return f"{type(self).__name__}(palette={self.palette!r}, mapping={self.mapping!r})"
-
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, DiscreteColorScale):
-            return False
-        return self.palette == other.palette and self.mapping == other.mapping
-
-    ###############################
-    ##   Pydantic integration    ##
-    @classmethod
-    def __get_pydantic_core_schema__(cls, source_type: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
-        from pydantic_core import core_schema
-
-        rgba_schema = handler.generate_schema(RGBA)
-        entry_schema = core_schema.tuple_schema([core_schema.any_schema(), rgba_schema])
-        export_schema = core_schema.tuple_schema(
-            [
-                core_schema.list_schema(rgba_schema),
-                core_schema.list_schema(entry_schema),
-            ]
-        )
-
-        def validate(value: Any) -> Self:
-            if isinstance(value, cls):
-                return value
-            try:
-                return cls.parse(value)
-            except TypeError as e:
-                raise ValueError(str(e)) from e
-
-        return core_schema.json_or_python_schema(
-            json_schema=core_schema.no_info_after_validator_function(validate, export_schema),
-            python_schema=core_schema.no_info_plain_validator_function(validate),
-            serialization=core_schema.plain_serializer_function_ser_schema(
-                lambda scale: (scale.palette, list(scale.mapping.items())),
-                return_schema=export_schema,
-            ),
-        )
