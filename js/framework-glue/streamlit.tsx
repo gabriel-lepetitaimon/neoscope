@@ -30,6 +30,8 @@ interface StreamlitInstance<Model extends Record<string, any>> {
   lastSyncedState: any;
   executedCommandIds: Set<string>;
   unsubscribe?: () => void;
+  pendingPatch: Record<string, any>;
+  sendTimeout: ReturnType<typeof setTimeout> | null;
 }
 
 const instances: WeakMap<FrontendRendererArgs["parentElement"], StreamlitInstance<any>> = new WeakMap();
@@ -93,7 +95,7 @@ async function streamResourceFromHttp(key: string): Promise<void> {
 export function createStreamlitRenderer<Model extends Record<string, any>>(
   render: (store: NeoscopeStore<Model>, transport: NeoscopeTransport) => React.ReactNode,
   createStore: NeoscopeStoreFactory<Model>,
-  debounceMs: number = 50,
+  throttleMs: number = 200,
 ) {
   const renderHook: FrontendRenderer<any, StreamlitPayload> = (args) => {
     const { data, parentElement, setStateValue, setTriggerValue } = args;
@@ -129,6 +131,8 @@ export function createStreamlitRenderer<Model extends Record<string, any>>(
         setTriggerValue,
         lastSyncedState: store.getState(),
         executedCommandIds: new Set(),
+        pendingPatch: {},
+        sendTimeout: null,
       };
       instances.set(parentElement, instance);
     } else {
@@ -139,9 +143,7 @@ export function createStreamlitRenderer<Model extends Record<string, any>>(
       }
     }
 
-    if (instance.unsubscribe) {
-      instance.unsubscribe();
-    }
+    if (instance.unsubscribe) instance.unsubscribe();
 
     const { root, store, transport } = instance;
 
@@ -150,40 +152,40 @@ export function createStreamlitRenderer<Model extends Record<string, any>>(
     if (!instance.hasFullSync) {
       instance.hasFullSync = true;
       setTriggerValue("syncFull", Date.now());
-      // root.render(render(store, transport));
-      // return () => {
-      //   const currentInstance = instances.get(parentElement);
-      //   if (currentInstance) {
-      //     currentInstance.unsubscribe?.();
-      //     currentInstance.root.unmount();
-      //     instances.delete(parentElement);
-      //   }
-      // };
     }
 
     // 3. Frontend (Zustand) -> Python (Batched flat state diff)
-    let sendTimeout: ReturnType<typeof setTimeout> | null = null;
-    let pendingPatch: Record<string, any> = {};
-
     const flushPendingPatch = () => {
-      if (Object.keys(pendingPatch).length === 0) return;
-      instance!.setStateValue("patch", pendingPatch);
-      pendingPatch = {};
+      if (instance.sendTimeout) {
+        clearTimeout(instance.sendTimeout);
+        instance.sendTimeout = null;
+      }
+      if (Object.keys(instance.pendingPatch).length === 0) return;
+      instance.setStateValue("patch", instance.pendingPatch);
+      instance.pendingPatch = {};
+    };
+
+    const scheduleNextFlush = () => {
+      instance.sendTimeout = setTimeout(() => {
+        instance.sendTimeout = null;
+        if (Object.keys(instance.pendingPatch).length > 0) {
+          flushPendingPatch();
+          scheduleNextFlush();
+        }
+      }, throttleMs);
     };
 
     instance.unsubscribe = store.subscribe((state) => {
-      const diff = computeStateDiff(store.schema, instance!.lastSyncedState, state);
-      instance!.lastSyncedState = state;
+      const diff = computeStateDiff(store.schema, instance.lastSyncedState, state);
+      instance.lastSyncedState = state;
 
       if (Object.keys(diff).length === 0) return;
 
-      Object.assign(pendingPatch, diff);
-      if (!sendTimeout) {
+      Object.assign(instance.pendingPatch, diff);
+
+      if (!instance.sendTimeout) {
         flushPendingPatch();
-        sendTimeout = setTimeout(() => {
-          flushPendingPatch();
-          sendTimeout = null;
-        }, debounceMs);
+        scheduleNextFlush();
       }
     });
 
@@ -215,8 +217,8 @@ export function createStreamlitRenderer<Model extends Record<string, any>>(
     if (Array.isArray(data?._commands) && data._commands.length > 0) {
       queueMicrotask(() => {
         for (const cmd of data._commands!) {
-          if (!cmd?.id || instance!.executedCommandIds.has(cmd.id)) continue;
-          instance!.executedCommandIds.add(cmd.id);
+          if (!cmd?.id || instance.executedCommandIds.has(cmd.id)) continue;
+          instance.executedCommandIds.add(cmd.id);
           store.dispatchCommand(cmd.type, cmd.args ?? []);
         }
       });
@@ -224,15 +226,15 @@ export function createStreamlitRenderer<Model extends Record<string, any>>(
 
     // 8. Cleanup on DOM unmount (frees Zustand store & React tree immediately)
     return () => {
-      if (sendTimeout) {
-        clearTimeout(sendTimeout);
+      // Only flush & tear down when the component actually unmounts from the DOM
+      if (!parentElement.isConnected) {
         flushPendingPatch();
-      }
-      const currentInstance = instances.get(parentElement);
-      if (currentInstance) {
-        currentInstance.unsubscribe?.();
-        currentInstance.root.unmount();
-        instances.delete(parentElement);
+        const currentInstance = instances.get(parentElement);
+        if (currentInstance) {
+          currentInstance.unsubscribe?.();
+          currentInstance.root.unmount();
+          instances.delete(parentElement);
+        }
       }
     };
   };
