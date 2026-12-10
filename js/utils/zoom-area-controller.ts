@@ -50,7 +50,7 @@ export function useZoomTransform(
 
     const applyIncoming = (t: Transform) => {
       const incoming: Transform = { ...t, center: asPoint(t.center) };
-      const constrained = controller.state.zoomArea.constraintTransform(incoming);
+      const constrained = incoming; //controller.state.zoomArea.constraintTransform(incoming);
       if (controller.state.setTransform(constrained)) redraw();
     };
 
@@ -424,15 +424,15 @@ class ZoomAreaCalculator {
 
   public constraintCenter(transform: Transform, previousCenter?: Point): Transform {
     const center = transform.center;
-    if (isNaN(transform.center.x) || isNaN(transform.center.y) || this.sceneOuterRect.isEmpty()) {
+    if (isNaN(transform.center.x) || isNaN(transform.center.y) || this.sceneOuterRect.isEmpty())
       return { ...transform, center: ORIGIN };
-    }
+
     const scale = this.zoom2scale(transform.zoom);
     const pad = this.viewSize.divide(2 * scale).clip(this.sceneOuterRect.size.divide(2));
     let centerBoundaries =
       transform.coord === "relative"
-        ? this.relativeSceneBoundaries.pad(pad.divide(this.sceneDomain.size))
-        : this.sceneOuterRect.pad(pad);
+        ? this.relativeSceneBoundaries.pad(pad.divide(this.sceneDomain.size), false)
+        : this.sceneOuterRect.pad(pad, false);
     if (previousCenter) centerBoundaries = centerBoundaries.union(previousCenter);
     return { ...transform, center: center.clip(centerBoundaries) };
   }
