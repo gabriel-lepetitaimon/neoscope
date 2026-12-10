@@ -19,7 +19,7 @@ interface NeoscopeAnyWidgetModel {
 export function createAnywidgetRenderer<Model extends Record<string, any>>(
   render: (store: NeoscopeStore<Model>, transport: NeoscopeTransport) => React.ReactNode,
   createStore: NeoscopeStoreFactory<Model>,
-  debounceMs: number = 50,
+  throttleMs: number = 50,
 ) {
   const renderHook: Render<NeoscopeAnyWidgetModel> = ({ model, el }) => {
     // 0. Hydrate global cache from saved notebook state before initializing the store
@@ -46,17 +46,6 @@ export function createAnywidgetRenderer<Model extends Record<string, any>>(
     let frontendVersion: number = 0;
     let lastSyncedState = store.getState();
     let isUpdatingSnapshot = false;
-
-    // Debounce mechanism to batch rapid frontend updates
-    let sendTimeout: ReturnType<typeof setTimeout> | null = null;
-    let pendingPatch: Record<string, any> = {};
-
-    function sendPendingPatch() {
-      if (Object.keys(pendingPatch).length === 0) return;
-      frontendVersion += 1;
-      model.send({ patch: pendingPatch, __version__: frontendVersion });
-      pendingPatch = {};
-    }
 
     function syncFromFrontendData(data: Record<string, any> | undefined) {
       if (!data || typeof data !== "object") return;
@@ -93,23 +82,18 @@ export function createAnywidgetRenderer<Model extends Record<string, any>>(
     model.on("change:_frontend_data", onFrontendDataChange);
 
     // 2. Frontend (Zustand) -> Python (Partial patch updates)
-    const unsubscribeStore = store.subscribe((state) => {
-      const diff = computeStateDiff(store.schema, lastSyncedState, state);
-      lastSyncedState = state;
+    const unwatchStore = store.watch(
+      (state) => {
+        const diff = computeStateDiff(store.schema, lastSyncedState, state);
+        lastSyncedState = state;
+        if (Object.keys(diff).length === 0) return;
 
-      if (Object.keys(diff).length === 0) return;
-
-      Object.assign(pendingPatch, diff);
-      updateLocalSnapshot(state);
-
-      if (!sendTimeout) {
-        sendPendingPatch();
-        sendTimeout = setTimeout(() => {
-          sendPendingPatch();
-          sendTimeout = null;
-        }, debounceMs);
-      }
-    });
+        frontendVersion += 1;
+        model.send({ patch: diff, __version__: frontendVersion });
+        updateLocalSnapshot(state);
+      },
+      { throttleMs, holdable: true },
+    );
 
     // 3. Python -> Frontend (Custom messages: binary resource chunks and state patches)
     // Reassemble chunked binary transfers specific to the AnyWidget comm protocol
@@ -184,11 +168,7 @@ export function createAnywidgetRenderer<Model extends Record<string, any>>(
     return () => {
       resourceCache.unregisterMaster(syncMasterCache);
       incomingBuffers.clear();
-      if (sendTimeout) {
-        clearTimeout(sendTimeout);
-        sendPendingPatch();
-      }
-      unsubscribeStore();
+      unwatchStore();
       model.off("change:_frontend_data", onFrontendDataChange);
       model.off("msg:custom", onCustomMessage);
       root.unmount();

@@ -14471,6 +14471,76 @@ function createNeoscopeStore(rawSchema) {
       }
       return hookFn;
     };
+    let syncHoldCount = 0;
+    const watchers = /* @__PURE__ */ new Set();
+    const deliverWatcher = (entry, force = false) => {
+      if (entry.timeout) {
+        clearTimeout(entry.timeout);
+        entry.timeout = null;
+      }
+      if (!force && entry.holdable && syncHoldCount > 0) return;
+      if (!entry.hasPending) return;
+      entry.hasPending = false;
+      entry.listener(store.getState());
+    };
+    const scheduleWatcher = (entry) => {
+      if (entry.timeout || entry.throttleMs <= 0) return;
+      entry.timeout = setTimeout(() => {
+        entry.timeout = null;
+        if (entry.hasPending && !(entry.holdable && syncHoldCount > 0)) {
+          deliverWatcher(entry);
+          scheduleWatcher(entry);
+        }
+      }, entry.throttleMs);
+    };
+    store.subscribe(() => {
+      for (const entry of watchers) {
+        entry.hasPending = true;
+        if (entry.holdable && syncHoldCount > 0) continue;
+        if (!entry.timeout) {
+          deliverWatcher(entry);
+          scheduleWatcher(entry);
+        }
+      }
+    });
+    store.isSyncHeld = () => syncHoldCount > 0;
+    store.releaseSync = () => {
+      if (syncHoldCount === 0) return;
+      syncHoldCount -= 1;
+      if (syncHoldCount === 0) {
+        for (const entry of watchers) {
+          if (entry.holdable && entry.hasPending) {
+            deliverWatcher(entry);
+            scheduleWatcher(entry);
+          }
+        }
+      }
+    };
+    store.holdSync = () => {
+      syncHoldCount += 1;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        store.releaseSync();
+      };
+    };
+    store.watch = (listener, opts) => {
+      const entry = {
+        listener,
+        throttleMs: opts?.throttleMs ?? 0,
+        holdable: opts?.holdable ?? false,
+        hasPending: false,
+        timeout: null
+      };
+      watchers.add(entry);
+      const unsub = (() => {
+        deliverWatcher(entry, true);
+        watchers.delete(entry);
+      });
+      unsub.flush = () => deliverWatcher(entry, true);
+      return unsub;
+    };
     return store;
   };
   const resolveChildSchemaNode = (parentNode, targetObj, prop) => {
@@ -14878,10 +14948,30 @@ function isDeletedMarker(value) {
   return value?.__deleted__ === true;
 }
 const DELETED_MARKER = { __deleted__: true };
-function computeStateDiff(schema, prevState, nextState, prefix = "", diff = {}) {
+function isPathSyncDisabled(path, disabledPrefixes) {
+  if (!disabledPrefixes || disabledPrefixes.size === 0) return false;
+  if (disabledPrefixes.has("") || disabledPrefixes.has(path)) return true;
+  for (const prefix of disabledPrefixes) {
+    if (prefix && path.startsWith(`${prefix}.`)) return true;
+  }
+  return false;
+}
+function mergeDisabledPrefixes(current, rawList, basePrefix) {
+  if (!Array.isArray(rawList) || rawList.length === 0) return current;
+  const next = new Set(current);
+  for (const item of rawList) {
+    if (typeof item !== "string") continue;
+    next.add(basePrefix && item ? `${basePrefix}.${item}` : basePrefix || item);
+  }
+  return next;
+}
+function computeStateDiff(schema, prevState, nextState, prefix = "", diff = {}, disabledPrefixes) {
+  const activeDisabled = mergeDisabledPrefixes(disabledPrefixes, nextState?.disabled_frontend_sync, prefix);
+  if (activeDisabled?.has("") || prefix && isPathSyncDisabled(prefix, activeDisabled)) return diff;
   for (const [key, node] of Object.entries(schema)) {
-    if (typeof node === "function") continue;
+    if (typeof node === "function" || key === "disabled_frontend_sync") continue;
     const path = prefix ? `${prefix}.${key}` : key;
+    if (isPathSyncDisabled(path, activeDisabled)) continue;
     const prevVal = prevState?.[key];
     const nextVal = nextState?.[key];
     if (prevVal === nextVal) continue;
@@ -14893,7 +14983,7 @@ function computeStateDiff(schema, prevState, nextState, prefix = "", diff = {}) 
       if (!prevVal || !nextVal) {
         diff[path] = serializeNode(node, nextVal);
       } else {
-        computeStateDiff(node.schema, prevVal, nextVal, path, diff);
+        computeStateDiff(node.schema, prevVal, nextVal, path, diff, activeDisabled);
       }
     } else if (node.__kind === "submodel_discriminated") {
       if (!prevVal || !nextVal) {
@@ -14906,7 +14996,7 @@ function computeStateDiff(schema, prevState, nextState, prefix = "", diff = {}) 
         } else {
           const itemSchema = node.schemas[nextTag];
           if (itemSchema) {
-            computeStateDiff(itemSchema, prevVal, nextVal, path, diff);
+            computeStateDiff(itemSchema, prevVal, nextVal, path, diff, activeDisabled);
           } else {
             diff[path] = serializeNode(node, nextVal);
           }
@@ -14926,7 +15016,14 @@ function computeStateDiff(schema, prevState, nextState, prefix = "", diff = {}) 
           if (!(dictKey in prevVal)) {
             diff[`${path}.${dictKey}`] = serializeNode(itemNode, nextVal[dictKey]);
           } else if (prevVal[dictKey] !== nextVal[dictKey]) {
-            computeStateDiff(node.itemSchema, prevVal[dictKey], nextVal[dictKey], `${path}.${dictKey}`, diff);
+            computeStateDiff(
+              node.itemSchema,
+              prevVal[dictKey],
+              nextVal[dictKey],
+              `${path}.${dictKey}`,
+              diff,
+              activeDisabled
+            );
           }
         }
       }
@@ -14953,7 +15050,7 @@ function computeStateDiff(schema, prevState, nextState, prefix = "", diff = {}) 
             const itemNode = { __kind: "submodel", schema: itemSchema };
             diff[`${path}.${dictKey}`] = serializeNode(itemNode, nextItem);
           } else if (prevItem !== nextItem) {
-            computeStateDiff(itemSchema, prevItem, nextItem, `${path}.${dictKey}`, diff);
+            computeStateDiff(itemSchema, prevItem, nextItem, `${path}.${dictKey}`, diff, activeDisabled);
           }
         }
       }
@@ -14967,6 +15064,44 @@ function hasShallowDiff(prev, patch) {
     if (!Object.is(prev[key], patch[key])) return true;
   }
   return false;
+}
+function getWidgetRegistry() {
+  const globalObj2 = globalThis;
+  const KEY = /* @__PURE__ */ Symbol.for("neoscope.widget_registry");
+  if (!globalObj2[KEY]) {
+    globalObj2[KEY] = { stores: /* @__PURE__ */ new Map(), listeners: /* @__PURE__ */ new Set() };
+  }
+  return globalObj2[KEY];
+}
+function notifyRegistryListeners() {
+  for (const listener of getWidgetRegistry().listeners) {
+    listener();
+  }
+}
+function registerWidgetStore(widgetId, store) {
+  const { stores } = getWidgetRegistry();
+  stores.set(widgetId, store);
+  notifyRegistryListeners();
+  const getChildWidgetIds = (state) => {
+    const widgets = state?.widgets;
+    if (!widgets || typeof widgets !== "object") return "";
+    return Object.entries(widgets).map(([k, v]) => `${k}:${v?.widget_id ?? ""}`).join(",");
+  };
+  let prevChildIds = getChildWidgetIds(store.getState());
+  const unsub = store.subscribe((state) => {
+    const nextChildIds = getChildWidgetIds(state);
+    if (nextChildIds !== prevChildIds) {
+      prevChildIds = nextChildIds;
+      notifyRegistryListeners();
+    }
+  });
+  return () => {
+    unsub();
+    if (stores.get(widgetId) === store) {
+      stores.delete(widgetId);
+      notifyRegistryListeners();
+    }
+  };
 }
 const ResourceLoadingContext = reactExports.createContext(null);
 function ResourceLoadingProvider({
@@ -15309,7 +15444,7 @@ class ResourceLoadingTracker {
     this.listeners.clear();
   }
 }
-function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
+function createAnywidgetRenderer(render, createStore2, throttleMs = 50) {
   const renderHook = ({ model: model2, el }) => {
     resourceCache.hydrate(model2.get("_cached_resources"));
     const syncMasterCache = (snapshot) => {
@@ -15326,14 +15461,6 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
     let frontendVersion = 0;
     let lastSyncedState = store.getState();
     let isUpdatingSnapshot = false;
-    let sendTimeout = null;
-    let pendingPatch = {};
-    function sendPendingPatch() {
-      if (Object.keys(pendingPatch).length === 0) return;
-      frontendVersion += 1;
-      model2.send({ patch: pendingPatch, __version__: frontendVersion });
-      pendingPatch = {};
-    }
     function syncFromFrontendData(data) {
       if (!data || typeof data !== "object") return;
       const incomingVersion = data.__version__;
@@ -15361,20 +15488,17 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
       syncFromFrontendData(model2.get("_frontend_data"));
     };
     model2.on("change:_frontend_data", onFrontendDataChange);
-    const unsubscribeStore = store.subscribe((state) => {
-      const diff = computeStateDiff(store.schema, lastSyncedState, state);
-      lastSyncedState = state;
-      if (Object.keys(diff).length === 0) return;
-      Object.assign(pendingPatch, diff);
-      updateLocalSnapshot(state);
-      if (!sendTimeout) {
-        sendPendingPatch();
-        sendTimeout = setTimeout(() => {
-          sendPendingPatch();
-          sendTimeout = null;
-        }, debounceMs);
-      }
-    });
+    const unwatchStore = store.watch(
+      (state) => {
+        const diff = computeStateDiff(store.schema, lastSyncedState, state);
+        lastSyncedState = state;
+        if (Object.keys(diff).length === 0) return;
+        frontendVersion += 1;
+        model2.send({ patch: diff, __version__: frontendVersion });
+        updateLocalSnapshot(state);
+      },
+      { throttleMs, holdable: true }
+    );
     const incomingBuffers = /* @__PURE__ */ new Map();
     function handleResourceChunk(meta, binaryChunk) {
       let transfer = incomingBuffers.get(meta.key);
@@ -15427,11 +15551,7 @@ function createAnywidgetRenderer(render, createStore2, debounceMs = 50) {
     return () => {
       resourceCache.unregisterMaster(syncMasterCache);
       incomingBuffers.clear();
-      if (sendTimeout) {
-        clearTimeout(sendTimeout);
-        sendPendingPatch();
-      }
-      unsubscribeStore();
+      unwatchStore();
       model2.off("change:_frontend_data", onFrontendDataChange);
       model2.off("msg:custom", onCustomMessage);
       root.unmount();
@@ -15486,7 +15606,7 @@ async function streamResourceFromHttp(key) {
     resourceCache.onError(key);
   }
 }
-function createStreamlitRenderer(render, createStore2, debounceMs = 50) {
+function createStreamlitRenderer(render, createStore2, throttleMs = 200) {
   const renderHook = (args) => {
     const { data, parentElement, setStateValue, setTriggerValue } = args;
     const rootElement = parentElement.querySelector(".react-root");
@@ -15505,6 +15625,12 @@ function createStreamlitRenderer(render, createStore2, debounceMs = 50) {
         instance.eventSeq += 1;
         instance.setTriggerValue("event", { type: eventName, args: eventArgs, seq: instance.eventSeq });
       });
+      const onStoreChanged = (state) => {
+        if (!instance) return;
+        const diff = computeStateDiff(store2.schema, instance.lastSyncedState, state);
+        instance.lastSyncedState = state;
+        if (Object.keys(diff).length > 0) instance.setStateValue("patch", diff);
+      };
       instance = {
         root: clientExports.createRoot(rootElement),
         store: store2,
@@ -15515,7 +15641,8 @@ function createStreamlitRenderer(render, createStore2, debounceMs = 50) {
         setStateValue,
         setTriggerValue,
         lastSyncedState: store2.getState(),
-        executedCommandIds: /* @__PURE__ */ new Set()
+        executedCommandIds: /* @__PURE__ */ new Set(),
+        unwatch: store2.watch(onStoreChanged, { throttleMs, holdable: true })
       };
       instances.set(parentElement, instance);
     } else {
@@ -15525,34 +15652,11 @@ function createStreamlitRenderer(render, createStore2, debounceMs = 50) {
         instance.hasFullSync = true;
       }
     }
-    if (instance.unsubscribe) {
-      instance.unsubscribe();
-    }
     const { root, store, transport } = instance;
     if (!instance.hasFullSync) {
       instance.hasFullSync = true;
       setTriggerValue("syncFull", Date.now());
     }
-    let sendTimeout = null;
-    let pendingPatch = {};
-    const flushPendingPatch = () => {
-      if (Object.keys(pendingPatch).length === 0) return;
-      instance.setStateValue("patch", pendingPatch);
-      pendingPatch = {};
-    };
-    instance.unsubscribe = store.subscribe((state) => {
-      const diff = computeStateDiff(store.schema, instance.lastSyncedState, state);
-      instance.lastSyncedState = state;
-      if (Object.keys(diff).length === 0) return;
-      Object.assign(pendingPatch, diff);
-      if (!sendTimeout) {
-        flushPendingPatch();
-        sendTimeout = setTimeout(() => {
-          flushPendingPatch();
-          sendTimeout = null;
-        }, debounceMs);
-      }
-    });
     const incomingVersion = data?._version ?? 0;
     if (data?._patch && incomingVersion > instance.lastAppliedVersion) {
       instance.lastAppliedVersion = incomingVersion;
@@ -15580,15 +15684,12 @@ function createStreamlitRenderer(render, createStore2, debounceMs = 50) {
       });
     }
     return () => {
-      if (sendTimeout) {
-        clearTimeout(sendTimeout);
-        flushPendingPatch();
-      }
-      const currentInstance = instances.get(parentElement);
-      if (currentInstance) {
-        currentInstance.unsubscribe?.();
-        currentInstance.root.unmount();
-        instances.delete(parentElement);
+      if (!parentElement.isConnected) {
+        if (instance) {
+          instance.unwatch();
+          instance.root.unmount();
+          instances.delete(parentElement);
+        }
       }
     };
   };
@@ -15692,6 +15793,11 @@ function createNeoscopeRenderer(render, createStore2, opts) {
   }["streamlit"]();
 }
 function NeoscopeWidgetContainer({ store, transport, opts, children }) {
+  const widgetId = store((s) => s.widget_id);
+  React.useEffect(() => {
+    if (!widgetId) return;
+    return registerWidgetStore(widgetId, store);
+  }, [widgetId, store]);
   let style = {};
   let className = "neoscope-widget";
   if (opts?.maximizableHeight) className += " maximizable-height";
@@ -15714,6 +15820,10 @@ function NeoscopeWidgetContainer({ store, transport, opts, children }) {
     resizeHandle
   ] }) }) });
 }
+({
+  widget_id: field(""),
+  disabled_frontend_sync: field(() => [])
+});
 ({
   widget_type: field("")
 });

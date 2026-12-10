@@ -1,5 +1,5 @@
 import * as React from "react";
-import { cachedField, useCache } from "../framework-glue/base";
+import { cachedField, field, useCache } from "../framework-glue/base";
 import { ImageStr, LabelMap, parseImageString } from "../utils/image";
 import { BaseLayer2DSchema, memoLayer } from "./base-layer";
 import { fieldDiscreteColorScale } from "../framework-glue/basic-fields";
@@ -25,6 +25,7 @@ const pixeliseChanged = (prev: number, next: number) => prev < PIXELISE_THRESHOL
 export const ColorMapSchema = {
   ...BaseLayer2DSchema,
   image: imageField(),
+  brightness: field<number>(1),
 };
 
 export const ColorMapLayer = memoLayer<typeof ColorMapSchema>(
@@ -37,7 +38,10 @@ export const ColorMapLayer = memoLayer<typeof ColorMapSchema>(
         y={-0.5}
         width={image.width}
         height={image.height}
-        style={{ imageRendering: pixelSize < PIXELISE_THRESHOLD ? "auto" : "pixelated" }}
+        style={{
+          imageRendering: pixelSize < PIXELISE_THRESHOLD ? "auto" : "pixelated",
+          filter: `brightness(${model.brightness})`,
+        }}
       />
     );
   },

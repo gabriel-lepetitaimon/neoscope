@@ -30,6 +30,12 @@ class BaseWidgetModel(BaseModel):
         if widget is not None and not hasattr(cls, _WIDGET_KEY):
             setattr(cls, _WIDGET_KEY, widget)
 
+    widget_id: str = pydantic.Field(default_factory=lambda: uuid.uuid4().hex)
+    """Unique identifier for this widget instance, used to reference it from other widgets."""
+
+    disabled_frontend_sync: list[str] = pydantic.Field(default_factory=list)
+    """Paths relative to this widget whose Frontend -> Python synchronization is disabled."""
+
     _change_watchers: list[tuple[ChangeWatcherOptions, Callable[[str, Any], None]]] = PrivateAttr(default_factory=list)
     _command_watchers: list[Callable[[str, list[Any]], None]] = PrivateAttr(default_factory=list)
     _pending_commands: list[dict[str, Any]] = PrivateAttr(default_factory=list)

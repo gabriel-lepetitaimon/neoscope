@@ -5,6 +5,7 @@ import {
   NeoscopeStore,
   NeoscopeStoreFactory,
   NeoscopeTransport,
+  WatchSubscription,
   applyUpdates,
   computeStateDiff,
 } from "./neoscopeStore";
@@ -29,9 +30,7 @@ interface StreamlitInstance<Model extends Record<string, any>> {
   setTriggerValue: (key: string, value: any) => void;
   lastSyncedState: any;
   executedCommandIds: Set<string>;
-  unsubscribe?: () => void;
-  pendingPatch: Record<string, any>;
-  sendTimeout: ReturnType<typeof setTimeout> | null;
+  unwatch: WatchSubscription;
 }
 
 const instances: WeakMap<FrontendRendererArgs["parentElement"], StreamlitInstance<any>> = new WeakMap();
@@ -120,6 +119,13 @@ export function createStreamlitRenderer<Model extends Record<string, any>>(
         instance.setTriggerValue("event", { type: eventName, args: eventArgs, seq: instance.eventSeq });
       });
 
+      const onStoreChanged = (state: Model) => {
+        if (!instance) return;
+        const diff = computeStateDiff(store.schema, instance.lastSyncedState, state);
+        instance.lastSyncedState = state;
+        if (Object.keys(diff).length > 0) instance.setStateValue("patch", diff);
+      };
+
       instance = {
         root: createRoot(rootElement),
         store,
@@ -131,8 +137,7 @@ export function createStreamlitRenderer<Model extends Record<string, any>>(
         setTriggerValue,
         lastSyncedState: store.getState(),
         executedCommandIds: new Set(),
-        pendingPatch: {},
-        sendTimeout: null,
+        unwatch: store.watch(onStoreChanged, { throttleMs, holdable: true }),
       };
       instances.set(parentElement, instance);
     } else {
@@ -143,8 +148,6 @@ export function createStreamlitRenderer<Model extends Record<string, any>>(
       }
     }
 
-    if (instance.unsubscribe) instance.unsubscribe();
-
     const { root, store, transport } = instance;
 
     // 2. If this DOM instance mounted mid-session (e.g. after switching st.tabs / pages)
@@ -153,41 +156,6 @@ export function createStreamlitRenderer<Model extends Record<string, any>>(
       instance.hasFullSync = true;
       setTriggerValue("syncFull", Date.now());
     }
-
-    // 3. Frontend (Zustand) -> Python (Batched flat state diff)
-    const flushPendingPatch = () => {
-      if (instance.sendTimeout) {
-        clearTimeout(instance.sendTimeout);
-        instance.sendTimeout = null;
-      }
-      if (Object.keys(instance.pendingPatch).length === 0) return;
-      instance.setStateValue("patch", instance.pendingPatch);
-      instance.pendingPatch = {};
-    };
-
-    const scheduleNextFlush = () => {
-      instance.sendTimeout = setTimeout(() => {
-        instance.sendTimeout = null;
-        if (Object.keys(instance.pendingPatch).length > 0) {
-          flushPendingPatch();
-          scheduleNextFlush();
-        }
-      }, throttleMs);
-    };
-
-    instance.unsubscribe = store.subscribe((state) => {
-      const diff = computeStateDiff(store.schema, instance.lastSyncedState, state);
-      instance.lastSyncedState = state;
-
-      if (Object.keys(diff).length === 0) return;
-
-      Object.assign(instance.pendingPatch, diff);
-
-      if (!instance.sendTimeout) {
-        flushPendingPatch();
-        scheduleNextFlush();
-      }
-    });
 
     // 4. Python -> Frontend: Apply incoming incremental patch (deduplicated by version)
     const incomingVersion = data?._version ?? 0;
@@ -228,11 +196,9 @@ export function createStreamlitRenderer<Model extends Record<string, any>>(
     return () => {
       // Only flush & tear down when the component actually unmounts from the DOM
       if (!parentElement.isConnected) {
-        flushPendingPatch();
-        const currentInstance = instances.get(parentElement);
-        if (currentInstance) {
-          currentInstance.unsubscribe?.();
-          currentInstance.root.unmount();
+        if (instance) {
+          instance.unwatch();
+          instance.root.unmount();
           instances.delete(parentElement);
         }
       }

@@ -15,6 +15,7 @@
     "@reactuses/core": "^6.6.1",
     "@streamlit/component-v2-lib": "^0.2.0",
     "d3": "^7.9.2",
+    "lucide-react": "^1.89.0",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "rxjs": "^7.8.2",

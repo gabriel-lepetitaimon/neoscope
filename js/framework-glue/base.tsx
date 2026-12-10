@@ -9,6 +9,7 @@ import {
   field,
   ModelSchema,
   StoreBySchema,
+  registerWidgetStore,
 } from "./neoscopeStore";
 import { ResourceLoadingProvider } from "./resourceCache";
 import "__FRAMEWORK_CSS__";
@@ -29,6 +30,7 @@ export type {
   CacheKey,
   NeoscopeTransport,
   CommandHook,
+  ExternalStoreHandle,
 } from "./neoscopeStore";
 export {
   createNeoscopeStore,
@@ -41,6 +43,7 @@ export {
   subModelDiscriminated,
   recordOf,
   recordOfDiscriminated,
+  useExternalWidget,
 } from "./neoscopeStore";
 
 export interface WidgetRendererOpts {
@@ -76,6 +79,13 @@ interface NeoscopeWidgetContainerProps {
 }
 
 function NeoscopeWidgetContainer({ store, transport, opts, children }: NeoscopeWidgetContainerProps) {
+  const widgetId = store((s) => s.widget_id as string | undefined);
+
+  React.useEffect(() => {
+    if (!widgetId) return;
+    return registerWidgetStore(widgetId, store);
+  }, [widgetId, store]);
+
   let style: React.CSSProperties = {};
   let className = "neoscope-widget";
   if (opts?.maximizableHeight) className += " maximizable-height";
@@ -106,9 +116,17 @@ function NeoscopeWidgetContainer({ store, transport, opts, children }: NeoscopeW
 }
 
 /* ==============================================================
-    Viewer Widget
-    ============================================================== */
+    Base & Viewer Widgets
+   ============================================================== */
+export const BaseWidgetSchema = {
+  widget_id: field<string>(""),
+  disabled_frontend_sync: field<string[]>(() => []),
+} satisfies ModelSchema;
+
+export type BaseWidget = typeof BaseWidgetSchema;
+
 export const ViewerWidgetSchema = {
+  ...BaseWidgetSchema,
   widget_type: field<string>(""),
 } satisfies ModelSchema;
 

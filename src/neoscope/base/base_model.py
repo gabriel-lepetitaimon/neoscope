@@ -7,7 +7,18 @@ import types
 import weakref
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
-from typing import Annotated, Any, Concatenate, Self, Union, get_args, get_origin, get_type_hints
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    ClassVar,
+    Concatenate,
+    Self,
+    Union,
+    get_args,
+    get_origin,
+    get_type_hints,
+)
 
 import pydantic
 import pydantic_core
@@ -21,6 +32,10 @@ _DELETED = {"__deleted__": True}
 
 _COMMAND_ATTR = "__neoscope_command__"
 _EVENT_CALLBACK_ATTR = "_callback_on_event"
+
+
+if TYPE_CHECKING:
+    from .base_widget_model import BaseWidgetModel
 
 
 def is_deleted(value: Any) -> bool:
@@ -186,21 +201,38 @@ class BaseModel(pydantic.BaseModel):
 
     model_config = pydantic.ConfigDict(validate_assignment=True, ignored_types=(EventSubscribeDescriptor,))
 
+    _parameters: ClassVar[Sequence[str]] = ()
+    _model_parameters: ClassVar[tuple[str, ...]] = ()
+
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         events_callback: dict[str, Callable[..., Any]] = {}
+        param_names: dict[str, None] = {}
 
-        # --- Scan for @event decorators ---
+        # --- Scan for @event decorators and _parameters across MRO  ---
         for base in reversed(cls.__mro__):
             for attr_value in base.__dict__.values():
                 if callable(attr_value) and hasattr(attr_value, _EVENT_CALLBACK_ATTR):
                     events_callback[getattr(attr_value, _EVENT_CALLBACK_ATTR)] = attr_value
 
+            for name in base.__dict__.get("_parameters", ()):
+                param_names[name] = None
+
         cls._events_callback = events_callback
+        cls._model_parameters = tuple(param_names)
 
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
         super().__pydantic_init_subclass__(**kwargs)
+
+        # --- Validate declared _parameters against actual model fields ---
+        all_fields = cls.model_all_fields()
+        unknown_params = [name for name in cls._model_parameters if name not in all_fields]
+        if unknown_params:
+            raise AttributeError(
+                f"{cls.__name__}._parameters references unknown field(s): {unknown_params}. "
+                f"Available fields: {list(all_fields)}"
+            )
 
         # --- Scan for @computed_field dependencies (model_computed_fields is now populated) ---
         dependent_fields: dict[str, list[str]] = {}
@@ -265,6 +297,39 @@ class BaseModel(pydantic.BaseModel):
             self_path = f"{self_path}.{field_name}" if self_path else field_name
         return self_path
 
+    def _nearest_widget_parent(self) -> BaseWidgetModel | None:
+        from .base_widget_model import BaseWidgetModel
+
+        curr: BaseModel | None = self
+        while curr is not None:
+            if isinstance(curr, BaseWidgetModel):
+                return curr
+            curr = curr.parent()
+        return None
+
+    def disable_frontend_sync(self, fields: str | Sequence[str] | None = None) -> Self:
+        """Disable Frontend -> Python synchronization for all (`fields=None`) or specified fields on this model."""
+        widget = self._nearest_widget_parent()
+        if widget is None:
+            raise RuntimeError("disable_sync() requires the model to be attached to a BaseWidgetModel.")
+
+        # Compute path relative to `widget` ("" if `self is widget`)
+        rel_parts: list[str] = []
+        curr: BaseModel | None = self
+        while curr is not None and curr is not widget:
+            if curr._name:
+                rel_parts.append(curr._name)
+            curr = curr.parent()
+        rel_prefix = ".".join(reversed(rel_parts))
+
+        targets = [""] if fields is None else ([fields] if isinstance(fields, str) else list(fields))
+        new_paths = [f"{rel_prefix}.{t}" if rel_prefix and t else (rel_prefix or t) for t in targets]
+
+        updated = list(dict.fromkeys([*widget.disabled_frontend_sync, *new_paths]))
+        if updated != widget.disabled_frontend_sync:
+            widget.disabled_frontend_sync = updated  # Triggers normal upward _notify_change -> synced to TS!
+        return self
+
     def __getattribute__(self, name: str) -> Any:
         val = super().__getattribute__(name)
         if isinstance(val, _CachedValue):
@@ -283,6 +348,31 @@ class BaseModel(pydantic.BaseModel):
     @classmethod
     def model_all_fields(cls) -> dict[str, pydantic.fields.FieldInfo | pydantic.fields.ComputedFieldInfo]:
         return {**cls.model_fields, **cls.model_computed_fields}
+
+    @classmethod
+    def model_parameters(cls) -> tuple[str, ...]:
+        """Return the ordered tuple of parameter field names declared on `cls` and its base classes."""
+        return cls._model_parameters
+
+    def parameters(self, recursive: bool = True) -> tuple[str, ...]:
+        """Return parameter field paths for this instance, descending into submodels and watched dicts when `recursive=True`."""
+        if not recursive:
+            return type(self)._model_parameters
+
+        result: list[str] = []
+        for name in type(self)._model_parameters:
+            val = getattr(self, name, None)
+            if isinstance(val, BaseModel):
+                for sub_param in val.parameters(recursive=True):
+                    result.append(f"{name}.{sub_param}")
+            elif isinstance(val, dict) and type(self)._is_model_dict_field(name):
+                for dict_key, item in val.items():
+                    if isinstance(item, BaseModel):
+                        for sub_param in item.parameters(recursive=True):
+                            result.append(f"{name}.{dict_key}.{sub_param}")
+            else:
+                result.append(name)
+        return tuple(result)
 
     @classmethod
     @functools.cache
@@ -542,6 +632,24 @@ def _extract_model_dict_value_type(annotation: Any) -> Any | None:
     return None
 
 
+def _extract_submodels(annotation: Any) -> list[type[BaseModel]]:
+    """Extract all BaseModel subclasses referenced directly or inside Annotated / Union / dict[K, V]."""
+    origin = get_origin(annotation)
+    if origin is Annotated:
+        return _extract_submodels(get_args(annotation)[0])
+    if origin in (Union, types.UnionType):
+        models: list[type[BaseModel]] = []
+        for arg in get_args(annotation):
+            models.extend(_extract_submodels(arg))
+        return models
+    if origin is dict:
+        args = get_args(annotation)
+        return _extract_submodels(args[1]) if len(args) == 2 else []
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return [annotation]
+    return []
+
+
 def _format_validation_error(exc: pydantic.ValidationError, full_path: str) -> pydantic.ValidationError:
     """Re-create a ValidationError prefixing each error with the full path in the neoscope tree."""
     line_errors: list[pydantic_core.InitErrorDetails] = []
@@ -599,11 +707,9 @@ class _WatchedDict(dict):
             parent._notify_change(f"{self._field_name}.{sub_path}", value)
 
     def __setitem__(self, key: str, value: Any) -> None:
-        with watch("validate_and_bind"):
-            bound = self._validate_and_bind(key, value)
+        bound = self._validate_and_bind(key, value)
         super().__setitem__(key, bound)
-        with watch("notify_change (JSON dump)"):
-            self._notify_change(key, bound)
+        self._notify_change(key, bound)
 
     def update(self, other: Any = (), **kwargs: Any) -> None:
         items = other.items() if hasattr(other, "items") else other

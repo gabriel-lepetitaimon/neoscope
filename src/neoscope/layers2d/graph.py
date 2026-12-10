@@ -26,6 +26,7 @@ class GraphNodes(BaseModel):
     """ Optional list of node labels. If provided, each node will be labeled with the corresponding string. If not provided, no labels will be displayed."""
 
     # Parameters
+    _parameters = ("symbol", "color", "stroke_color", "size", "line_width", "highlighted")
     symbol: Symbol | list[Symbol] = "circle"
     """ Symbol used to represent nodes. Can be a single symbol for all nodes or a list of symbols for each node."""
 
@@ -76,6 +77,8 @@ class GraphEdges(BaseModel):
     label: list[str] | Literal["index"] | None = None
     """ Optional list of edge labels. If provided, each edge will be labeled with the corresponding string. If not provided, no labels will be displayed."""
 
+    # Parameters
+    _parameters = ("mode", "color", "line_width", "mid_arrow", "highlighted")
     mode: Literal["line", "bspline", "curve", "auto"] = "auto"
     """ Mode of rendering the graph. Can be 'line' for straight lines in between nodes, 'bspline' for B-spline curves, or 'curves' for pixel-based curves."""
 
@@ -160,10 +163,11 @@ class GraphEdges(BaseModel):
 
 
 class GraphLayer(BaseLayer2D, layer_type="Graph"):
+    Nodes: ClassVar[type[GraphNodes]] = GraphNodes
+    Edges: ClassVar[type[GraphEdges]] = GraphEdges
+
     nodes: GraphNodes
     edges: GraphEdges
 
+    _parameters = ("only_highlight",)
     only_highlight: bool = False
-
-    Nodes: ClassVar[type[GraphNodes]] = GraphNodes
-    Edges: ClassVar[type[GraphEdges]] = GraphEdges

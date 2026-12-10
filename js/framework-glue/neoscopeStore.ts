@@ -57,6 +57,7 @@ export function createNeoscopeStore<S extends ModelSchema>(
     store.initialState = () => buildInitialState(schema);
     store.emitEvent = emitEvent;
 
+    // --- Command registration & dispatch ---
     store.registerCommand = (name, handler) => {
       commandHandlers.set(name, handler);
 
@@ -100,6 +101,89 @@ export function createNeoscopeStore<S extends ModelSchema>(
         commandHooks.set(path, hookFn);
       }
       return hookFn;
+    };
+
+    // --- Watchers & Sync Hold ---
+    let syncHoldCount = 0;
+    const watchers = new Set<WatcherEntry>();
+
+    const deliverWatcher = (entry: WatcherEntry, force = false) => {
+      if (entry.timeout) {
+        clearTimeout(entry.timeout);
+        entry.timeout = null;
+      }
+      if (!force && entry.holdable && syncHoldCount > 0) return;
+      if (!entry.hasPending) return;
+
+      entry.hasPending = false;
+      entry.listener(store.getState());
+    };
+
+    const scheduleWatcher = (entry: WatcherEntry) => {
+      if (entry.timeout || entry.throttleMs <= 0) return;
+      entry.timeout = setTimeout(() => {
+        entry.timeout = null;
+        if (entry.hasPending && !(entry.holdable && syncHoldCount > 0)) {
+          deliverWatcher(entry);
+          scheduleWatcher(entry);
+        }
+      }, entry.throttleMs);
+    };
+
+    store.subscribe(() => {
+      for (const entry of watchers) {
+        entry.hasPending = true;
+        if (entry.holdable && syncHoldCount > 0) continue;
+        if (!entry.timeout) {
+          deliverWatcher(entry);
+          scheduleWatcher(entry);
+        }
+      }
+    });
+
+    store.isSyncHeld = () => syncHoldCount > 0;
+
+    store.releaseSync = () => {
+      if (syncHoldCount === 0) return;
+      syncHoldCount -= 1;
+      if (syncHoldCount === 0) {
+        for (const entry of watchers) {
+          if (entry.holdable && entry.hasPending) {
+            deliverWatcher(entry);
+            scheduleWatcher(entry);
+          }
+        }
+      }
+    };
+
+    store.holdSync = () => {
+      syncHoldCount += 1;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        store.releaseSync();
+      };
+    };
+
+    store.watch = (listener, opts) => {
+      const entry: WatcherEntry = {
+        listener,
+        throttleMs: opts?.throttleMs ?? 0,
+        holdable: opts?.holdable ?? false,
+        hasPending: false,
+        timeout: null,
+      };
+      watchers.add(entry);
+
+      const unsub = (() => {
+        deliverWatcher(entry, true);
+        watchers.delete(entry);
+      }) as WatchSubscription;
+
+      unsub.flush = () => deliverWatcher(entry, true);
+
+      return unsub;
     };
 
     return store;
@@ -374,6 +458,29 @@ interface StoreExtensions<Model extends Record<string, any>> {
   registerCommand: (name: string, handler: (...args: any[]) => any) => () => void;
   dispatchCommand: (name: string, args?: any[], kwargs?: Record<string, any>) => any;
   _getOrCreateCommandHook: (path: string) => CommandHook<any>;
+  holdSync: () => () => void; // Retourne aussi une fonction `unfreeze` pratique !
+  releaseSync: () => void;
+  isSyncHeld: () => boolean;
+  watch: (listener: (state: Model) => void, options?: WatchOptions) => WatchSubscription;
+}
+
+// --- Store Watchers ---
+export interface WatchOptions {
+  throttleMs?: number;
+  holdable?: boolean;
+}
+
+export interface WatchSubscription {
+  (): void;
+  flush: () => void;
+}
+
+interface WatcherEntry<Model = any> {
+  listener: (state: Model) => void;
+  throttleMs: number;
+  holdable: boolean;
+  hasPending: boolean;
+  timeout: ReturnType<typeof setTimeout> | null;
 }
 
 // === NeoscopeStoreFactory ===
@@ -1058,11 +1165,11 @@ export function serializeNode(node: SchemaNode, value: any): any {
  * @param updates - Flat map of dot-separated paths to incoming raw values.
  * @returns An object `{ nextState, hasChanges }` indicating whether the store state actually changed.
  */
-export function applyUpdates<S extends ModelSchema>(
-  schema: S,
-  currentState: InferModel<S>,
+export function applyUpdates<State extends Record<string, any>>(
+  schema: ModelSchema,
+  currentState: State,
   updates: Record<string, any>,
-): { nextState: InferModel<S>; hasChanges: boolean } {
+): { nextState: State; hasChanges: boolean } {
   let nextState: any = { ...currentState };
   let hasChanges = false;
 
@@ -1129,6 +1236,28 @@ const DELETED_MARKER = { __deleted__: true };
 // ============================================================================
 //     --- STATE DIFF COMPUTATION ---
 // ============================================================================
+function isPathSyncDisabled(path: string, disabledPrefixes?: ReadonlySet<string>): boolean {
+  if (!disabledPrefixes || disabledPrefixes.size === 0) return false;
+  if (disabledPrefixes.has("") || disabledPrefixes.has(path)) return true;
+  for (const prefix of disabledPrefixes) {
+    if (prefix && path.startsWith(`${prefix}.`)) return true;
+  }
+  return false;
+}
+
+function mergeDisabledPrefixes(
+  current: ReadonlySet<string> | undefined,
+  rawList: unknown,
+  basePrefix: string,
+): ReadonlySet<string> | undefined {
+  if (!Array.isArray(rawList) || rawList.length === 0) return current;
+  const next = new Set(current);
+  for (const item of rawList) {
+    if (typeof item !== "string") continue;
+    next.add(basePrefix && item ? `${basePrefix}.${item}` : basePrefix || item);
+  }
+  return next;
+}
 
 /**
  * Computes a flat map of serialized changes (`path -> serializedValue`) between `prevState` and `nextState`.
@@ -1150,11 +1279,17 @@ export function computeStateDiff(
   nextState: any,
   prefix = "",
   diff: Record<string, any> = {},
+  disabledPrefixes?: ReadonlySet<string>,
 ): Record<string, any> {
+  const activeDisabled = mergeDisabledPrefixes(disabledPrefixes, nextState?.disabled_frontend_sync, prefix);
+  if (activeDisabled?.has("") || (prefix && isPathSyncDisabled(prefix, activeDisabled))) return diff;
+
   for (const [key, node] of Object.entries(schema)) {
-    if (typeof node === "function") continue;
+    if (typeof node === "function" || key === "disabled_frontend_sync") continue;
 
     const path = prefix ? `${prefix}.${key}` : key;
+    if (isPathSyncDisabled(path, activeDisabled)) continue;
+
     const prevVal = prevState?.[key];
     const nextVal = nextState?.[key];
 
@@ -1174,7 +1309,7 @@ export function computeStateDiff(
       if (!prevVal || !nextVal) {
         diff[path] = serializeNode(node, nextVal);
       } else {
-        computeStateDiff(node.schema, prevVal, nextVal, path, diff);
+        computeStateDiff(node.schema, prevVal, nextVal, path, diff, activeDisabled);
       }
     } else if (node.__kind === "submodel_discriminated") {
       if (!prevVal || !nextVal) {
@@ -1187,7 +1322,7 @@ export function computeStateDiff(
         } else {
           const itemSchema = node.schemas[nextTag];
           if (itemSchema) {
-            computeStateDiff(itemSchema, prevVal, nextVal, path, diff);
+            computeStateDiff(itemSchema, prevVal, nextVal, path, diff, activeDisabled);
           } else {
             diff[path] = serializeNode(node, nextVal);
           }
@@ -1207,7 +1342,14 @@ export function computeStateDiff(
           if (!(dictKey in prevVal)) {
             diff[`${path}.${dictKey}`] = serializeNode(itemNode, nextVal[dictKey]);
           } else if (prevVal[dictKey] !== nextVal[dictKey]) {
-            computeStateDiff(node.itemSchema, prevVal[dictKey], nextVal[dictKey], `${path}.${dictKey}`, diff);
+            computeStateDiff(
+              node.itemSchema,
+              prevVal[dictKey],
+              nextVal[dictKey],
+              `${path}.${dictKey}`,
+              diff,
+              activeDisabled,
+            );
           }
         }
       }
@@ -1236,7 +1378,7 @@ export function computeStateDiff(
             const itemNode: SubModelDef<any> = { __kind: "submodel", schema: itemSchema };
             diff[`${path}.${dictKey}`] = serializeNode(itemNode, nextItem);
           } else if (prevItem !== nextItem) {
-            computeStateDiff(itemSchema, prevItem, nextItem, `${path}.${dictKey}`, diff);
+            computeStateDiff(itemSchema, prevItem, nextItem, `${path}.${dictKey}`, diff, activeDisabled);
           }
         }
       }
@@ -1260,4 +1402,150 @@ function hasShallowDiff(prev: Record<string, any> | undefined, patch: Record<str
     if (!Object.is(prev[key], patch[key])) return true;
   }
   return false;
+}
+
+// ============================================================================
+//    --- CROSS-WIDGET STORE REGISTRY ---
+// ============================================================================
+
+export interface ExternalStoreHandle<Model extends Record<string, any> = Record<string, any>> {
+  /** Root Zustand store of the host widget */
+  store: NeoscopeStore<any>;
+  /** Dot-separated prefix to the target sub-widget inside `store` (`""` if root widget) */
+  prefix: string;
+  /** Read current snapshot at `prefix` */
+  get: () => Model | undefined;
+  /** Update fields at `prefix` using the target store's own schema deserializers (safe across JS bundles) */
+  set: (patch: Record<string, any>) => void;
+
+  holdSync: () => () => void;
+  releaseSync: () => void;
+}
+
+type RegistryListener = () => void;
+
+interface WidgetRegistry {
+  stores: Map<string, NeoscopeStore<any>>;
+  listeners: Set<RegistryListener>;
+}
+
+function getWidgetRegistry(): WidgetRegistry {
+  const globalObj = globalThis as Record<PropertyKey, unknown>;
+  const KEY = Symbol.for("neoscope.widget_registry");
+  if (!globalObj[KEY]) {
+    globalObj[KEY] = { stores: new Map(), listeners: new Set() };
+  }
+  return globalObj[KEY] as WidgetRegistry;
+}
+
+function notifyRegistryListeners(): void {
+  for (const listener of getWidgetRegistry().listeners) {
+    listener();
+  }
+}
+
+/** Register a root widget's `NeoscopeStore` in the global cross-widget registry. */
+export function registerWidgetStore(widgetId: string, store: NeoscopeStore<any>): () => void {
+  const { stores } = getWidgetRegistry();
+  stores.set(widgetId, store);
+  notifyRegistryListeners();
+
+  // Also notify ONLY when the set of embedded child widget_ids changes (added/removed)
+  const getChildWidgetIds = (state: any): string => {
+    const widgets = state?.widgets;
+    if (!widgets || typeof widgets !== "object") return "";
+    return Object.entries(widgets)
+      .map(([k, v]: [string, any]) => `${k}:${v?.widget_id ?? ""}`)
+      .join(",");
+  };
+
+  let prevChildIds = getChildWidgetIds(store.getState());
+  const unsub = store.subscribe((state) => {
+    const nextChildIds = getChildWidgetIds(state);
+    if (nextChildIds !== prevChildIds) {
+      prevChildIds = nextChildIds;
+      notifyRegistryListeners();
+    }
+  });
+
+  return () => {
+    unsub();
+    if (stores.get(widgetId) === store) {
+      stores.delete(widgetId);
+      notifyRegistryListeners();
+    }
+  };
+}
+
+export function findWidgetHandle<Model extends Record<string, any>>(
+  widgetId: string,
+): ExternalStoreHandle<Model> | null {
+  const { stores } = getWidgetRegistry();
+
+  const buildHandle = (store: NeoscopeStore<any>, prefix: string): ExternalStoreHandle<Model> => {
+    const parts = prefix ? prefix.split(".") : [];
+    return {
+      store,
+      prefix,
+      get: () => {
+        let curr: any = store.getState();
+        for (const p of parts) curr = curr?.[p];
+        return curr as Model | undefined;
+      },
+      set: (patch: Record<string, any>) => {
+        const flatUpdates: Record<string, any> = {};
+        for (const [k, v] of Object.entries(patch)) {
+          flatUpdates[prefix ? `${prefix}.${k}` : k] = v;
+        }
+        const { nextState, hasChanges } = applyUpdates(store.schema, store.getState(), flatUpdates);
+        if (hasChanges) {
+          store.setState(nextState);
+        }
+      },
+      holdSync: () => store.holdSync(),
+      releaseSync: () => store.releaseSync(),
+    };
+  };
+
+  // 1. Direct match on a root widget store
+  const directStore = stores.get(widgetId);
+  if (directStore) return buildHandle(directStore, "");
+
+  // 2. Search inside container widgets (e.g. Mosaic.widgets)
+  for (const rootStore of stores.values()) {
+    const widgets = (rootStore.getState() as Record<string, any>).widgets;
+    if (widgets && typeof widgets === "object") {
+      for (const [key, child] of Object.entries(widgets)) {
+        if ((child as Record<string, any>)?.widget_id === widgetId) {
+          return buildHandle(rootStore, `widgets.${key}`);
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Subscribe to another mounted Neoscope widget (standalone or embedded inside a Mosaic) by its `widget_id`.
+ * Automatically updates if the target widget mounts after the inspector widget.
+ */
+export function useExternalWidget<Model extends Record<string, any> = Record<string, any>>(
+  widgetId: string | null | undefined,
+): ExternalStoreHandle<Model> | null {
+  const [registryTick, forceUpdate] = React.useReducer((c) => c + 1, 0);
+
+  React.useEffect(() => {
+    if (!widgetId) return;
+    const { listeners } = getWidgetRegistry();
+    listeners.add(forceUpdate);
+    return () => {
+      listeners.delete(forceUpdate);
+    };
+  }, [widgetId]);
+
+  return React.useMemo(() => {
+    if (!widgetId) return null;
+    return findWidgetHandle<Model>(widgetId);
+  }, [widgetId, registryTick]);
 }

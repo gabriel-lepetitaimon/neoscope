@@ -1,0 +1,162 @@
+import * as React from "react";
+import { Eye, EyeOff } from "lucide-react";
+import {
+  BaseWidgetSchema,
+  createNeoscopeRenderer,
+  createNeoscopeStore,
+  field,
+  ModelSchema,
+  useExternalWidget,
+} from "./framework-glue/base";
+import { findWidgetHandle } from "./framework-glue/neoscopeStore";
+
+/*************************************************************************
+ *  === LayerOpacitySlider MODEL ===
+ *************************************************************************/
+export interface LayerTarget {
+  widget_id: string;
+  layer_name: string;
+}
+
+type LayerViewModel = {
+  layers?: Record<string, { opacity?: number; visibility?: boolean }>;
+};
+
+export const LayerOpacitySliderSchema = {
+  ...BaseWidgetSchema,
+  targets: field<LayerTarget[]>(() => []),
+  label: field<string>(""),
+} satisfies ModelSchema;
+const [createSliderStore, sliderStore] = createNeoscopeStore(LayerOpacitySliderSchema);
+
+/*************************************************************************
+ *  === LayerOpacitySlider COMPONENT ===
+ *************************************************************************/
+export const LayerOpacitySlider: React.FC = () => {
+  const { targets, label } = sliderStore.use();
+  const primary = targets[0];
+  const firstHandle = useExternalWidget<LayerViewModel>(primary?.widget_id);
+
+  const [layerState, setLayerState] = React.useState<{ opacity: number; visibility: boolean } | null>(null);
+
+  React.useEffect(() => {
+    if (!firstHandle || !primary?.layer_name) {
+      setLayerState(null);
+      return;
+    }
+
+    const readFirstHandle = () => {
+      const layer = firstHandle.get()?.layers?.[primary.layer_name];
+      if (!layer) return null;
+      return { opacity: layer.opacity ?? 1, visibility: layer.visibility ?? true };
+    };
+
+    setLayerState(readFirstHandle());
+    return firstHandle.store.subscribe(() => setLayerState(readFirstHandle()));
+  }, [firstHandle, primary]);
+
+  const releaseFnsRef = React.useRef<Array<() => void>>([]);
+
+  const endInteraction = React.useCallback(() => {
+    window.removeEventListener("pointerup", endInteraction);
+    for (const release of releaseFnsRef.current) release();
+    releaseFnsRef.current = [];
+  }, []);
+
+  const startInteraction = () => {
+    if (releaseFnsRef.current.length > 0) return;
+    const seenStores = new Set<any>();
+    for (const t of targets) {
+      const handle = findWidgetHandle<LayerViewModel>(t.widget_id);
+      if (handle && !seenStores.has(handle.store)) {
+        seenStores.add(handle.store);
+        releaseFnsRef.current.push(handle.holdSync());
+      }
+    }
+    if (releaseFnsRef.current.length > 0) window.addEventListener("pointerup", endInteraction);
+  };
+
+  React.useEffect(() => endInteraction, [targets, endInteraction]);
+
+  if (!firstHandle || !layerState) {
+    return (
+      <div style={{ padding: "6px 10px", opacity: 0.6, fontSize: "0.9em" }}>
+        Calque « {label || primary?.layer_name || "?"} » introuvable
+      </div>
+    );
+  }
+
+  const updateAllTargets = (buildPatch: (layerName: string) => Record<string, any>) => {
+    for (const t of targets) {
+      const handle = findWidgetHandle<LayerViewModel>(t.widget_id);
+      handle?.set(buildPatch(t.layer_name));
+    }
+  };
+
+  const handleOpacityChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const nextOpacity = parseFloat(e.target.value);
+    setLayerState((prev) => (prev ? { ...prev, opacity: nextOpacity } : null));
+    updateAllTargets((name) => ({ [`layers.${name}.opacity`]: nextOpacity }));
+  };
+
+  const handleToggleVisibility = () => {
+    const nextVisibility = !layerState.visibility;
+    setLayerState((prev) => (prev ? { ...prev, visibility: nextVisibility } : null));
+    updateAllTargets((name) => ({ [`layers.${name}.visibility`]: nextVisibility }));
+  };
+
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "6px 10px" }}>
+      <button
+        type="button"
+        onClick={handleToggleVisibility}
+        title={layerState.visibility ? "Masquer le calque" : "Afficher le calque"}
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          padding: "4px",
+          border: "none",
+          background: "transparent",
+          cursor: "pointer",
+          color: "inherit",
+          opacity: layerState.visibility ? 0.9 : 0.45,
+        }}
+      >
+        {layerState.visibility ? <Eye size={16} /> : <EyeOff size={16} />}
+      </button>
+      <label
+        style={{
+          minWidth: "85px",
+          fontWeight: 500,
+          opacity: layerState.visibility ? 1 : 0.5,
+        }}
+      >
+        {label || primary.layer_name}
+      </label>
+      <input
+        type="range"
+        min={0}
+        max={1}
+        step={0.01}
+        value={layerState.opacity}
+        onPointerDown={startInteraction}
+        onBlur={endInteraction}
+        onChange={handleOpacityChange}
+        style={{ flex: 1, opacity: layerState.visibility ? 1 : 0.45 }}
+      />
+      <span
+        style={{
+          minWidth: "42px",
+          textAlign: "right",
+          fontVariantNumeric: "tabular-nums",
+          opacity: layerState.visibility ? 1 : 0.5,
+        }}
+      >
+        {Math.round(layerState.opacity * 100)}%
+      </span>
+    </div>
+  );
+};
+
+export default createNeoscopeRenderer(() => <LayerOpacitySlider />, createSliderStore);

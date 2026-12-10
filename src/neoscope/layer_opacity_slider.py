@@ -1,0 +1,52 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Any, overload
+
+import pydantic
+
+from .base import BaseWidgetModel
+from .layers2d.layer2d_base import BaseLayer2D
+from .view2d import View2D
+
+
+class LayerTarget(pydantic.BaseModel):
+    widget_id: str
+    layer_name: str
+
+
+class LayerOpacitySlider(BaseWidgetModel, widget="LayerOpacitySlider"):
+    """Slider widget controlling opacity and visibility for one or multiple 2D layers simultaneously."""
+
+    targets: list[LayerTarget] = pydantic.Field(default_factory=list)
+    label: str = ""
+
+    @overload
+    def __init__(self, layers: BaseLayer2D | Sequence[BaseLayer2D], /, *, label: str | None = None) -> None: ...
+    @overload
+    def __init__(self, *, targets: Sequence[LayerTarget | dict[str, str]] = (), label: str = "") -> None: ...
+    def __init__(
+        self,
+        layers: BaseLayer2D | Sequence[BaseLayer2D] | None = None,
+        *,
+        label: str | None = None,
+        **kwargs: Any,
+    ) -> None:
+        if layers is not None:
+            layer_list = [layers] if isinstance(layers, BaseLayer2D) else list(layers)
+            if not layer_list:
+                raise ValueError("LayerOpacitySlider requires at least one layer.")
+
+            resolved: list[LayerTarget] = []
+            for layer in layer_list:
+                parent = layer.parent()
+                if not isinstance(parent, View2D) or not layer._name.startswith("layers."):
+                    raise ValueError("Every layer must be attached to a View2D instance (e.g. `view['av']`).")
+                resolved.append(LayerTarget(widget_id=parent.widget_id, layer_name=layer._name.split(".", 1)[1]))
+
+            kwargs.setdefault("targets", resolved)
+            kwargs.setdefault("label", label if label is not None else resolved[0].layer_name)
+        elif label is not None:
+            kwargs.setdefault("label", label)
+
+        super().__init__(**kwargs)

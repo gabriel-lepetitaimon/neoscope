@@ -29,9 +29,11 @@ class BaseLayer2D(BaseModel):
         # 2. Register the subclass in the registry
         BaseLayer2D._layer_types_registry[layer_type] = cls
 
+    _parameters = ("blend_mode", "opacity", "visibility", "z_index")
+
     # TODO: mark blend_mode, opacity and visibility as LayerParameter
     blend_mode: BlendMode = Field(default="normal")
-    opacity: float = 1.0
+    opacity: float = Field(default=1.0, ge=0.0, le=1.0)
 
     transform: Coerced[AffineTransform | Rect, AffineTransformLike | RectLike] = Field(
         default_factory=AffineTransform.identity
@@ -40,11 +42,6 @@ class BaseLayer2D(BaseModel):
     transform_origin: AbsRelPointField = (Point(0, 0), "abs")  # pyright: ignore[reportAssignmentType]
     visibility: bool = True
     z_index: int | None = None
-
-
-# Layer Parameters:
-#   valid_types: int (min, max), float (min, max), literal (list of str), str, color, color scale
-#   label (str)
 
 
 def validate_layer(value: Any, handler: Any) -> BaseLayer2D:
