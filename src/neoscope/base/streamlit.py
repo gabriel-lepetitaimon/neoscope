@@ -325,13 +325,13 @@ def _get_widgets_registry() -> dict[str, WidgetPersistentState[Any]]:
     return root.setdefault("widgets", {})
 
 
-def _current_run_token() -> tuple[int, int] | None:
+def _current_run_token() -> tuple[int, int, int] | None:
     try:
         from streamlit.runtime.scriptrunner import get_script_run_ctx
 
         ctx = get_script_run_ctx()
         if ctx is not None:
-            return (id(ctx), getattr(ctx, "script_run_count", 0))
+            return (id(ctx), getattr(ctx, "script_run_count", 0), getattr(ctx, "current_fragment_id", -1))
     except Exception:  # noqa: BLE001, S110
         pass
     return None
