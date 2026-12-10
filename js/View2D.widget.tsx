@@ -12,7 +12,7 @@ import {
 } from "./framework-glue/base";
 import { useZoomTransform } from "./utils/zoom-area-controller";
 import { useScenePointerEventListener, ModifierKey, useCursorStore } from "./utils/zoom-area-events";
-import { asPoint, asRect, asRectOrNull, Point, PointLike, Rect, RectLike } from "./utils/geometry";
+import { asPoint, asRect, asRectOrNull, Point, PointLikeDict, Rect, RectLike } from "./utils/geometry";
 import { fieldRectOrNull } from "./framework-glue/basic-fields";
 import { LayerSchemas, LayersRenderer } from "./layers-2d/layers-renderer";
 import { ZoomViewport } from "./components/ZoomViewport";
@@ -31,7 +31,7 @@ export const View2DSchema = {
   transform_group: field<string | number | null>(null),
   click: event<(y: number, x: number, modifiers: Set<ModifierKey>) => void>(),
   onSetView: command<(rect: RectLike, animate: boolean, allow_zoom: "in-out" | "in" | "out" | "none") => void>(),
-  onCenterView: command<(center: PointLike, animate?: boolean) => void>(),
+  onCenterView: command<(center: PointLikeDict, animate?: boolean) => void>(),
   onResetView: command<(animate: boolean) => void>(),
 } satisfies ModelSchema;
 

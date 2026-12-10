@@ -1,13 +1,13 @@
 import * as React from "react";
 import { CSSProperties } from "react";
-import { asPoint, PointLike, Rect } from "../utils/geometry";
+import { asPoint, PointLikeDict, Rect } from "../utils/geometry";
 import { ZoomAreaState } from "../utils/zoom-area-controller";
 import { useCursorStore } from "../utils/zoom-area-events";
 
 interface CursorOverlayProps {
   sceneDomain: Rect;
   cursorGroup?: string | number | null;
-  cursorPos?: PointLike | null;
+  cursorPos?: PointLikeDict | null;
   transform: ZoomAreaState;
 }
 

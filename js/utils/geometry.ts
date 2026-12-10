@@ -3,12 +3,12 @@ export type PointTuple = [number, number]; // [y, x]
 /*********************************************************
  *     === Point ===
  *********************************************************/
-export interface PointLike {
+export interface PointLikeDict {
   y: number;
   x: number;
 }
 
-export class Point implements PointLike {
+export class Point implements PointLikeDict {
   constructor(
     public y = 0,
     public x = 0,
@@ -158,10 +158,14 @@ export class Point implements PointLike {
   }
 }
 
+export type PointLike = PointLikeDict | Point | [number, number];
+
 export function asPoint(p: PointLike): Point {
+  if (p instanceof Point) return p;
+  if (Array.isArray(p)) return new Point(p[0], p[1]);
   return new Point(p.y, p.x);
 }
-export function asPointOrNull(p: PointLike | null): Point | null {
+export function asPointOrNull(p: PointLikeDict | null): Point | null {
   return p != null ? new Point(p.y, p.x) : null;
 }
 
@@ -337,24 +341,11 @@ export class Rect {
     }
   }
 
-  pad(padding: Rect | Point | number, outward = false): Rect {
-    let resultingRect: Rect;
-    if (padding instanceof Rect) {
-      if (outward) {
-        padding = new Rect(ORIGIN.subtract(padding.topLeft), ORIGIN.subtract(padding.bottomRight));
-      }
-      resultingRect = new Rect(this.topLeft.add(padding.topLeft), this.bottomRight.add(padding.bottomRight));
-    } else {
-      if (outward) {
-        padding = ORIGIN.subtract(padding);
-      }
-      resultingRect = new Rect(this.topLeft.add(padding), this.bottomRight.subtract(padding));
-    }
-    if (resultingRect.checkPositiveSize()) {
-      return resultingRect;
-    } else {
-      return Rect.fromCenter(resultingRect.center, ORIGIN);
-    }
+  pad(padding: Point | number, outward = true): Rect {
+    if (outward) padding = ORIGIN.subtract(padding);
+    const resultingRect = new Rect(this.topLeft.add(padding), this.bottomRight.subtract(padding));
+    if (resultingRect.checkPositiveSize()) return resultingRect;
+    else return new Rect(resultingRect.center, resultingRect.center); // Empty rect centered
   }
 
   interpolate(to: Rect, weight: number): Rect {
@@ -370,8 +361,8 @@ export class Rect {
 }
 
 export interface PointRectLike {
-  topLeft: PointLike;
-  bottomRight: PointLike;
+  topLeft: PointLikeDict;
+  bottomRight: PointLikeDict;
 }
 export interface SideRectLike {
   top: number;
@@ -388,7 +379,7 @@ export interface SizeRectLike {
 
 export type TupleLikeRect = [[number, number], [number, number]];
 
-export type RectLike = PointRectLike | SideRectLike | SizeRectLike | TupleLikeRect | PointLike | Rect;
+export type RectLike = PointRectLike | SideRectLike | SizeRectLike | TupleLikeRect | PointLikeDict | Rect;
 
 export function asRect(r: RectLike): Rect {
   if (r instanceof Rect) return r;
@@ -476,7 +467,7 @@ export class TransformMatrix {
 
   apply(p: Point): Point;
   apply(r: Rect): Rect;
-  apply(p: Point | Rect | RectLike | PointLike): Point | Rect {
+  apply(p: Point | Rect | RectLike | PointLikeDict): Point | Rect {
     if ("x" in p && "y" in p)
       return new Point(this.yy * p.y + this.yx * p.x + this.ty, this.xy * p.y + this.xx * p.x + this.tx);
     return Rect.bbox(

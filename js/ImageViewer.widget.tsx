@@ -13,7 +13,7 @@ import {
 } from "./framework-glue/base";
 import { useZoomTransform } from "./utils/zoom-area-controller";
 import { ModifierKey, useCursorStore, useScenePointerEventListener } from "./utils/zoom-area-events";
-import { asPoint, asRect, Point, PointLike, Rect, RectLike } from "./utils/geometry";
+import { asPoint, asRect, Point, PointLikeDict, Rect, RectLike } from "./utils/geometry";
 import { ImageStr, parseImageString } from "./utils/image";
 
 import { fieldRect } from "./framework-glue/basic-fields";
@@ -34,7 +34,7 @@ export const ImageViewerSchema = {
   click: event<(y: number, x: number, modifiers: Set<ModifierKey>) => void>(),
   onResetView: command<(animate?: boolean) => void>(),
   onSetView: command<(rect: RectLike, animate: boolean, allow_zoom: "in-out" | "in" | "out" | "none") => void>(),
-  onCenterView: command<(center: PointLike, animate?: boolean) => void>(),
+  onCenterView: command<(center: PointLikeDict, animate?: boolean) => void>(),
 } satisfies ModelSchema;
 
 const [createImageViewerStore, imgViewStore] = createNeoscopeStore(ImageViewerSchema);

@@ -1,11 +1,11 @@
 import { useEffect, useRef } from "react";
-import { Point, PointLike } from "./geometry";
+import { Point, PointLikeDict } from "./geometry";
 import { ZoomAreaController, ZoomAreaState } from "./zoom-area-controller";
 import { createInstanciatedStore } from "./zustand";
 
 type CursorStore = {
-  cursorPos: PointLike | null;
-  setCursorPos: (pos: PointLike | null) => void;
+  cursorPos: PointLikeDict | null;
+  setCursorPos: (pos: PointLikeDict | null) => void;
 };
 export const useCursorStore = createInstanciatedStore<CursorStore>("Viewer2D.cursor", (set) => ({
   cursorPos: null,
