@@ -19,17 +19,27 @@ class LayerOpacitySlider(BaseWidgetModel, widget="LayerOpacitySlider"):
     """Slider widget controlling opacity and visibility for one or multiple 2D layers simultaneously."""
 
     targets: list[LayerTarget] = pydantic.Field(default_factory=list)
+
     label: str = ""
+    """ Optional label for the slider displayed between the visibility toggle button and the slider."""
+
+    show_percentage: bool = True
+    """ Whether to show the opacity percentage next to the slider. Defaults to True."""
 
     @overload
-    def __init__(self, layers: BaseLayer2D | Sequence[BaseLayer2D], /, *, label: str | None = None) -> None: ...
+    def __init__(
+        self, layers: BaseLayer2D | Sequence[BaseLayer2D], /, *, label: str | None = None, show_percentage: bool = True
+    ) -> None: ...
     @overload
-    def __init__(self, *, targets: Sequence[LayerTarget | dict[str, str]] = (), label: str = "") -> None: ...
+    def __init__(
+        self, *, targets: Sequence[LayerTarget | dict[str, str]] = (), label: str = "", show_percentage: bool = True
+    ) -> None: ...
     def __init__(
         self,
         layers: BaseLayer2D | Sequence[BaseLayer2D] | None = None,
         *,
         label: str | None = None,
+        show_percentage: bool = True,
         **kwargs: Any,
     ) -> None:
         if layers is not None:
@@ -45,6 +55,7 @@ class LayerOpacitySlider(BaseWidgetModel, widget="LayerOpacitySlider"):
                 resolved.append(LayerTarget(widget_id=parent.widget_id, layer_name=layer._name.split(".", 1)[1]))
 
             kwargs.setdefault("targets", resolved)
+            kwargs.setdefault("show_percentage", show_percentage)
             kwargs.setdefault("label", label if label is not None else resolved[0].layer_name)
         elif label is not None:
             kwargs.setdefault("label", label)

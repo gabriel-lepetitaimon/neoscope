@@ -9,6 +9,7 @@ import {
   useExternalWidget,
 } from "./framework-glue/base";
 import { findWidgetHandle } from "./framework-glue/neoscopeStore";
+import { Slider } from "./components/Slider";
 
 /*************************************************************************
  *  === LayerOpacitySlider MODEL ===
@@ -18,22 +19,23 @@ export interface LayerTarget {
   layer_name: string;
 }
 
-type LayerViewModel = {
-  layers?: Record<string, { opacity?: number; visibility?: boolean }>;
-};
-
 export const LayerOpacitySliderSchema = {
   ...BaseWidgetSchema,
   targets: field<LayerTarget[]>(() => []),
   label: field<string>(""),
+  show_percentage: field<boolean>(true),
 } satisfies ModelSchema;
 const [createSliderStore, sliderStore] = createNeoscopeStore(LayerOpacitySliderSchema);
 
 /*************************************************************************
  *  === LayerOpacitySlider COMPONENT ===
  *************************************************************************/
+type LayerViewModel = {
+  layers?: Record<string, { opacity?: number; visibility?: boolean }>;
+};
+
 export const LayerOpacitySlider: React.FC = () => {
-  const { targets, label } = sliderStore.use();
+  const { targets, label, show_percentage } = sliderStore.use();
   const primary = targets[0];
   const firstHandle = useExternalWidget<LayerViewModel>(primary?.widget_id);
 
@@ -93,10 +95,9 @@ export const LayerOpacitySlider: React.FC = () => {
     }
   };
 
-  const handleOpacityChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const nextOpacity = parseFloat(e.target.value);
-    setLayerState((prev) => (prev ? { ...prev, opacity: nextOpacity } : null));
-    updateAllTargets((name) => ({ [`layers.${name}.opacity`]: nextOpacity }));
+  const handleOpacityChange = (percent: number) => {
+    setLayerState((prev) => (prev ? { ...prev, opacity: percent } : null));
+    updateAllTargets((name) => ({ [`layers.${name}.opacity`]: percent }));
   };
 
   const handleToggleVisibility = () => {
@@ -125,36 +126,39 @@ export const LayerOpacitySlider: React.FC = () => {
       >
         {layerState.visibility ? <Eye size={16} /> : <EyeOff size={16} />}
       </button>
-      <label
-        style={{
-          minWidth: "85px",
-          fontWeight: 500,
-          opacity: layerState.visibility ? 1 : 0.5,
-        }}
-      >
-        {label || primary.layer_name}
-      </label>
-      <input
-        type="range"
+      {label && (
+        <label
+          style={{
+            minWidth: "85px",
+            fontWeight: 500,
+            opacity: layerState.visibility ? 1 : 0.5,
+          }}
+        >
+          {label}
+        </label>
+      )}
+      <Slider
+        value={layerState.opacity}
         min={0}
         max={1}
         step={0.01}
-        value={layerState.opacity}
-        onPointerDown={startInteraction}
-        onBlur={endInteraction}
+        dimmed={!layerState.visibility}
+        onInteractionStart={startInteraction}
+        onInteractionEnd={endInteraction}
         onChange={handleOpacityChange}
-        style={{ flex: 1, opacity: layerState.visibility ? 1 : 0.45 }}
       />
-      <span
-        style={{
-          minWidth: "42px",
-          textAlign: "right",
-          fontVariantNumeric: "tabular-nums",
-          opacity: layerState.visibility ? 1 : 0.5,
-        }}
-      >
-        {Math.round(layerState.opacity * 100)}%
-      </span>
+
+      {show_percentage && (
+        <span
+          style={{
+            minWidth: "42px",
+            textAlign: "right",
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          {Math.round(layerState.opacity * 100)}%
+        </span>
+      )}
     </div>
   );
 };

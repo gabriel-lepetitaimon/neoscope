@@ -1,0 +1,90 @@
+.neoscope-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  min-width: 60px;
+  height: 4px;
+  border-radius: 999px;
+  outline: none;
+  cursor: pointer;
+  background: linear-gradient(
+    to right,
+    var(--neoscope-highlight-color) 0%,
+    var(--neoscope-highlight-color) var(--slider-percent, 0%),
+    var(--neoscope-dim-background-color) var(--slider-percent, 0%),
+    var(--neoscope-dim-background-color) 100%
+  );
+  transition: opacity 150ms ease;
+}
+
+.neoscope-slider:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+/* === WebKit (Chrome, Edge, Safari) === */
+.neoscope-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: transparent;
+}
+
+.neoscope-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--neoscope-highlight-color);
+  border: none;
+  margin-top: -4px;
+  cursor: grab;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+.neoscope-slider:not(:disabled):hover::-webkit-slider-thumb,
+.neoscope-slider:not(:disabled):focus-visible::-webkit-slider-thumb {
+  transform: scale(1.18);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--neoscope-highlight-color) 18%, transparent);
+}
+
+.neoscope-slider:not(:disabled):active::-webkit-slider-thumb {
+  cursor: grabbing;
+  transform: scale(1.25);
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--neoscope-highlight-color) 28%, transparent);
+}
+
+/* === Firefox === */
+.neoscope-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--neoscope-dim-background-color);
+}
+
+.neoscope-slider::-moz-range-progress {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--neoscope-highlight-color);
+}
+
+.neoscope-slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--neoscope-highlight-color);
+  border: none;
+  cursor: grab;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+.neoscope-slider:not(:disabled):hover::-moz-range-thumb,
+.neoscope-slider:not(:disabled):focus-visible::-moz-range-thumb {
+  transform: scale(1.18);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--neoscope-highlight-color) 18%, transparent);
+}
+
+.neoscope-slider:not(:disabled):active::-moz-range-thumb {
+  cursor: grabbing;
+  transform: scale(1.25);
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--neoscope-highlight-color) 28%, transparent);
+}

@@ -16118,14 +16118,70 @@ const BaseWidgetSchema = {
 ({
   widget_type: field("")
 });
+const Slider = ({
+  value,
+  min = 0,
+  max = 1,
+  step = 0.01,
+  disabled = false,
+  dimmed = false,
+  className,
+  style,
+  onChange,
+  onInteractionStart,
+  onInteractionEnd
+}) => {
+  const isInteractingRef = reactExports.useRef(false);
+  const startCbRef = reactExports.useRef(onInteractionStart);
+  const endCbRef = reactExports.useRef(onInteractionEnd);
+  startCbRef.current = onInteractionStart;
+  endCbRef.current = onInteractionEnd;
+  const endInteraction = reactExports.useCallback(() => {
+    window.removeEventListener("pointerup", endInteraction);
+    if (isInteractingRef.current) {
+      isInteractingRef.current = false;
+      endCbRef.current?.();
+    }
+  }, []);
+  const startInteraction = () => {
+    if (disabled || isInteractingRef.current) return;
+    isInteractingRef.current = true;
+    startCbRef.current?.();
+    window.addEventListener("pointerup", endInteraction);
+  };
+  reactExports.useEffect(() => endInteraction, [endInteraction]);
+  const span = max - min;
+  const ratio = span > 0 ? Math.min(1, Math.max(0, (value - min) / span)) : 0;
+  return /* @__PURE__ */ jsxRuntimeExports.jsx(
+    "input",
+    {
+      type: "range",
+      className: className ? `neoscope-slider ${className}` : "neoscope-slider",
+      min,
+      max,
+      step,
+      disabled,
+      value,
+      onPointerDown: startInteraction,
+      onBlur: endInteraction,
+      onChange: (e) => onChange(parseFloat(e.target.value)),
+      style: {
+        "--slider-percent": `${ratio * 100}%`,
+        opacity: dimmed ? 0.45 : void 0,
+        ...style
+      }
+    }
+  );
+};
 const LayerOpacitySliderSchema = {
   ...BaseWidgetSchema,
   targets: field(() => []),
-  label: field("")
+  label: field(""),
+  show_percentage: field(true)
 };
 const [createSliderStore, sliderStore] = createNeoscopeStore(LayerOpacitySliderSchema);
 const LayerOpacitySlider = () => {
-  const { targets, label } = sliderStore.use();
+  const { targets, label, show_percentage } = sliderStore.use();
   const primary = targets[0];
   const firstHandle = useExternalWidget(primary?.widget_id);
   const [layerState, setLayerState] = reactExports.useState(null);
@@ -16174,10 +16230,9 @@ const LayerOpacitySlider = () => {
       handle?.set(buildPatch(t.layer_name));
     }
   };
-  const handleOpacityChange = (e) => {
-    const nextOpacity = parseFloat(e.target.value);
-    setLayerState((prev) => prev ? { ...prev, opacity: nextOpacity } : null);
-    updateAllTargets((name) => ({ [`layers.${name}.opacity`]: nextOpacity }));
+  const handleOpacityChange = (percent) => {
+    setLayerState((prev) => prev ? { ...prev, opacity: percent } : null);
+    updateAllTargets((name) => ({ [`layers.${name}.opacity`]: percent }));
   };
   const handleToggleVisibility = () => {
     const nextVisibility = !layerState.visibility;
@@ -16205,7 +16260,7 @@ const LayerOpacitySlider = () => {
         children: layerState.visibility ? /* @__PURE__ */ jsxRuntimeExports.jsx(Eye, { size: 16 }) : /* @__PURE__ */ jsxRuntimeExports.jsx(EyeOff, { size: 16 })
       }
     ),
-    /* @__PURE__ */ jsxRuntimeExports.jsx(
+    label && /* @__PURE__ */ jsxRuntimeExports.jsx(
       "label",
       {
         style: {
@@ -16213,31 +16268,29 @@ const LayerOpacitySlider = () => {
           fontWeight: 500,
           opacity: layerState.visibility ? 1 : 0.5
         },
-        children: label || primary.layer_name
+        children: label
       }
     ),
     /* @__PURE__ */ jsxRuntimeExports.jsx(
-      "input",
+      Slider,
       {
-        type: "range",
+        value: layerState.opacity,
         min: 0,
         max: 1,
         step: 0.01,
-        value: layerState.opacity,
-        onPointerDown: startInteraction,
-        onBlur: endInteraction,
-        onChange: handleOpacityChange,
-        style: { flex: 1, opacity: layerState.visibility ? 1 : 0.45 }
+        dimmed: !layerState.visibility,
+        onInteractionStart: startInteraction,
+        onInteractionEnd: endInteraction,
+        onChange: handleOpacityChange
       }
     ),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs(
+    show_percentage && /* @__PURE__ */ jsxRuntimeExports.jsxs(
       "span",
       {
         style: {
           minWidth: "42px",
           textAlign: "right",
-          fontVariantNumeric: "tabular-nums",
-          opacity: layerState.visibility ? 1 : 0.5
+          fontVariantNumeric: "tabular-nums"
         },
         children: [
           Math.round(layerState.opacity * 100),

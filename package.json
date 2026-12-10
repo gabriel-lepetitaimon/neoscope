@@ -6,6 +6,7 @@
     "build": "npm run clean && npm run build-all",
     "build-all": "for target in anywidget streamlit; do for file in js/*.widget.tsx; do npx vite build -- --input=\"$(basename \"$file\" .widget.tsx)\" --target=\"$target\" || exit 1; done; done",
     "watch-anywidget": "npx vite build --watch -- --target=anywidget",
+    "watch-streamlit": "npx vite build --watch -- --target=streamlit",
     "typecheck": "tsc --noEmit",
     "clean": "rm -rf src/neoscope/static/"
   },

@@ -16205,7 +16205,7 @@ const LayerOpacitySlider = () => {
         children: layerState.visibility ? /* @__PURE__ */ jsxRuntimeExports.jsx(Eye, { size: 16 }) : /* @__PURE__ */ jsxRuntimeExports.jsx(EyeOff, { size: 16 })
       }
     ),
-    /* @__PURE__ */ jsxRuntimeExports.jsx(
+    label && /* @__PURE__ */ jsxRuntimeExports.jsx(
       "label",
       {
         style: {
@@ -16213,7 +16213,7 @@ const LayerOpacitySlider = () => {
           fontWeight: 500,
           opacity: layerState.visibility ? 1 : 0.5
         },
-        children: label || primary.layer_name
+        children: label
       }
     ),
     /* @__PURE__ */ jsxRuntimeExports.jsx(

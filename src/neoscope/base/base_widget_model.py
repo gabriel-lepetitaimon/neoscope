@@ -16,6 +16,7 @@ _WIDGET_KEY = "__WIDGET__"
 
 if TYPE_CHECKING:
     from .anywidget import NeoscopeAnyWidget
+    from .streamlit import WidgetPersistentState
 
 
 @pydantic.dataclasses.dataclass
@@ -41,6 +42,7 @@ class BaseWidgetModel(BaseModel):
     _pending_commands: list[dict[str, Any]] = PrivateAttr(default_factory=list)
     _silence_change_notifications: ContextFlag = PrivateAttr(default_factory=ContextFlag)
     _anywidget_instance: NeoscopeAnyWidget[Self] | None = PrivateAttr(default=None)
+    _streamlit_state: WidgetPersistentState[Self] | None = PrivateAttr(default=None)
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -52,6 +54,7 @@ class BaseWidgetModel(BaseModel):
         self._pending_commands = []
         self._silence_change_notifications = ContextFlag()
         self._anywidget_instance = None
+        self._streamlit_state = None
 
     @classmethod
     def widget_name(cls) -> str:
@@ -146,6 +149,46 @@ class BaseWidgetModel(BaseModel):
         if not hasattr(cls, "_streamlit_component"):
             cls._streamlit_component = streamlit_component(cls.widget_name())
         return cls._streamlit_component
+
+    def streamlit(self, *, reset_callbacks: bool = False) -> None:
+        """Render this user-managed widget instance in Streamlit.
+
+        This method assumes that **you** own the widget's lifecycle: you instantiate the widget,
+        store it in ``st.session_state``, attach event callbacks once upon creation,
+        and mutate its fields directly in Python. Calling ``widget.streamlit()`` simply
+        mounts and synchronizes the existing widget instance with the frontend.
+
+        Warnings
+        --------
+        - **Persist the instance in ``st.session_state``**: Always store your widget in
+          ``st.session_state`` before calling ``.streamlit()``. Otherwise, a brand-new
+          widget with a new ``widget_id`` will be created on every rerun.
+        - **Do not render the same instance twice in a single rerun**: Each widget instance
+          must be rendered at most once per Streamlit script run.
+        - **Mutate before rendering**: Perform Python-side state updates before calling
+          ``widget.streamlit()`` so changes are sent to the frontend within the same rerun.
+
+        Example
+        -------
+        >>> import streamlit as st
+        >>> import neoscope as ns
+        >>>
+        >>> if "view" not in st.session_state:
+        ...     view = ns.View2D(layers={"img": ns.ImageLayer(image=img)})
+        ...     view.on_click(lambda pos: st.toast(f"Clicked at {pos}"))
+        ...     st.session_state.view = view
+        >>>
+        >>> st.session_state.view.streamlit()
+        >>> ns.LayerOpacitySlider(st.session_state.view["img"]).streamlit()
+
+        See Also
+        --------
+        render_streamlit : Streamlit-managed lifecycle where Neoscope instantiates and
+            persists the widget automatically and returns the live model on each rerun.
+        """
+        from .streamlit import render_user_streamlit
+
+        render_user_streamlit(self, reset_callbacks=reset_callbacks)
 
 
 class ViewerWidget(BaseWidgetModel):
