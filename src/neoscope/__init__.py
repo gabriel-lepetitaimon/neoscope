@@ -27,7 +27,7 @@ from .base import HelloButton
 from .base.streamlit import neoscope_routes, render_streamlit
 from .image_viewer import ImageViewer
 from .layer_opacity_slider import LayerOpacitySlider
-from .layers2d import ColorMapLayer, GraphLayer, LabelMapLayer
+from .layers2d import ColorMapLayer, GraphLayer, GroupLayer, LabelMapLayer
 from .mosaic import Mosaic
 from .view2d import View2D
 
@@ -36,6 +36,7 @@ class layers:
     Image = ColorMapLayer
     Graph = GraphLayer
     Label = LabelMapLayer
+    Group = GroupLayer
 
 
 ###################################################

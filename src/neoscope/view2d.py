@@ -9,13 +9,14 @@ from pydantic import Field
 from glakit.geometry import IntRect, Point, Rect
 
 from .base import ViewerWidget, command, event_subscribe
-from .layers2d.layer2d_base import BaseLayer2D, Layer2D
+from .layers2d.layer2d_base import BaseLayer2D, Layer2D, _LayerContainerMixin
 
 
-class View2D(ViewerWidget, widget="View2D"):
+class View2D(_LayerContainerMixin, ViewerWidget, widget="View2D"):
     """Model for the View2D widget.
 
-    Layers can be accessed, added and removed using the dictionary-like interface of the model.
+    Layers can be accessed, added and removed using the dictionary-like interface of the model,
+    including dotted paths for nested GroupLayers (e.g. ``view["group.sublayer"]``).
     """
 
     layers: dict[str, Layer2D] = Field(default_factory=dict)
@@ -67,30 +68,6 @@ class View2D(ViewerWidget, widget="View2D"):
     @command("onResetView")
     def reset_view(self, animate: bool = True) -> None:
         """Reset the view to the default zoom and position."""
-
-    def add_layer(self, name: str, layer: Layer2D) -> None:
-        """Add a layer to the image viewer.
-
-        Parameters
-        ----------
-            name (str): The name of the layer.
-            layer (Layer2D): The layer object to be added.
-        """
-        if layer.z_index is None:
-            if self.layers:
-                layer.z_index = max(layer.z_index for layer in self.layers.values() if layer.z_index is not None) + 1
-            else:
-                layer.z_index = 0
-        self.layers[name] = layer
-
-    def __setitem__(self, key, value: Layer2D) -> None:
-        self.add_layer(key, value)
-
-    def __getitem__(self, key) -> Layer2D:
-        return self.layers[key]
-
-    def __delitem__(self, key) -> None:
-        del self.layers[key]
 
 
 class View2DGroup(tuple[View2D, ...]):

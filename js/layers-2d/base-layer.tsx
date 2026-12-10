@@ -3,7 +3,7 @@ import { field, InferModel } from "../framework-glue/base";
 import { Property } from "csstype";
 import { fieldTransformOrRect } from "../framework-glue/basic-fields";
 import { Rect } from "../utils/geometry";
-import { privateField } from "../framework-glue/neoscopeStore";
+import { privateField, StoreBySchema } from "../framework-glue/neoscopeStore";
 
 // ==========================================
 //   --- BASE LAYER 2D Schema ---
@@ -28,18 +28,20 @@ const BASE_LAYER_KEYS = new Set(Object.keys(BaseLayer2DSchema));
 export interface LayerComponent<S extends BaseLayer2D = BaseLayer2D> extends React.NamedExoticComponent<{
   model: InferModel<S>;
   pixelSize: number;
+  store: StoreBySchema<S>;
 }> {
   useBbox: (model: InferModel<S>) => Rect;
+  rerenderOnPixelSizeChange: (prev: number, next: number, model: InferModel<S>) => boolean;
 }
 
 export interface MemoLayerOptions<S extends BaseLayer2D> {
   name?: string;
   useBbox: (model: InferModel<S>) => Rect;
-  rerenderOnPixelSizeChange?: (prev: number, next: number) => boolean;
+  rerenderOnPixelSizeChange?: (prev: number, next: number, model: InferModel<S>) => boolean;
 }
 
 export function memoLayer<S extends BaseLayer2D>(
-  Component: React.ComponentType<{ model: InferModel<S>; pixelSize: number }>,
+  Component: React.ComponentType<{ model: InferModel<S>; store: StoreBySchema<S>; pixelSize: number }>,
   options: MemoLayerOptions<S>,
 ): LayerComponent<S> {
   const { name, useBbox, rerenderOnPixelSizeChange = () => true } = options;
@@ -53,7 +55,7 @@ export function memoLayer<S extends BaseLayer2D>(
       // 1. If pixelSize has changed and the rerenderOnPixelSizeChange function returns true, we should re-render
       if (
         prevProps.pixelSize !== nextProps.pixelSize &&
-        rerenderOnPixelSizeChange(prevProps.pixelSize, nextProps.pixelSize)
+        rerenderOnPixelSizeChange(prevProps.pixelSize, nextProps.pixelSize, nextProps.model as InferModel<S>)
       )
         return false;
 
@@ -74,10 +76,10 @@ export function memoLayer<S extends BaseLayer2D>(
     },
   ) as unknown as LayerComponent<S>;
 
-  if (name) {
-    Memoized.displayName = name;
-  }
+  if (name) Memoized.displayName = name;
+
   Memoized.useBbox = useBbox;
+  Memoized.rerenderOnPixelSizeChange = rerenderOnPixelSizeChange;
 
   return Memoized;
 }

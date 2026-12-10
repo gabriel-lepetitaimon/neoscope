@@ -16,7 +16,7 @@ import { Slider } from "./components/Slider";
  *************************************************************************/
 export interface LayerTarget {
   widget_id: string;
-  layer_name: string;
+  layer_path: string;
 }
 
 export const LayerOpacitySliderSchema = {
@@ -42,13 +42,13 @@ export const LayerOpacitySlider: React.FC = () => {
   const [layerState, setLayerState] = React.useState<{ opacity: number; visibility: boolean } | null>(null);
 
   React.useEffect(() => {
-    if (!firstHandle || !primary?.layer_name) {
+    if (!firstHandle || !primary?.layer_path) {
       setLayerState(null);
       return;
     }
 
     const readFirstHandle = () => {
-      const layer = firstHandle.get()?.layers?.[primary.layer_name];
+      const layer = getAtPath(firstHandle.get(), primary.layer_path);
       if (!layer) return null;
       return { opacity: layer.opacity ?? 1, visibility: layer.visibility ?? true };
     };
@@ -83,7 +83,7 @@ export const LayerOpacitySlider: React.FC = () => {
   if (!firstHandle || !layerState) {
     return (
       <div style={{ padding: "6px 10px", opacity: 0.6, fontSize: "0.9em" }}>
-        Calque « {label || primary?.layer_name || "?"} » introuvable
+        Calque « {label || primary?.layer_path || "?"} » introuvable
       </div>
     );
   }
@@ -91,19 +91,19 @@ export const LayerOpacitySlider: React.FC = () => {
   const updateAllTargets = (buildPatch: (layerName: string) => Record<string, any>) => {
     for (const t of targets) {
       const handle = findWidgetHandle<LayerViewModel>(t.widget_id);
-      handle?.set(buildPatch(t.layer_name));
+      handle?.set(buildPatch(t.layer_path));
     }
   };
 
   const handleOpacityChange = (percent: number) => {
     setLayerState((prev) => (prev ? { ...prev, opacity: percent } : null));
-    updateAllTargets((name) => ({ [`layers.${name}.opacity`]: percent }));
+    updateAllTargets((path) => ({ [`${path}.opacity`]: percent }));
   };
 
   const handleToggleVisibility = () => {
     const nextVisibility = !layerState.visibility;
     setLayerState((prev) => (prev ? { ...prev, visibility: nextVisibility } : null));
-    updateAllTargets((name) => ({ [`layers.${name}.visibility`]: nextVisibility }));
+    updateAllTargets((path) => ({ [`${path}.visibility`]: nextVisibility }));
   };
 
   return (
@@ -162,5 +162,13 @@ export const LayerOpacitySlider: React.FC = () => {
     </div>
   );
 };
+
+function getAtPath(obj: any, path: string): any {
+  let curr = obj;
+  for (const seg of path.split(".")) {
+    curr = curr?.[seg];
+  }
+  return curr;
+}
 
 export default createNeoscopeRenderer(() => <LayerOpacitySlider />, createSliderStore);

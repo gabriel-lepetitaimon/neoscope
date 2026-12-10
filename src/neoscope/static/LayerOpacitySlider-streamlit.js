@@ -14841,12 +14841,12 @@ function createNeoscopeStore(rawSchema) {
 }
 function createScopedHelpers(store, prefix) {
   const segments = prefix ? prefix.split(".") : [];
-  const getAtPath = (rootState) => {
+  const getAtPath2 = (rootState) => {
     let curr = rootState;
     for (const seg of segments) curr = curr?.[seg];
     return curr;
   };
-  const scopedGet = () => getAtPath(store.getState());
+  const scopedGet = () => getAtPath2(store.getState());
   const scopedSet = (partial) => {
     if (segments.length === 0) {
       store.setState((rootState) => {
@@ -14857,7 +14857,7 @@ function createScopedHelpers(store, prefix) {
       return;
     }
     store.setState((rootState) => {
-      const prevSub = getAtPath(rootState);
+      const prevSub = getAtPath2(rootState);
       const patch = typeof partial === "function" ? partial(prevSub) : partial;
       if (!patch || !hasShallowDiff(prevSub, patch)) return rootState;
       const nextRoot = { ...rootState };
@@ -16186,12 +16186,12 @@ const LayerOpacitySlider = () => {
   const firstHandle = useExternalWidget(primary?.widget_id);
   const [layerState, setLayerState] = reactExports.useState(null);
   reactExports.useEffect(() => {
-    if (!firstHandle || !primary?.layer_name) {
+    if (!firstHandle || !primary?.layer_path) {
       setLayerState(null);
       return;
     }
     const readFirstHandle = () => {
-      const layer = firstHandle.get()?.layers?.[primary.layer_name];
+      const layer = getAtPath(firstHandle.get(), primary.layer_path);
       if (!layer) return null;
       return { opacity: layer.opacity ?? 1, visibility: layer.visibility ?? true };
     };
@@ -16220,24 +16220,24 @@ const LayerOpacitySlider = () => {
   if (!firstHandle || !layerState) {
     return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { padding: "6px 10px", opacity: 0.6, fontSize: "0.9em" }, children: [
       "Calque « ",
-      label || primary?.layer_name || "?",
+      label || primary?.layer_path || "?",
       " » introuvable"
     ] });
   }
   const updateAllTargets = (buildPatch) => {
     for (const t of targets) {
       const handle = findWidgetHandle(t.widget_id);
-      handle?.set(buildPatch(t.layer_name));
+      handle?.set(buildPatch(t.layer_path));
     }
   };
   const handleOpacityChange = (percent) => {
     setLayerState((prev) => prev ? { ...prev, opacity: percent } : null);
-    updateAllTargets((name) => ({ [`layers.${name}.opacity`]: percent }));
+    updateAllTargets((path) => ({ [`${path}.opacity`]: percent }));
   };
   const handleToggleVisibility = () => {
     const nextVisibility = !layerState.visibility;
     setLayerState((prev) => prev ? { ...prev, visibility: nextVisibility } : null);
-    updateAllTargets((name) => ({ [`layers.${name}.visibility`]: nextVisibility }));
+    updateAllTargets((path) => ({ [`${path}.visibility`]: nextVisibility }));
   };
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { display: "flex", alignItems: "center", gap: "8px", padding: "6px 10px" }, children: [
     /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -16300,6 +16300,13 @@ const LayerOpacitySlider = () => {
     )
   ] });
 };
+function getAtPath(obj, path) {
+  let curr = obj;
+  for (const seg of path.split(".")) {
+    curr = curr?.[seg];
+  }
+  return curr;
+}
 const LayerOpacitySlider_widget = createNeoscopeRenderer(() => /* @__PURE__ */ jsxRuntimeExports.jsx(LayerOpacitySlider, {}), createSliderStore);
 export {
   LayerOpacitySlider,

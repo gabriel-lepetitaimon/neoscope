@@ -1,21 +1,10 @@
 import React from "react";
 import { ColorMapLayer, ColorMapSchema, LabelMapLayer, LabelMapSchema } from "./map2d";
-import { InferModel, NeoscopeBoundStore, StoreBySchema, shallow } from "../framework-glue/base";
-import { BaseLayer2D, LayerComponent } from "./base-layer";
+import { InferModel, NeoscopeBoundStore, StoreBySchema, recordOfDiscriminated, shallow } from "../framework-glue/base";
+import { BaseLayer2D, BaseLayer2DSchema, LayerComponent, memoLayer } from "./base-layer";
 import { GraphLayer, GraphSchema } from "./graph";
 import { Rect, TransformMatrix } from "../utils/geometry";
-
-export const LayerSchemas = {
-  ColorMap: ColorMapSchema,
-  LabelMap: LabelMapSchema,
-  Graph: GraphSchema,
-} as const;
-
-const LAYER_COMPONENTS: Record<keyof typeof LayerSchemas, LayerComponent<any>> = {
-  ColorMap: ColorMapLayer,
-  LabelMap: LabelMapLayer,
-  Graph: GraphLayer,
-};
+import { model, RecordDiscriminatedDef } from "../framework-glue/neoscopeStore";
 
 export type LayersRecordStore = NeoscopeBoundStore<Record<string, InferModel<BaseLayer2D>>>;
 
@@ -26,11 +15,6 @@ interface LayersRendererProps {
 }
 
 export function LayersRenderer({ layersStore, sceneDomain, pixelSize }: LayersRendererProps) {
-  const sortedNames = layersStore.use(
-    (layers) => Object.keys(layers).sort((a, b) => layers[a].z_index - layers[b].z_index),
-    shallow,
-  );
-
   const UI_MIN_SCALE = 0.4,
     UI_MAX_SCALE = 2.5,
     UI_SCALE_EXP = 0.2; // 0 = Pure view scale, 1 = Pure scene scale
@@ -70,14 +54,84 @@ export function LayersRenderer({ layersStore, sceneDomain, pixelSize }: LayersRe
         </filter>
       </defs>
 
-      {sortedNames.map((name) => (
-        <LayerItem key={name} name={name} layerStore={layersStore.sub(name)} pixelSize={pixelSize} />
-      ))}
+      <LayersList layersStore={layersStore} pixelSize={pixelSize} />
     </svg>
   );
 }
 
-const LayerItem = React.memo(function LayerItem({
+// ==========================================
+//   --- GROUP LAYER ---
+// ==========================================
+export type GroupLayerSchema = typeof BaseLayer2DSchema & {
+  layers: RecordDiscriminatedDef<"layer_type", Record<string, BaseLayer2D>>;
+};
+
+export const GroupSchema: GroupLayerSchema = {
+  ...BaseLayer2DSchema,
+  layers: recordOfDiscriminated("layer_type", {} as Record<string, BaseLayer2D>),
+};
+
+export const GroupLayer = memoLayer<GroupLayerSchema>(
+  function GroupLayer({ store, pixelSize }) {
+    return <LayersList layersStore={store.sub("layers")} pixelSize={pixelSize} />;
+  },
+  {
+    name: "GroupLayer",
+    rerenderOnPixelSizeChange: (prev, next, model) =>
+      Object.values(model.layers).some((child) => {
+        const comp = LAYER_COMPONENTS[child.layer_type as keyof typeof LayerSchemas];
+        return comp ? comp.rerenderOnPixelSizeChange(prev, next, child) : true;
+      }),
+    useBbox: (model) => {
+      let bbox = Rect.EMPTY;
+      for (const child of Object.values(model.layers)) {
+        if (child._bbox && !child._bbox.isEmpty()) {
+          bbox = bbox.isEmpty() ? child._bbox : bbox.union(child._bbox);
+        }
+      }
+      return bbox;
+    },
+  },
+);
+
+export const LayerSchemas = {
+  ColorMap: ColorMapSchema,
+  LabelMap: LabelMapSchema,
+  Graph: GraphSchema,
+  Group: GroupSchema,
+};
+GroupSchema.layers.schemas = Object.fromEntries(Object.entries(LayerSchemas).map(([k, s]) => [k, model(s)])) as Record<
+  string,
+  BaseLayer2D
+>;
+
+const LAYER_COMPONENTS: Record<keyof typeof LayerSchemas, LayerComponent<any>> = {
+  ColorMap: ColorMapLayer,
+  LabelMap: LabelMapLayer,
+  Graph: GraphLayer,
+  Group: GroupLayer,
+};
+
+// ==========================================
+//   --- LayersList and LayerItem ---
+// ==========================================
+
+function LayersList({ layersStore, pixelSize }: { layersStore: LayersRecordStore; pixelSize: number }) {
+  const sortedNames = layersStore.use(
+    (layers) => Object.keys(layers).sort((a, b) => (layers[a].z_index ?? 0) - (layers[b].z_index ?? 0)),
+    shallow,
+  );
+
+  return (
+    <>
+      {sortedNames.map((name) => (
+        <LayerItem key={name} name={name} layerStore={layersStore.sub(name)} pixelSize={pixelSize} />
+      ))}
+    </>
+  );
+}
+
+export const LayerItem = React.memo(function LayerItem({
   name,
   layerStore,
   pixelSize,
@@ -119,9 +173,9 @@ const LayerItem = React.memo(function LayerItem({
       transform={matrix.toCSSMatrix()}
       style={{ mixBlendMode: model.blend_mode }}
       opacity={model.opacity}
-      visibility={model.visibility ? "visible" : "hidden"}
+      visibility={model.visibility ? "inherit" : "hidden"}
     >
-      <LayerComponent model={model} pixelSize={pixelSize} />
+      <LayerComponent model={model} store={layerStore} pixelSize={pixelSize} />
     </g>
   );
 });

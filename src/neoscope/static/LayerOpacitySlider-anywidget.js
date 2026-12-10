@@ -14841,12 +14841,12 @@ function createNeoscopeStore(rawSchema) {
 }
 function createScopedHelpers(store, prefix) {
   const segments = prefix ? prefix.split(".") : [];
-  const getAtPath = (rootState) => {
+  const getAtPath2 = (rootState) => {
     let curr = rootState;
     for (const seg of segments) curr = curr?.[seg];
     return curr;
   };
-  const scopedGet = () => getAtPath(store.getState());
+  const scopedGet = () => getAtPath2(store.getState());
   const scopedSet = (partial) => {
     if (segments.length === 0) {
       store.setState((rootState) => {
@@ -14857,7 +14857,7 @@ function createScopedHelpers(store, prefix) {
       return;
     }
     store.setState((rootState) => {
-      const prevSub = getAtPath(rootState);
+      const prevSub = getAtPath2(rootState);
       const patch = typeof partial === "function" ? partial(prevSub) : partial;
       if (!patch || !hasShallowDiff(prevSub, patch)) return rootState;
       const nextRoot = { ...rootState };
@@ -16118,24 +16118,80 @@ const BaseWidgetSchema = {
 ({
   widget_type: field("")
 });
+const Slider = ({
+  value,
+  min = 0,
+  max = 1,
+  step = 0.01,
+  disabled = false,
+  dimmed = false,
+  className,
+  style,
+  onChange,
+  onInteractionStart,
+  onInteractionEnd
+}) => {
+  const isInteractingRef = reactExports.useRef(false);
+  const startCbRef = reactExports.useRef(onInteractionStart);
+  const endCbRef = reactExports.useRef(onInteractionEnd);
+  startCbRef.current = onInteractionStart;
+  endCbRef.current = onInteractionEnd;
+  const endInteraction = reactExports.useCallback(() => {
+    window.removeEventListener("pointerup", endInteraction);
+    if (isInteractingRef.current) {
+      isInteractingRef.current = false;
+      endCbRef.current?.();
+    }
+  }, []);
+  const startInteraction = () => {
+    if (disabled || isInteractingRef.current) return;
+    isInteractingRef.current = true;
+    startCbRef.current?.();
+    window.addEventListener("pointerup", endInteraction);
+  };
+  reactExports.useEffect(() => endInteraction, [endInteraction]);
+  const span = max - min;
+  const ratio = span > 0 ? Math.min(1, Math.max(0, (value - min) / span)) : 0;
+  return /* @__PURE__ */ jsxRuntimeExports.jsx(
+    "input",
+    {
+      type: "range",
+      className: className ? `neoscope-slider ${className}` : "neoscope-slider",
+      min,
+      max,
+      step,
+      disabled,
+      value,
+      onPointerDown: startInteraction,
+      onBlur: endInteraction,
+      onChange: (e) => onChange(parseFloat(e.target.value)),
+      style: {
+        "--slider-percent": `${ratio * 100}%`,
+        opacity: dimmed ? 0.45 : void 0,
+        ...style
+      }
+    }
+  );
+};
 const LayerOpacitySliderSchema = {
   ...BaseWidgetSchema,
   targets: field(() => []),
-  label: field("")
+  label: field(""),
+  show_percentage: field(true)
 };
 const [createSliderStore, sliderStore] = createNeoscopeStore(LayerOpacitySliderSchema);
 const LayerOpacitySlider = () => {
-  const { targets, label } = sliderStore.use();
+  const { targets, label, show_percentage } = sliderStore.use();
   const primary = targets[0];
   const firstHandle = useExternalWidget(primary?.widget_id);
   const [layerState, setLayerState] = reactExports.useState(null);
   reactExports.useEffect(() => {
-    if (!firstHandle || !primary?.layer_name) {
+    if (!firstHandle || !primary?.layer_path) {
       setLayerState(null);
       return;
     }
     const readFirstHandle = () => {
-      const layer = firstHandle.get()?.layers?.[primary.layer_name];
+      const layer = getAtPath(firstHandle.get(), primary.layer_path);
       if (!layer) return null;
       return { opacity: layer.opacity ?? 1, visibility: layer.visibility ?? true };
     };
@@ -16164,25 +16220,24 @@ const LayerOpacitySlider = () => {
   if (!firstHandle || !layerState) {
     return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { padding: "6px 10px", opacity: 0.6, fontSize: "0.9em" }, children: [
       "Calque « ",
-      label || primary?.layer_name || "?",
+      label || primary?.layer_path || "?",
       " » introuvable"
     ] });
   }
   const updateAllTargets = (buildPatch) => {
     for (const t of targets) {
       const handle = findWidgetHandle(t.widget_id);
-      handle?.set(buildPatch(t.layer_name));
+      handle?.set(buildPatch(t.layer_path));
     }
   };
-  const handleOpacityChange = (e) => {
-    const nextOpacity = parseFloat(e.target.value);
-    setLayerState((prev) => prev ? { ...prev, opacity: nextOpacity } : null);
-    updateAllTargets((name) => ({ [`layers.${name}.opacity`]: nextOpacity }));
+  const handleOpacityChange = (percent) => {
+    setLayerState((prev) => prev ? { ...prev, opacity: percent } : null);
+    updateAllTargets((path) => ({ [`${path}.opacity`]: percent }));
   };
   const handleToggleVisibility = () => {
     const nextVisibility = !layerState.visibility;
     setLayerState((prev) => prev ? { ...prev, visibility: nextVisibility } : null);
-    updateAllTargets((name) => ({ [`layers.${name}.visibility`]: nextVisibility }));
+    updateAllTargets((path) => ({ [`${path}.visibility`]: nextVisibility }));
   };
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { display: "flex", alignItems: "center", gap: "8px", padding: "6px 10px" }, children: [
     /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -16217,27 +16272,25 @@ const LayerOpacitySlider = () => {
       }
     ),
     /* @__PURE__ */ jsxRuntimeExports.jsx(
-      "input",
+      Slider,
       {
-        type: "range",
+        value: layerState.opacity,
         min: 0,
         max: 1,
         step: 0.01,
-        value: layerState.opacity,
-        onPointerDown: startInteraction,
-        onBlur: endInteraction,
-        onChange: handleOpacityChange,
-        style: { flex: 1, opacity: layerState.visibility ? 1 : 0.45 }
+        dimmed: !layerState.visibility,
+        onInteractionStart: startInteraction,
+        onInteractionEnd: endInteraction,
+        onChange: handleOpacityChange
       }
     ),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs(
+    show_percentage && /* @__PURE__ */ jsxRuntimeExports.jsxs(
       "span",
       {
         style: {
           minWidth: "42px",
           textAlign: "right",
-          fontVariantNumeric: "tabular-nums",
-          opacity: layerState.visibility ? 1 : 0.5
+          fontVariantNumeric: "tabular-nums"
         },
         children: [
           Math.round(layerState.opacity * 100),
@@ -16247,6 +16300,13 @@ const LayerOpacitySlider = () => {
     )
   ] });
 };
+function getAtPath(obj, path) {
+  let curr = obj;
+  for (const seg of path.split(".")) {
+    curr = curr?.[seg];
+  }
+  return curr;
+}
 const LayerOpacitySlider_widget = createNeoscopeRenderer(() => /* @__PURE__ */ jsxRuntimeExports.jsx(LayerOpacitySlider, {}), createSliderStore);
 export {
   LayerOpacitySlider,

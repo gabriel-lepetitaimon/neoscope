@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
 from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import Field, SerializeAsAny, WrapValidator
@@ -78,3 +81,80 @@ def validate_layer(value: Any, handler: Any) -> BaseLayer2D:
 
 # On crée un type réutilisable combinant validation dynamique et sérialisation complète
 Layer2D = Annotated[SerializeAsAny[BaseLayer2D], WrapValidator(validate_layer)]
+
+
+#################################################################################
+## GroupLayer and _LayerContainerMixin
+#################################################################################
+class _LayerContainerMixin:
+    """Shared nested path indexing (`'group.sublayer'`) for View2D and GroupLayer."""
+
+    layers: dict[str, BaseLayer2D]
+
+    def _resolve_layer_parent(self, key: str, *, create_parent: bool = False) -> tuple[_LayerContainerMixin, str]:
+        if "." not in key:
+            return self, key
+        head, tail = key.split(".", 1)
+        if head in self.layers:
+            child = self.layers[head]
+        elif create_parent:
+            child = GroupLayer()
+            self.layers[head] = child
+        else:
+            raise KeyError(f"Layer '{head}' not found.")
+        if not isinstance(child, _LayerContainerMixin):
+            raise TypeError(f"Layer '{head}' ({type(child).__name__}) is not a GroupLayer and cannot contain '{tail}'.")
+        return child._resolve_layer_parent(tail, create_parent=create_parent)
+
+    def add_layer(self, name: str, layer: BaseLayer2D) -> None:
+        target, leaf = self._resolve_layer_parent(name, create_parent=True)
+        if layer.z_index is None:
+            existing_z = [lyr.z_index for lyr in target.layers.values() if lyr.z_index is not None]
+            layer.z_index = max(existing_z) + 1 if existing_z else 0
+        target.layers[leaf] = layer
+
+    def __setitem__(self, key: str, value: BaseLayer2D) -> None:
+        self.add_layer(key, value)
+
+    def __getitem__(self, key: str) -> BaseLayer2D:
+        target, leaf = self._resolve_layer_parent(key)
+        return target.layers[leaf]
+
+    def __delitem__(self, key: str) -> None:
+        target, leaf = self._resolve_layer_parent(key)
+        del target.layers[leaf]
+
+    def __contains__(self, key: str) -> bool:
+        try:
+            target, leaf = self._resolve_layer_parent(key)
+        except (KeyError, TypeError):
+            return False
+        return leaf in target.layers
+
+
+class GroupLayer(_LayerContainerMixin, BaseLayer2D, layer_type="Group"):
+    layers: dict[str, Layer2D] = Field(default_factory=dict)
+
+    def __init__(
+        self,
+        *,
+        layers: Mapping[str, Layer2D] | None = None,
+        blend_mode: BlendMode = "normal",
+        opacity: float = 1.0,
+        transform: AffineTransform | Rect | None = None,
+        transform_origin: Any = (Point(0, 0), "abs"),
+        visibility: bool = True,
+        z_index: int | None = None,
+        **extra_layers: Layer2D,
+    ) -> None:
+        super().__init__(
+            blend_mode=blend_mode,
+            opacity=opacity,
+            transform=transform if transform is not None else AffineTransform.identity(),
+            transform_origin=transform_origin,
+            visibility=visibility,
+            z_index=z_index,
+        )
+        all_layers = {**(layers or {}), **extra_layers}
+        for name, layer in all_layers.items():
+            self.add_layer(name, layer)

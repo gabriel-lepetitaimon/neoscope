@@ -297,6 +297,17 @@ class BaseModel(pydantic.BaseModel):
             self_path = f"{self_path}.{field_name}" if self_path else field_name
         return self_path
 
+    def _path_relative_to(self, ancestor: BaseModel, leaf: str | None = None) -> str:
+        rel_parts: list[str] = []
+        curr: BaseModel | None = self
+        while curr is not None and curr is not ancestor:
+            if curr._name:
+                rel_parts.append(curr._name)
+            curr = curr.parent()
+        if leaf:
+            rel_parts.insert(0, leaf)
+        return ".".join(reversed(rel_parts))
+
     def _nearest_widget_parent(self) -> BaseWidgetModel | None:
         from .base_widget_model import BaseWidgetModel
 
@@ -314,14 +325,7 @@ class BaseModel(pydantic.BaseModel):
             raise RuntimeError("disable_sync() requires the model to be attached to a BaseWidgetModel.")
 
         # Compute path relative to `widget` ("" if `self is widget`)
-        rel_parts: list[str] = []
-        curr: BaseModel | None = self
-        while curr is not None and curr is not widget:
-            if curr._name:
-                rel_parts.append(curr._name)
-            curr = curr.parent()
-        rel_prefix = ".".join(reversed(rel_parts))
-
+        rel_prefix = self._path_relative_to(widget)
         targets = [""] if fields is None else ([fields] if isinstance(fields, str) else list(fields))
         new_paths = [f"{rel_prefix}.{t}" if rel_prefix and t else (rel_prefix or t) for t in targets]
 

@@ -19416,7 +19416,7 @@ function memoLayer(Component, options) {
   const Memoized = reactExports.memo(
     Component,
     (prevProps, nextProps) => {
-      if (prevProps.pixelSize !== nextProps.pixelSize && rerenderOnPixelSizeChange(prevProps.pixelSize, nextProps.pixelSize))
+      if (prevProps.pixelSize !== nextProps.pixelSize && rerenderOnPixelSizeChange(prevProps.pixelSize, nextProps.pixelSize, nextProps.model))
         return false;
       if (prevProps.model === nextProps.model) return true;
       const prevModel = prevProps.model;
@@ -19429,10 +19429,9 @@ function memoLayer(Component, options) {
       return true;
     }
   );
-  if (name) {
-    Memoized.displayName = name;
-  }
+  if (name) Memoized.displayName = name;
   Memoized.useBbox = useBbox;
+  Memoized.rerenderOnPixelSizeChange = rerenderOnPixelSizeChange;
   return Memoized;
 }
 function imageField() {
@@ -20223,21 +20222,7 @@ function Highlighter({ highlighted, pulsing, createHighlight, deps, className })
     );
   }) });
 }
-const LayerSchemas = {
-  ColorMap: ColorMapSchema,
-  LabelMap: LabelMapSchema,
-  Graph: GraphSchema
-};
-const LAYER_COMPONENTS = {
-  ColorMap: ColorMapLayer,
-  LabelMap: LabelMapLayer,
-  Graph: GraphLayer
-};
 function LayersRenderer({ layersStore, sceneDomain, pixelSize }) {
-  const sortedNames = layersStore.use(
-    (layers) => Object.keys(layers).sort((a2, b) => layers[a2].z_index - layers[b].z_index),
-    shallow
-  );
   const UI_MIN_SCALE = 0.4, UI_MAX_SCALE = 2.5, UI_SCALE_EXP = 0.2;
   const uiScale = Math.min(Math.max(Math.pow(pixelSize, UI_SCALE_EXP), UI_MIN_SCALE), UI_MAX_SCALE) / pixelSize;
   return /* @__PURE__ */ jsxRuntimeExports.jsxs(
@@ -20270,10 +20255,55 @@ function LayersRenderer({ layersStore, sceneDomain, pixelSize }) {
             ] })
           ] })
         ] }),
-        sortedNames.map((name) => /* @__PURE__ */ jsxRuntimeExports.jsx(LayerItem, { name, layerStore: layersStore.sub(name), pixelSize }, name))
+        /* @__PURE__ */ jsxRuntimeExports.jsx(LayersList, { layersStore, pixelSize })
       ]
     }
   );
+}
+const GroupSchema = {
+  ...BaseLayer2DSchema,
+  layers: recordOfDiscriminated("layer_type", {})
+};
+const GroupLayer = memoLayer(
+  function GroupLayer2({ store, pixelSize }) {
+    return /* @__PURE__ */ jsxRuntimeExports.jsx(LayersList, { layersStore: store.sub("layers"), pixelSize });
+  },
+  {
+    name: "GroupLayer",
+    rerenderOnPixelSizeChange: (prev, next, model2) => Object.values(model2.layers).some((child) => {
+      const comp = LAYER_COMPONENTS[child.layer_type];
+      return comp ? comp.rerenderOnPixelSizeChange(prev, next, child) : true;
+    }),
+    useBbox: (model2) => {
+      let bbox = Rect.EMPTY;
+      for (const child of Object.values(model2.layers)) {
+        if (child._bbox && !child._bbox.isEmpty()) {
+          bbox = bbox.isEmpty() ? child._bbox : bbox.union(child._bbox);
+        }
+      }
+      return bbox;
+    }
+  }
+);
+const LayerSchemas = {
+  ColorMap: ColorMapSchema,
+  LabelMap: LabelMapSchema,
+  Graph: GraphSchema,
+  Group: GroupSchema
+};
+GroupSchema.layers.schemas = Object.fromEntries(Object.entries(LayerSchemas).map(([k2, s2]) => [k2, model(s2)]));
+const LAYER_COMPONENTS = {
+  ColorMap: ColorMapLayer,
+  LabelMap: LabelMapLayer,
+  Graph: GraphLayer,
+  Group: GroupLayer
+};
+function LayersList({ layersStore, pixelSize }) {
+  const sortedNames = layersStore.use(
+    (layers) => Object.keys(layers).sort((a2, b) => (layers[a2].z_index ?? 0) - (layers[b].z_index ?? 0)),
+    shallow
+  );
+  return /* @__PURE__ */ jsxRuntimeExports.jsx(jsxRuntimeExports.Fragment, { children: sortedNames.map((name) => /* @__PURE__ */ jsxRuntimeExports.jsx(LayerItem, { name, layerStore: layersStore.sub(name), pixelSize }, name)) });
 }
 const LayerItem = React.memo(function LayerItem2({
   name,
@@ -20308,8 +20338,8 @@ const LayerItem = React.memo(function LayerItem2({
       transform: matrix.toCSSMatrix(),
       style: { mixBlendMode: model2.blend_mode },
       opacity: model2.opacity,
-      visibility: model2.visibility ? "visible" : "hidden",
-      children: /* @__PURE__ */ jsxRuntimeExports.jsx(LayerComponent2, { model: model2, pixelSize })
+      visibility: model2.visibility ? "inherit" : "hidden",
+      children: /* @__PURE__ */ jsxRuntimeExports.jsx(LayerComponent2, { model: model2, store: layerStore, pixelSize })
     }
   );
 });

@@ -12,7 +12,7 @@ from .view2d import View2D
 
 class LayerTarget(pydantic.BaseModel):
     widget_id: str
-    layer_name: str
+    layer_path: str
 
 
 class LayerOpacitySlider(BaseWidgetModel, widget="LayerOpacitySlider"):
@@ -49,14 +49,16 @@ class LayerOpacitySlider(BaseWidgetModel, widget="LayerOpacitySlider"):
 
             resolved: list[LayerTarget] = []
             for layer in layer_list:
-                parent = layer.parent()
-                if not isinstance(parent, View2D) or not layer._name.startswith("layers."):
+                view = layer._nearest_widget_parent()
+                if not isinstance(view, View2D) or not layer._name.startswith("layers."):
                     raise ValueError("Every layer must be attached to a View2D instance (e.g. `view['av']`).")
-                resolved.append(LayerTarget(widget_id=parent.widget_id, layer_name=layer._name.split(".", 1)[1]))
+                rel_path = layer._path_relative_to(view)
+                resolved.append(LayerTarget(widget_id=view.widget_id, layer_path=rel_path))
 
+            default_label = resolved[0].layer_path.rsplit(".", 1)[-1]
             kwargs.setdefault("targets", resolved)
             kwargs.setdefault("show_percentage", show_percentage)
-            kwargs.setdefault("label", label if label is not None else resolved[0].layer_name)
+            kwargs.setdefault("label", label if label is not None else default_label)
         elif label is not None:
             kwargs.setdefault("label", label)
 
