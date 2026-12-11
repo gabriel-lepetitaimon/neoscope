@@ -34,8 +34,13 @@
   stroke-opacity: 0.45;
 }
 
+
+.graph-edge-highlights {
+  opacity: 0.35;
+  isolation: isolate;
+}
+
 .graph-edge-halo {
-  stroke-opacity: 0.35;
   stroke-linecap: round;
 }
 
