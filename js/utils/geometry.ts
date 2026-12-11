@@ -296,6 +296,10 @@ export class Rect {
     return this.width >= 0 && this.height >= 0;
   }
 
+  checkStrictPositiveSize(): boolean {
+    return this.width > 0 && this.height > 0;
+  }
+
   isEmpty(): boolean {
     return this.width < 0 || this.height < 0 || isNaN(this.width) || isNaN(this.height);
   }

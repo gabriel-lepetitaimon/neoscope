@@ -73,7 +73,7 @@ export const View2D: ViewerWidgetComponent<typeof View2DSchema> = ({ store }) =>
   const [zoomState, zoomController, ref] = useZoomTransform(domain, 50, undefined, transformGroup);
   const pixelSize = (zoomState.scale * domain.width) / zoomState.sceneDomain.width;
 
-  const isViewportReady = !zoomState.zoomArea.viewSize.hasZero();
+  const isViewportReady = zoomState.zoomArea.clientRect.checkStrictPositiveSize();
   const [delay] = usePendingQueue(!isDomainReady || !isViewportReady);
 
   const setCursorPos = React.useCallback(

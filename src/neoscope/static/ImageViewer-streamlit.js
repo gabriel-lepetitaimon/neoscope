@@ -16095,6 +16095,9 @@ const _Rect = class _Rect {
   checkPositiveSize() {
     return this.width >= 0 && this.height >= 0;
   }
+  checkStrictPositiveSize() {
+    return this.width > 0 && this.height > 0;
+  }
   isEmpty() {
     return this.width < 0 || this.height < 0 || isNaN(this.width) || isNaN(this.height);
   }
@@ -17435,6 +17438,32 @@ class ZoomControls {
     }
   }
 }
+function usePendingQueue(waiting) {
+  const waitingRef = reactExports.useRef(waiting);
+  waitingRef.current = waiting;
+  const queueRef = reactExports.useRef([]);
+  reactExports.useEffect(() => {
+    if (!waiting && queueRef.current.length > 0) {
+      const tasks = queueRef.current.splice(0);
+      for (const task of tasks) task();
+    }
+  }, [waiting]);
+  const delay = reactExports.useMemo(() => {
+    const fn = (...rawArgs) => {
+      const task = typeof rawArgs[0] === "function" ? () => rawArgs[0](...rawArgs.slice(1)) : () => rawArgs[0][rawArgs[1]](...rawArgs.slice(2));
+      if (waitingRef.current) {
+        queueRef.current.push(task);
+      } else {
+        task();
+      }
+    };
+    fn.clear = () => {
+      queueRef.current.length = 0;
+    };
+    return fn;
+  }, []);
+  return [delay];
+}
 const parseImageString = textDeserializer((imageString) => {
   const headerIndex = imageString.indexOf("|");
   const header = imageString.slice(0, headerIndex);
@@ -18116,13 +18145,17 @@ const ImageViewer = ({ store }) => {
     { onClick: (ev) => click(ev.cursor.y, ev.cursor.x, ev.modifiers) },
     reactExports.useCallback((pos) => useCursorStore.getState(activeCursorGroup).setCursorPos(pos), [activeCursorGroup])
   );
-  onResetView((animate) => zoomController.resetTransform(animate ? { duration: 500 } : void 0));
-  onSetView(
-    (rect, animate, allow_zoom) => zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : void 0, allow_zoom)
-  );
-  onCenterView(
-    (center, animate) => zoomController.setCenter(asPoint(center), "scene", animate ? { duration: 500 } : void 0)
-  );
+  const isViewportReady = zoomState.zoomArea.clientRect.checkStrictPositiveSize();
+  const [delay] = usePendingQueue(!isViewportReady);
+  onSetView((rect, animate, allow_zoom) => {
+    delay(
+      () => zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : void 0, allow_zoom)
+    );
+  });
+  onCenterView((center, animate) => {
+    delay(() => zoomController.setCenter(asPoint(center), "scene", animate ? { duration: 500 } : void 0));
+  });
+  onResetView((animate) => delay(() => zoomController.setZoom(0, animate ? { duration: 500 } : void 0)));
   const pixelSize = zoomState.scale * domain.width / zoomState.sceneDomain.width;
   return /* @__PURE__ */ jsxRuntimeExports.jsx(
     ZoomViewport,

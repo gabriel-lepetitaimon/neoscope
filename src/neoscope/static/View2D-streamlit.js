@@ -16163,6 +16163,9 @@ const _Rect = class _Rect {
   checkPositiveSize() {
     return this.width >= 0 && this.height >= 0;
   }
+  checkStrictPositiveSize() {
+    return this.width > 0 && this.height > 0;
+  }
   isEmpty() {
     return this.width < 0 || this.height < 0 || isNaN(this.width) || isNaN(this.height);
   }
@@ -21014,7 +21017,7 @@ const View2D = ({ store }) => {
   );
   const [zoomState, zoomController, ref] = useZoomTransform(domain, 50, void 0, transformGroup);
   const pixelSize = zoomState.scale * domain.width / zoomState.sceneDomain.width;
-  const isViewportReady = !zoomState.zoomArea.viewSize.hasZero();
+  const isViewportReady = zoomState.zoomArea.clientRect.checkStrictPositiveSize();
   const [delay] = usePendingQueue(!isDomainReady || !isViewportReady);
   const setCursorPos = reactExports.useCallback(
     (pos) => useCursorStore.getState(activeCursorGroup).setCursorPos(pos),

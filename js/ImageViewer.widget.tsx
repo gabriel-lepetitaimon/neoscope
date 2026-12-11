@@ -18,6 +18,7 @@ import { ImageStr, parseImageString } from "./utils/image";
 
 import { fieldRect } from "./framework-glue/basic-fields";
 import { ZoomViewport } from "./components/ZoomViewport";
+import { usePendingQueue } from "./utils/react";
 
 /*************************************************************************
  *  === ImageViewer MODEL ===
@@ -67,13 +68,19 @@ export const ImageViewer: ViewerWidgetComponent<typeof ImageViewerSchema> = ({ s
     { onClick: (ev) => click(ev.cursor.y, ev.cursor.x, ev.modifiers) },
     React.useCallback((pos) => useCursorStore.getState(activeCursorGroup).setCursorPos(pos), [activeCursorGroup]),
   );
-  onResetView((animate) => zoomController.resetTransform(animate ? { duration: 500 } : undefined));
-  onSetView((rect, animate, allow_zoom) =>
-    zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : undefined, allow_zoom),
-  );
-  onCenterView((center, animate) =>
-    zoomController.setCenter(asPoint(center), "scene", animate ? { duration: 500 } : undefined),
-  );
+
+  const isViewportReady = zoomState.zoomArea.clientRect.checkStrictPositiveSize();
+  const [delay] = usePendingQueue(!isViewportReady);
+
+  onSetView((rect, animate, allow_zoom) => {
+    delay(() =>
+      zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : undefined, allow_zoom),
+    );
+  });
+  onCenterView((center, animate) => {
+    delay(() => zoomController.setCenter(asPoint(center), "scene", animate ? { duration: 500 } : undefined));
+  });
+  onResetView((animate) => delay(() => zoomController.setZoom(0, animate ? { duration: 500 } : undefined)));
   const pixelSize = (zoomState.scale * domain.width) / zoomState.sceneDomain.width;
 
   return (
