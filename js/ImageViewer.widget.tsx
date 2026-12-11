@@ -99,6 +99,7 @@ export const ImageViewer: ViewerWidgetComponent<typeof ImageViewerSchema> = ({ s
 };
 
 export default createNeoscopeRenderer(() => <ImageViewer store={imgViewStore} />, createImageViewerStore, {
-  maximizableHeight: true,
-  resizeableHeight: 400,
+  maximizable: true,
+  resizable: true,
+  defaultHeight: 400,
 });

@@ -15747,19 +15747,20 @@ function createStreamlitRenderer(render, createStore2, throttleMs = 200) {
   };
   return renderHook;
 }
-const ResizeHeightHandle = ({ defaultHeight, onHeightChange, minHeight, maxHeight, className }) => {
-  const [height, setHeight] = reactExports.useState(defaultHeight);
+const ResizeHeightHandle = ({ onHeightChange, minHeight, maxHeight, className }) => {
   const [isHighlighted, setIsHighlighted] = reactExports.useState(false);
   const dragStateRef = reactExports.useRef(null);
   const isHoveredRef = reactExports.useRef(false);
   const handlePointerDown = (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
+    const container = e.currentTarget.parentElement;
+    const startHeight = container ? container.getBoundingClientRect().height : 100;
     e.currentTarget.setPointerCapture(e.pointerId);
     dragStateRef.current = {
       pointerId: e.pointerId,
       startY: e.clientY,
-      startHeight: height
+      startHeight
     };
     setIsHighlighted(true);
   };
@@ -15767,10 +15768,9 @@ const ResizeHeightHandle = ({ defaultHeight, onHeightChange, minHeight, maxHeigh
     const drag = dragStateRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     const deltaY = e.clientY - drag.startY;
-    let newHeight = drag.startHeight + deltaY;
+    let newHeight = Math.round(drag.startHeight + deltaY);
     newHeight = Math.max(newHeight, minHeight ?? 10);
     if (maxHeight !== void 0) newHeight = Math.min(newHeight, maxHeight);
-    setHeight(newHeight);
     onHeightChange(newHeight);
   };
   const endResizing = (e) => {
@@ -15852,20 +15852,19 @@ function NeoscopeWidgetContainer({ store, transport, opts, children }) {
   }, [widgetId, store]);
   let style = {};
   let className = "neoscope-widget";
-  if (opts?.maximizableHeight) className += " maximizable-height";
+  if (opts?.maximizable) className += " maximizable-height";
+  const height = store((s) => s.height) ?? opts?.defaultHeight ?? null;
+  if (height !== null) style["--widget-height"] = typeof height === "string" ? height : `${height}px`;
   let resizeHandle = null;
-  const [height, setHeight] = React.useState(opts?.resizeableHeight ?? 0);
-  if (opts?.resizeableHeight) {
+  if (opts?.resizable && store((s) => s.resizable)) {
     className += " resizable-height";
     resizeHandle = /* @__PURE__ */ jsxRuntimeExports.jsx(
       ResizeHeightHandle,
       {
-        defaultHeight: opts.resizeableHeight,
-        onHeightChange: setHeight,
+        onHeightChange: (newHeight) => store.setState(() => ({ height: newHeight })),
         className: "widget-height-handle"
       }
     );
-    style["--widget-height"] = `${height}px`;
   }
   return /* @__PURE__ */ jsxRuntimeExports.jsx(NeoscopeStoreContext.Provider, { value: { store, transport }, children: /* @__PURE__ */ jsxRuntimeExports.jsx(ResourceLoadingProvider, { isolated: true, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className, style, children: [
     children,
@@ -15874,7 +15873,9 @@ function NeoscopeWidgetContainer({ store, transport, opts, children }) {
 }
 const BaseWidgetSchema = {
   widget_id: field(""),
-  disabled_frontend_sync: field(() => [])
+  disabled_frontend_sync: field(() => []),
+  height: field(null),
+  resizable: field(true)
 };
 const ViewerWidgetSchema = {
   ...BaseWidgetSchema,
@@ -18144,8 +18145,9 @@ const ImageViewer = ({ store }) => {
   );
 };
 const ImageViewer_widget = createNeoscopeRenderer(() => /* @__PURE__ */ jsxRuntimeExports.jsx(ImageViewer, { store: imgViewStore }), createImageViewerStore, {
-  maximizableHeight: true,
-  resizeableHeight: 400
+  maximizable: true,
+  resizable: true,
+  defaultHeight: 400
 });
 export {
   ImageViewer,

@@ -153,6 +153,7 @@ const MosaicCell = React.memo(function MosaicCell({
 VIEWER_WIDGET_COMPONENTS.Mosaic = MosaicView as unknown as ViewerWidgetComponent<any>;
 
 export default createNeoscopeRenderer(() => <MosaicView store={mosaicStore} />, createMosaicStore, {
-  maximizableHeight: true,
-  resizeableHeight: 500,
+  maximizable: true,
+  resizable: true,
+  defaultHeight: 500,
 });

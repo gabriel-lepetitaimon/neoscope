@@ -114,6 +114,7 @@ export const View2D: ViewerWidgetComponent<typeof View2DSchema> = ({ store }) =>
 };
 
 export default createNeoscopeRenderer(() => <View2D store={view2DStore} />, createView2DStore, {
-  maximizableHeight: true,
-  resizeableHeight: 400,
+  maximizable: true,
+  resizable: true,
+  defaultHeight: 400,
 });

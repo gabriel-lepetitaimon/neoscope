@@ -37,6 +37,12 @@ class BaseWidgetModel(BaseModel):
     disabled_frontend_sync: list[str] = pydantic.Field(default_factory=list)
     """Paths relative to this widget whose Frontend -> Python synchronization is disabled."""
 
+    height: str | int | None = None
+    """Height of the widget in pixels. If None, the height will be determined automatically by the frontend."""
+
+    resizable: bool = True
+    """Whether the widget height can be resized by the user in the frontend."""
+
     _change_watchers: list[tuple[ChangeWatcherOptions, Callable[[str, Any], None]]] = PrivateAttr(default_factory=list)
     _command_watchers: list[Callable[[str, list[Any]], None]] = PrivateAttr(default_factory=list)
     _pending_commands: list[dict[str, Any]] = PrivateAttr(default_factory=list)

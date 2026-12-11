@@ -1,15 +1,13 @@
 import React, { useState, useRef } from "react";
 
 interface HandleProps {
-  defaultHeight: number;
   onHeightChange: (newHeight: number) => void;
   minHeight?: number;
   maxHeight?: number;
   className?: string;
 }
 
-export const ResizeHeightHandle = ({ defaultHeight, onHeightChange, minHeight, maxHeight, className }: HandleProps) => {
-  const [height, setHeight] = useState<number>(defaultHeight);
+export const ResizeHeightHandle = ({ onHeightChange, minHeight, maxHeight, className }: HandleProps) => {
   const [isHighlighted, setIsHighlighted] = useState<boolean>(false);
   const dragStateRef = useRef<{ pointerId: number; startY: number; startHeight: number } | null>(null);
   const isHoveredRef = useRef(false);
@@ -17,11 +15,15 @@ export const ResizeHeightHandle = ({ defaultHeight, onHeightChange, minHeight, m
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
+
+    const container = e.currentTarget.parentElement;
+    const startHeight = container ? container.getBoundingClientRect().height : 100;
+
     e.currentTarget.setPointerCapture(e.pointerId);
     dragStateRef.current = {
       pointerId: e.pointerId,
       startY: e.clientY,
-      startHeight: height,
+      startHeight,
     };
     setIsHighlighted(true);
   };
@@ -31,11 +33,10 @@ export const ResizeHeightHandle = ({ defaultHeight, onHeightChange, minHeight, m
     if (!drag || drag.pointerId !== e.pointerId) return;
 
     const deltaY = e.clientY - drag.startY;
-    let newHeight = drag.startHeight + deltaY;
+    let newHeight = Math.round(drag.startHeight + deltaY);
     newHeight = Math.max(newHeight, minHeight ?? 10);
     if (maxHeight !== undefined) newHeight = Math.min(newHeight, maxHeight);
 
-    setHeight(newHeight);
     onHeightChange(newHeight);
   };
 

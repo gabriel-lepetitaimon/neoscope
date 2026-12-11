@@ -47,8 +47,9 @@ export {
 } from "./neoscopeStore";
 
 export interface WidgetRendererOpts {
-  maximizableHeight?: boolean;
-  resizeableHeight?: number;
+  maximizable?: boolean;
+  resizable?: boolean;
+  defaultHeight?: number | string;
 }
 
 /* ==============================================================
@@ -88,20 +89,20 @@ function NeoscopeWidgetContainer({ store, transport, opts, children }: NeoscopeW
 
   let style: React.CSSProperties = {};
   let className = "neoscope-widget";
-  if (opts?.maximizableHeight) className += " maximizable-height";
+  if (opts?.maximizable) className += " maximizable-height";
+
+  const height = store((s) => s.height as string | number | null) ?? opts?.defaultHeight ?? null;
+  if (height !== null) style["--widget-height"] = typeof height === "string" ? height : `${height}px`;
 
   let resizeHandle = null;
-  const [height, setHeight] = React.useState(opts?.resizeableHeight ?? 0);
-  if (opts?.resizeableHeight) {
+  if (opts?.resizable && store((s) => s.resizable)) {
     className += " resizable-height";
     resizeHandle = (
       <ResizeHeightHandle
-        defaultHeight={opts.resizeableHeight}
-        onHeightChange={setHeight}
+        onHeightChange={(newHeight) => store.setState(() => ({ height: newHeight }))}
         className="widget-height-handle"
       />
     );
-    style["--widget-height"] = `${height}px`;
   }
   return (
     <NeoscopeStoreContext.Provider value={{ store, transport }}>
@@ -121,6 +122,8 @@ function NeoscopeWidgetContainer({ store, transport, opts, children }: NeoscopeW
 export const BaseWidgetSchema = {
   widget_id: field<string>(""),
   disabled_frontend_sync: field<string[]>(() => []),
+  height: field<string | number | null>(null),
+  resizable: field<boolean>(true),
 } satisfies ModelSchema;
 
 export type BaseWidget = typeof BaseWidgetSchema;
