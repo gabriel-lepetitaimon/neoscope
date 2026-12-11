@@ -169,7 +169,7 @@ class WidgetPersistentState[MODEL: BaseWidgetModel](pydantic.BaseModel):
     pending_preloads: list[str] = pydantic.Field(default_factory=list)
     """Resource keys queued via `model.preload(...)` to be proactively fetched by the frontend over HTTP."""
 
-    _last_render_token: tuple[int, int] | None = pydantic.PrivateAttr(default=None)
+    _last_render_token: tuple[int, int, int] | None = pydantic.PrivateAttr(default=None)
 
     def model_post_init(self, __context: Any) -> None:
         """Initialize full snapshot patch and attach change & preload watchers on `self.model`."""
@@ -216,7 +216,7 @@ class WidgetPersistentState[MODEL: BaseWidgetModel](pydantic.BaseModel):
 
         run_token = _current_run_token()
         if run_token is not None and self._last_render_token == run_token:
-            raise RuntimeError(
+            warnings.warn(
                 f"Widget '{self.model.widget_name()}' (id={self.model.widget_id!r}) was rendered more than once "
                 "in the same Streamlit rerun. Each widget instance may only be rendered once per run."
             )
