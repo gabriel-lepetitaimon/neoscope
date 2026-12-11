@@ -399,11 +399,11 @@ class ZoomAreaCalculator {
     // If visibleArea is in scene coordinates
     else center = this.scene2relative(center); // Cast center to relative coordinates
 
-    return {
-      zoom: this.scale2zoom(this.viewSize.divide(visibleSize).min()),
-      center: center,
-      coord: "relative",
-    };
+    let zoom = 0;
+    if (!this.viewSize.hasZero() && !visibleSize.hasZero())
+      zoom = this.scale2zoom(this.viewSize.divide(visibleSize).min());
+
+    return { zoom: zoom, center: center, coord: "relative" };
   }
 
   public isSameTransform(t1: Transform, t2: Transform): boolean {
@@ -710,6 +710,7 @@ export class ZoomAreaController {
     return this.setClientRect(Rect.fromDOMRect(this._areaNode.getBoundingClientRect()), redraw_on_change);
   }
   setClientRect(clientRect: Rect, redraw_on_change: boolean = true): void {
+    if (clientRect.size.hasZero()) return;
     if (this.state.zoomArea.setClientRect(clientRect)) {
       this.state.setTransform(this.state.transform, true);
       if (redraw_on_change) this.redraw();

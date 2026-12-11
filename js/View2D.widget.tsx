@@ -69,11 +69,12 @@ export const View2D: ViewerWidgetComponent<typeof View2DSchema> = ({ store }) =>
     ([a, ra], [b, rb]) => ra === rb && a.equals(b),
   );
 
-  const [delay] = usePendingQueue(!isDomainReady);
-
   // === USE ZOOM CONTROLLER ===
   const [zoomState, zoomController, ref] = useZoomTransform(domain, 50, undefined, transformGroup);
   const pixelSize = (zoomState.scale * domain.width) / zoomState.sceneDomain.width;
+
+  const isViewportReady = !zoomState.zoomArea.viewSize.hasZero();
+  const [delay] = usePendingQueue(!isDomainReady || !isViewportReady);
 
   const setCursorPos = React.useCallback(
     (pos: Point | null) => useCursorStore.getState(activeCursorGroup).setCursorPos(pos),

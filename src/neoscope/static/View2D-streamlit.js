@@ -16914,11 +16914,10 @@ class ZoomAreaCalculator {
     if (coord === "relative")
       visibleSize = visibleSize.multiply(this.sceneDomain.size);
     else center = this.scene2relative(center);
-    return {
-      zoom: this.scale2zoom(this.viewSize.divide(visibleSize).min()),
-      center,
-      coord: "relative"
-    };
+    let zoom = 0;
+    if (!this.viewSize.hasZero() && !visibleSize.hasZero())
+      zoom = this.scale2zoom(this.viewSize.divide(visibleSize).min());
+    return { zoom, center, coord: "relative" };
   }
   isSameTransform(t12, t22) {
     if (t12.coord === t22.coord) {
@@ -17112,6 +17111,7 @@ class ZoomAreaController {
     return this.setClientRect(Rect.fromDOMRect(this._areaNode.getBoundingClientRect()), redraw_on_change);
   }
   setClientRect(clientRect, redraw_on_change = true) {
+    if (clientRect.size.hasZero()) return;
     if (this.state.zoomArea.setClientRect(clientRect)) {
       this.state.setTransform(this.state.transform, true);
       if (redraw_on_change) this.redraw();
@@ -21012,9 +21012,10 @@ const View2D = ({ store }) => {
     },
     ([a2, ra], [b, rb]) => ra === rb && a2.equals(b)
   );
-  const [delay] = usePendingQueue(!isDomainReady);
   const [zoomState, zoomController, ref] = useZoomTransform(domain, 50, void 0, transformGroup);
   const pixelSize = zoomState.scale * domain.width / zoomState.sceneDomain.width;
+  const isViewportReady = !zoomState.zoomArea.viewSize.hasZero();
+  const [delay] = usePendingQueue(!isDomainReady || !isViewportReady);
   const setCursorPos = reactExports.useCallback(
     (pos) => useCursorStore.getState(activeCursorGroup).setCursorPos(pos),
     [activeCursorGroup]
