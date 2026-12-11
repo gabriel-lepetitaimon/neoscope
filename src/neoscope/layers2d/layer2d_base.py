@@ -98,20 +98,20 @@ class _LayerContainerMixin:
         if head in self.layers:
             child = self.layers[head]
         elif create_parent:
-            child = GroupLayer()
-            self.layers[head] = child
+            child = self.add_layer(head, GroupLayer())
         else:
             raise KeyError(f"Layer '{head}' not found.")
         if not isinstance(child, _LayerContainerMixin):
             raise TypeError(f"Layer '{head}' ({type(child).__name__}) is not a GroupLayer and cannot contain '{tail}'.")
         return child._resolve_layer_parent(tail, create_parent=create_parent)
 
-    def add_layer(self, name: str, layer: BaseLayer2D) -> None:
+    def add_layer(self, name: str, layer: BaseLayer2D) -> BaseLayer2D:
         target, leaf = self._resolve_layer_parent(name, create_parent=True)
         if layer.z_index is None:
             existing_z = [lyr.z_index for lyr in target.layers.values() if lyr.z_index is not None]
             layer.z_index = max(existing_z) + 1 if existing_z else 0
         target.layers[leaf] = layer
+        return layer
 
     def __setitem__(self, key: str, value: BaseLayer2D) -> None:
         self.add_layer(key, value)
