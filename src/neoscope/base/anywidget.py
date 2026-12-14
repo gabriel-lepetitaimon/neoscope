@@ -6,7 +6,7 @@ from typing import Any
 
 from .. import __asset_dir__
 from ..utils.safe_import import anywidget, traitlets
-from .base_model import _DELETED, is_deleted
+from .base_model import _DELETED, ChangeSource, is_deleted
 from .base_widget_model import _WIDGET_KEY, BaseWidgetModel
 from .resources import ResourceManager
 
@@ -34,7 +34,7 @@ class NeoscopeAnyWidget[MODEL: BaseWidgetModel](anywidget.AnyWidget):
 
         setattr(self, _FRONTEND_DATA_KEY, model.model_dump(mode="json") | {"__version__": self._python_version})
         self.on_msg(self.on_msg_received)
-        model.on_change(self.on_python_model_change, silenceable=True)
+        model.on_change(self.on_python_model_change, recursive=True)
         model.on_command(self.on_python_command)
 
         weak_self = weakref.ref(self)
@@ -71,9 +71,12 @@ class NeoscopeAnyWidget[MODEL: BaseWidgetModel](anywidget.AnyWidget):
         self._python_version += 1
         self.send({"patch": patch, "__version__": self._python_version})
 
-    def on_python_model_change(self, field: str, value: Any) -> None:
+    def on_python_model_change(self, field: str, value: Any, source: ChangeSource) -> None:
+        if source == "frontend":
+            return
+
         model = self._model
-        if model is None or model._silence_change_notifications:
+        if model is None:
             return
 
         # Remove any stale nested updates shadowed by this parent replacement/deletion
@@ -126,7 +129,7 @@ class NeoscopeAnyWidget[MODEL: BaseWidgetModel](anywidget.AnyWidget):
                 # Skip keys that have a newer, unsent Python mutation queued in `_pending_patch`
                 if key in self._pending_patch:
                     continue
-                model.on_frontend_change(key, new_value)
+                model.set_field(key, new_value, source="frontend")
 
     async def _stream_resource(self, key: str) -> None:
         """Asynchronously stream a binary resource in chunks over anywidget buffers."""

@@ -1,7 +1,8 @@
 import * as React from "react";
 import * as d3 from "d3";
+import { Share2 } from "lucide-react";
 import { command, CommandHook, field, subModel } from "../framework-glue/base";
-import { BaseLayer2DSchema, memoLayer } from "./base-layer";
+import { BaseLayer2DSchema, registerLayerType } from "./base-layer";
 import { fieldDiscreteColorScale } from "../framework-glue/basic-fields";
 import { Color, DiscreteColorScale } from "../utils/color";
 import { Point, PointTuple, Rect } from "../utils/geometry";
@@ -88,7 +89,8 @@ interface ComputedEdge {
   dir: ArrowDirection;
 }
 
-export const GraphLayer = memoLayer<typeof GraphSchema>(
+export const GraphLayer = registerLayerType<typeof GraphSchema>(
+  "Graph",
   ({ model }) => {
     const { nodes, edges, only_highlight } = model;
 
@@ -293,7 +295,7 @@ export const GraphLayer = memoLayer<typeof GraphSchema>(
     );
   },
   {
-    name: "GraphLayer",
+    icon: <Share2 size={14} />,
     rerenderOnPixelSizeChange: () => false,
     useBbox: (model) =>
       React.useMemo(() => {

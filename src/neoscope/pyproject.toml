@@ -18,3 +18,7 @@ asset_dir = "static"
 [[tool.streamlit.component.components]]
 name = "LayerOpacitySlider"
 asset_dir = "static"
+
+[[tool.streamlit.component.components]]
+name = "LayersParamInspector"
+asset_dir = "static"

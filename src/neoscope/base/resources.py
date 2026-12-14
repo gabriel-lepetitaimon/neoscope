@@ -10,9 +10,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Any, TypeAliasType, Union, get_args, get_origin
 
 import pydantic
+import pydantic_core
 from pydantic import GetCoreSchemaHandler
 from pydantic_core import CoreSchema, core_schema
-import pydantic_core
 
 RSC_PREFIX = "rsc::"
 

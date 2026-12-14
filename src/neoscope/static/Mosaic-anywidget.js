@@ -19302,6 +19302,297 @@ function fieldDiscreteColorScale(defaultPalette = []) {
     })
   });
 }
+const toKebabCase = (value) => (value.match(/\d+[xX]\d+|[A-Z]?[a-z]+|[A-Z]|\d+/g) ?? []).join("-").toLowerCase();
+function toLucideIconData(iconName, iconNode, aliases = []) {
+  if (iconNode == null) {
+    throw new Error("[lucide]: iconNode is required when icon name is used");
+  }
+  return {
+    name: toKebabCase(iconName),
+    size: 24,
+    node: iconNode,
+    ...aliases.length > 0 ? { aliases } : {}
+  };
+}
+const toCamelCase = (string) => {
+  let out = "";
+  let upperNext = false;
+  for (const ch of string) {
+    if (ch === "-" || ch === "_" || ch <= " ") {
+      upperNext = out.length > 0;
+      continue;
+    }
+    if (out.length === 0) {
+      out += ch.toLowerCase();
+    } else {
+      out += upperNext ? ch.toUpperCase() : ch;
+    }
+    upperNext = false;
+  }
+  return out;
+};
+const toPascalCase = (string) => {
+  const camelCase = toCamelCase(string);
+  return camelCase.charAt(0).toUpperCase() + camelCase.slice(1);
+};
+const mergeClasses = (...classes) => {
+  const tokens = /* @__PURE__ */ new Set();
+  for (const cls of classes) {
+    if (typeof cls !== "string") continue;
+    for (const token of cls.split(/\s+/)) {
+      if (token) tokens.add(token);
+    }
+  }
+  return [...tokens].join(" ");
+};
+const defaultAttributes = {
+  xmlns: "http://www.w3.org/2000/svg",
+  width: 24,
+  height: 24,
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  "stroke-width": 2,
+  "stroke-linecap": "round",
+  "stroke-linejoin": "round"
+};
+function isDefined(value) {
+  return value !== null && value !== void 0;
+}
+function buildLucideIconNode(icon, params = {}) {
+  const attributeNames = params.attributeNames ?? {};
+  const getAttributeName = (attributeName) => attributeNames[attributeName] ?? attributeName;
+  const viewBoxWidth = icon.size ?? icon.width ?? defaultAttributes["width"];
+  const viewBoxHeight = icon.size ?? icon.height ?? defaultAttributes["height"];
+  const aliasClassNames = icon.aliases?.filter((alias) => typeof alias === "string" && alias.trim() !== "").map((alias) => `lucide-${alias}`) ?? [];
+  const iconClassNames = [...icon.name ? [`lucide-${icon.name}`] : [], ...aliasClassNames];
+  const classNamesFromClassName = params.className?.split(" ").filter(Boolean) ?? [];
+  const className = params.includeDefaultClasses === false ? mergeClasses(...classNamesFromClassName) : mergeClasses("lucide", ...iconClassNames, ...classNamesFromClassName);
+  let calculatedStrokeWidth = params.strokeWidth ?? defaultAttributes["stroke-width"];
+  if (params.absoluteStrokeWidth) {
+    const scaled = Number(calculatedStrokeWidth) * Number(icon.size ?? icon.width ?? defaultAttributes["width"]) / Number(params.size ?? params.width ?? defaultAttributes["width"]);
+    if (Number.isFinite(scaled)) calculatedStrokeWidth = scaled;
+  }
+  const attributes = {
+    ...Object.entries(defaultAttributes).reduce((attrs, [attrName, value]) => {
+      attrs[getAttributeName(attrName)] = value;
+      return attrs;
+    }, {}),
+    ..."color" in params && params.color && {
+      [getAttributeName("stroke")]: params.color
+    },
+    ..."size" in params && isDefined(params.size) && {
+      [getAttributeName("width")]: params.size,
+      [getAttributeName("height")]: params.size
+    },
+    ..."width" in params && isDefined(params.width) && {
+      [getAttributeName("width")]: params.width
+    },
+    ..."height" in params && isDefined(params.height) && {
+      [getAttributeName("height")]: params.height
+    },
+    [getAttributeName("stroke-width")]: calculatedStrokeWidth,
+    ...className && {
+      [getAttributeName("class")]: className
+    },
+    [getAttributeName("viewBox")]: `0 0 ${viewBoxWidth} ${viewBoxHeight}`,
+    ...params.hasA11yProp === false ? {
+      [getAttributeName("aria-hidden")]: "true"
+    } : {},
+    ..."attributes" in params && params.attributes
+  };
+  return [
+    "svg",
+    attributes,
+    icon.node.map((child) => {
+      const [name, attrs, children] = child;
+      const nextAttrs = params.nonScalingStroke ? { [getAttributeName("vector-effect")]: "non-scaling-stroke", ...attrs } : attrs;
+      return children ? [name, nextAttrs, children] : [name, nextAttrs];
+    })
+  ];
+}
+function buildLucideIconForReact(icon, params = {}) {
+  return buildLucideIconNode(icon, {
+    ...params,
+    attributeNames: {
+      ...params.attributeNames,
+      class: "className",
+      "stroke-width": "strokeWidth",
+      "stroke-linecap": "strokeLinecap",
+      "stroke-linejoin": "strokeLinejoin",
+      "vector-effect": "vectorEffect"
+    }
+  });
+}
+const hasA11yProp = (props) => {
+  if (props == null || typeof props !== "object") {
+    return false;
+  }
+  for (const prop in props) {
+    if (Object.prototype.hasOwnProperty.call(props, prop) && (prop.startsWith("aria-") || prop === "role" || prop === "title") && props[prop] != null) {
+      return true;
+    }
+  }
+  return false;
+};
+const LucideContext = reactExports.createContext({});
+const useLucideContext = () => reactExports.useContext(LucideContext);
+const Icon = reactExports.forwardRef(
+  ({
+    color: color2,
+    size,
+    width,
+    height,
+    strokeWidth,
+    absoluteStrokeWidth,
+    nonScalingStroke,
+    className = "",
+    children,
+    iconNode = [],
+    icon = {
+      node: iconNode,
+      aliases: [],
+      size: 24
+    },
+    ...rest
+  }, ref) => {
+    const {
+      size: contextSize = 24,
+      strokeWidth: contextStrokeWidth = 2,
+      absoluteStrokeWidth: contextAbsoluteStrokeWidth = false,
+      nonScalingStroke: contextNonScalingStroke = false,
+      color: contextColor = "currentColor",
+      className: contextClass = ""
+    } = useLucideContext() ?? {};
+    const hasAccessibleProp = hasA11yProp(rest);
+    const [name, svgAttributes, builtIconNode = []] = buildLucideIconForReact(icon, {
+      color: color2 ?? contextColor,
+      width: width ?? size ?? contextSize,
+      height: height ?? size ?? contextSize,
+      strokeWidth: strokeWidth ?? contextStrokeWidth,
+      absoluteStrokeWidth: absoluteStrokeWidth ?? contextAbsoluteStrokeWidth,
+      nonScalingStroke: nonScalingStroke ?? contextNonScalingStroke,
+      className: mergeClasses(contextClass, className),
+      hasA11yProp: hasAccessibleProp,
+      attributes: rest
+    });
+    return reactExports.createElement(
+      name,
+      {
+        ref,
+        ...svgAttributes
+      },
+      [
+        ...builtIconNode.map(([tag, attrs]) => reactExports.createElement(tag, attrs)),
+        ...Array.isArray(children) ? children : [children]
+      ]
+    );
+  }
+);
+function createLucideIcon(iconDataOrName, iconNode = [], aliases = []) {
+  const iconData = typeof iconDataOrName === "string" ? toLucideIconData(iconDataOrName, iconNode, aliases) : iconDataOrName;
+  const Component = reactExports.forwardRef(
+    ({ className, ...props }, ref) => reactExports.createElement(Icon, {
+      ref,
+      icon: iconData,
+      className,
+      ...props
+    })
+  );
+  if (iconData.name) {
+    Component.displayName = toPascalCase(iconData.name);
+  }
+  return Component;
+}
+const __iconData$4 = {
+  name: "folder",
+  size: 24,
+  node: [
+    [
+      "path",
+      {
+        d: "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
+        key: "1kt360"
+      }
+    ]
+  ]
+};
+__iconData$4.node;
+const Folder = createLucideIcon(__iconData$4);
+const __iconData$3 = {
+  name: "image",
+  size: 24,
+  node: [
+    ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2", ry: "2", key: "1m3agn" }],
+    ["circle", { cx: "9", cy: "9", r: "2", key: "af1f0g" }],
+    ["path", { d: "m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21", key: "1xmnt7" }]
+  ]
+};
+__iconData$3.node;
+const Image$1 = createLucideIcon(__iconData$3);
+const __iconData$2 = {
+  name: "layers",
+  size: 24,
+  node: [
+    [
+      "path",
+      {
+        d: "M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z",
+        key: "zw3jo"
+      }
+    ],
+    [
+      "path",
+      {
+        d: "M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12",
+        key: "1wduqc"
+      }
+    ],
+    [
+      "path",
+      {
+        d: "M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17",
+        key: "kqbvx6"
+      }
+    ]
+  ],
+  aliases: ["layers-3"]
+};
+__iconData$2.node;
+const Layers = createLucideIcon(__iconData$2);
+const __iconData$1 = {
+  name: "share-2",
+  size: 24,
+  node: [
+    ["circle", { cx: "18", cy: "5", r: "3", key: "gq8acd" }],
+    ["circle", { cx: "6", cy: "12", r: "3", key: "w7nqdw" }],
+    ["circle", { cx: "18", cy: "19", r: "3", key: "1xt0gg" }],
+    ["line", { x1: "8.59", x2: "15.42", y1: "13.51", y2: "17.49", key: "47mynk" }],
+    ["line", { x1: "15.41", x2: "8.59", y1: "6.51", y2: "10.49", key: "1n3mei" }]
+  ]
+};
+__iconData$1.node;
+const Share2 = createLucideIcon(__iconData$1);
+const __iconData = {
+  name: "tags",
+  size: 24,
+  node: [
+    [
+      "path",
+      {
+        d: "M13.172 2a2 2 0 0 1 1.414.586l6.71 6.71a2.4 2.4 0 0 1 0 3.408l-4.592 4.592a2.4 2.4 0 0 1-3.408 0l-6.71-6.71A2 2 0 0 1 6 9.172V3a1 1 0 0 1 1-1z",
+        key: "16rjxf"
+      }
+    ],
+    [
+      "path",
+      { d: "M2 7v6.172a2 2 0 0 0 .586 1.414l6.71 6.71a2.4 2.4 0 0 0 3.191.193", key: "178nd4" }
+    ],
+    ["circle", { cx: "10.5", cy: "6.5", r: ".5", fill: "currentColor", key: "12ikhr" }]
+  ]
+};
+__iconData.node;
+const Tags = createLucideIcon(__iconData);
 function useAsyncValue(factory, deps, initialValue) {
   const [state, setState] = reactExports.useState({
     data: initialValue,
@@ -19410,6 +19701,61 @@ _LabelMap.parse = textDeserializer((labelMapStr) => {
   return new _LabelMap(maxLabel, width, height, data);
 });
 let LabelMap = _LabelMap;
+const Slider = ({
+  value,
+  min: min2 = 0,
+  max = 1,
+  step = 0.01,
+  disabled = false,
+  dimmed = false,
+  className,
+  style,
+  onChange,
+  onInteractionStart,
+  onInteractionEnd
+}) => {
+  const isInteractingRef = reactExports.useRef(false);
+  const startCbRef = reactExports.useRef(onInteractionStart);
+  const endCbRef = reactExports.useRef(onInteractionEnd);
+  startCbRef.current = onInteractionStart;
+  endCbRef.current = onInteractionEnd;
+  const endInteraction = reactExports.useCallback(() => {
+    window.removeEventListener("pointerup", endInteraction);
+    if (isInteractingRef.current) {
+      isInteractingRef.current = false;
+      endCbRef.current?.();
+    }
+  }, []);
+  const startInteraction = () => {
+    if (disabled || isInteractingRef.current) return;
+    isInteractingRef.current = true;
+    startCbRef.current?.();
+    window.addEventListener("pointerup", endInteraction);
+  };
+  reactExports.useEffect(() => endInteraction, [endInteraction]);
+  const span = max - min2;
+  const ratio = span > 0 ? Math.min(1, Math.max(0, (value - min2) / span)) : 0;
+  return /* @__PURE__ */ jsxRuntimeExports.jsx(
+    "input",
+    {
+      type: "range",
+      className: className ? `neoscope-slider ${className}` : "neoscope-slider",
+      min: min2,
+      max,
+      step,
+      disabled,
+      value,
+      onPointerDown: startInteraction,
+      onBlur: endInteraction,
+      onChange: (e) => onChange(parseFloat(e.target.value)),
+      style: {
+        "--slider-percent": `${ratio * 100}%`,
+        opacity: dimmed ? 0.45 : void 0,
+        ...style
+      }
+    }
+  );
+};
 const BaseLayer2DSchema = {
   layer_type: field(""),
   blend_mode: field("normal"),
@@ -19421,11 +19767,10 @@ const BaseLayer2DSchema = {
   _bbox: privateField(() => Rect.EMPTY)
 };
 const BASE_LAYER_KEYS = new Set(Object.keys(BaseLayer2DSchema));
-function memoLayer(Component, options) {
-  const { name, useBbox, rerenderOnPixelSizeChange = () => true } = options;
-  if (name) {
-    Object.defineProperty(Component, "name", { value: name });
-  }
+const LAYER_COMPONENTS = {};
+function memoLayer(layerType, Component, options) {
+  const { useBbox, rerenderOnPixelSizeChange = () => true } = options;
+  Object.defineProperty(Component, "layerType", { value: layerType });
   const Memoized = reactExports.memo(
     Component,
     (prevProps, nextProps) => {
@@ -19442,10 +19787,19 @@ function memoLayer(Component, options) {
       return true;
     }
   );
-  if (name) Memoized.displayName = name;
+  Memoized.displayName = `${layerType}Layer`;
   Memoized.useBbox = useBbox;
   Memoized.rerenderOnPixelSizeChange = rerenderOnPixelSizeChange;
+  LAYER_COMPONENTS[layerType] = Memoized;
+  if (options.paramPanel) options.paramPanel;
+  options.icon ?? /* @__PURE__ */ jsxRuntimeExports.jsx(Layers, { size: 14 });
   return Memoized;
+}
+function isParamVisible(hidden, paramPath) {
+  if (hidden.has(paramPath)) return false;
+  const dotIdx = paramPath.indexOf(".");
+  if (dotIdx !== -1 && hidden.has(paramPath.slice(0, dotIdx))) return false;
+  return true;
 }
 function imageField() {
   return cachedField(() => ({ width: 0, height: 0, data: "" }), {
@@ -19464,7 +19818,8 @@ const ColorMapSchema = {
   image: imageField(),
   brightness: field(1)
 };
-const ColorMapLayer = memoLayer(
+memoLayer(
+  "ColorMap",
   ({ model: model2, pixelSize }) => {
     const [image] = useCache(model2.image);
     return /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -19483,12 +19838,30 @@ const ColorMapLayer = memoLayer(
     );
   },
   {
-    name: "ColorMapLayer",
+    icon: /* @__PURE__ */ jsxRuntimeExports.jsx(Image$1, { size: 14 }),
     rerenderOnPixelSizeChange: pixeliseChanged,
     useBbox: (model2) => {
       const [image] = useCache(model2.image);
       if (image.width <= 0 || image.height <= 0) return Rect.EMPTY;
       return new Rect(new Point(-0.5, -0.5), new Point(image.height - 0.5, image.width - 0.5));
+    },
+    paramPanel: ({ model: model2, update, holdSync, hiddenParameters }) => {
+      if (!isParamVisible(hiddenParameters, "brightness")) return null;
+      return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "neoscope-inspector-row", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "neoscope-inspector-label", children: "Brightness" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx(
+          Slider,
+          {
+            value: model2.brightness,
+            min: 0,
+            max: 3,
+            step: 0.05,
+            onInteractionStart: holdSync,
+            onChange: (v) => update({ brightness: v })
+          }
+        ),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "neoscope-inspector-value", children: model2.brightness.toFixed(2) })
+      ] });
     }
   }
 );
@@ -19497,7 +19870,8 @@ const LabelMapSchema = {
   map: labelMapField(),
   colors: fieldDiscreteColorScale()
 };
-const LabelMapLayer = memoLayer(
+memoLayer(
+  "LabelMap",
   ({ model: model2, pixelSize }) => {
     const [map] = useCache(model2.map);
     const colorScale = reactExports.useMemo(
@@ -19519,7 +19893,7 @@ const LabelMapLayer = memoLayer(
     );
   },
   {
-    name: "LabelMapLayer",
+    icon: /* @__PURE__ */ jsxRuntimeExports.jsx(Tags, { size: 14 }),
     rerenderOnPixelSizeChange: pixeliseChanged,
     useBbox: (model2) => {
       const [map] = useCache(model2.map);
@@ -19885,7 +20259,8 @@ function resolveLabelText(labelField, index) {
   if (labelField === "index") return String(index);
   return labelField[index] ?? null;
 }
-const GraphLayer = memoLayer(
+memoLayer(
+  "Graph",
   ({ model: model2 }) => {
     const { nodes, edges, only_highlight } = model2;
     const pulsedNodes = usePulseHighlight(nodes.onPulseHighlight);
@@ -20063,7 +20438,7 @@ const GraphLayer = memoLayer(
     ] });
   },
   {
-    name: "GraphLayer",
+    icon: /* @__PURE__ */ jsxRuntimeExports.jsx(Share2, { size: 14 }),
     rerenderOnPixelSizeChange: () => false,
     useBbox: (model2) => reactExports.useMemo(() => {
       let bbox = Rect.bbox(model2.nodes.pos.map(([y, x]) => new Point(y, x)));
@@ -20277,12 +20652,13 @@ const GroupSchema = {
   ...BaseLayer2DSchema,
   layers: recordOfDiscriminated("layer_type", {})
 };
-const GroupLayer = memoLayer(
+memoLayer(
+  "Group",
   function GroupLayer2({ store, pixelSize }) {
     return /* @__PURE__ */ jsxRuntimeExports.jsx(LayersList, { layersStore: store.sub("layers"), pixelSize });
   },
   {
-    name: "GroupLayer",
+    icon: /* @__PURE__ */ jsxRuntimeExports.jsx(Folder, { size: 14 }),
     rerenderOnPixelSizeChange: (prev, next, model2) => Object.values(model2.layers).some((child) => {
       const comp = LAYER_COMPONENTS[child.layer_type];
       return comp ? comp.rerenderOnPixelSizeChange(prev, next, child) : true;
@@ -20305,12 +20681,6 @@ const LayerSchemas = {
   Group: GroupSchema
 };
 GroupSchema.layers.schemas = Object.fromEntries(Object.entries(LayerSchemas).map(([k2, s2]) => [k2, model(s2)]));
-const LAYER_COMPONENTS = {
-  ColorMap: ColorMapLayer,
-  LabelMap: LabelMapLayer,
-  Graph: GraphLayer,
-  Group: GroupLayer
-};
 function LayersList({ layersStore, pixelSize }) {
   const sortedNames = layersStore.use(
     (layers) => Object.keys(layers).sort((a2, b) => (layers[a2].z_index ?? 0) - (layers[b].z_index ?? 0)),
@@ -20324,9 +20694,9 @@ const LayerItem = React.memo(function LayerItem2({
   pixelSize
 }) {
   const model2 = layerStore.use();
-  const LayerComponent2 = LAYER_COMPONENTS[model2.layer_type];
-  if (!LayerComponent2) throw new Error(`Unknown layer type: ${model2.layer_type}`);
-  const localBbox = LayerComponent2.useBbox(model2);
+  const LayerComponent = LAYER_COMPONENTS[model2.layer_type];
+  if (!LayerComponent) throw new Error(`Unknown layer type: ${model2.layer_type}`);
+  const localBbox = LayerComponent.useBbox(model2);
   const matrix = React.useMemo(() => {
     if (model2.transform instanceof Rect) return TransformMatrix.fitRect(localBbox, model2.transform);
     const [[oyNorm, oxNorm], mode] = model2.transform_origin;
@@ -20352,7 +20722,7 @@ const LayerItem = React.memo(function LayerItem2({
       style: { mixBlendMode: model2.blend_mode },
       opacity: model2.opacity,
       visibility: model2.visibility ? "inherit" : "hidden",
-      children: /* @__PURE__ */ jsxRuntimeExports.jsx(LayerComponent2, { model: model2, store: layerStore, pixelSize })
+      children: /* @__PURE__ */ jsxRuntimeExports.jsx(LayerComponent, { model: model2, store: layerStore, pixelSize })
     }
   );
 });

@@ -214,6 +214,13 @@ class Mosaic(ViewerWidget, widget="Mosaic"):
         """Iterate over populated widgets in row-major order."""
         return iter(self._slice)
 
+    def view2d(self, key: CellKey) -> View2D:
+        """Return the `View2D` widget at the specified cell key, or None if not a `View2D`."""
+        widget = self._get(key)
+        if not isinstance(widget, ViewerWidget):
+            raise KeyError(f"No widget found for key {key!r}")
+        return widget
+
     def views2d(self, *, recursive: bool = True) -> View2DGroup:
         """Return all `View2D` widgets in row-major order wrapped in a `View2DGroup`."""
         return self._slice.views2d(recursive=recursive)

@@ -3,9 +3,10 @@ from __future__ import annotations
 import copy
 import functools
 import inspect
+import os
 import types
 import weakref
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import (
     TYPE_CHECKING,
@@ -13,6 +14,8 @@ from typing import (
     Any,
     ClassVar,
     Concatenate,
+    Literal,
+    NamedTuple,
     Self,
     Union,
     get_args,
@@ -24,9 +27,7 @@ import pydantic
 import pydantic_core
 from pydantic import PrivateAttr
 
-from glakit.profiling import watch
-
-from .resources import ResourceHandle, _CachedValue, to_cached_annotation
+from .resources import RSC_PREFIX, ResourceHandle, _CachedValue, to_cached_annotation
 
 _DELETED = {"__deleted__": True}
 
@@ -196,6 +197,14 @@ def computed_field(
     return decorator
 
 
+ChangeSource = Literal["python", "frontend", "memoized"]
+
+
+class ChangeWatcherOptions(NamedTuple):
+    recursive: bool = True
+    pass_source: bool = False
+
+
 class BaseModel(pydantic.BaseModel):
     """A base model that tracks its parent path, propagates field changes/commands upward, and handles events."""
 
@@ -249,6 +258,7 @@ class BaseModel(pydantic.BaseModel):
     _name: str = PrivateAttr(default="")
     _preloaded_handles: dict[str, list[ResourceHandle]] = PrivateAttr(default_factory=dict)
     _event_listeners: dict[str, list[Callable[..., Any]]] = PrivateAttr(default_factory=dict)
+    _change_watchers: list[tuple[ChangeWatcherOptions, Callable[..., None]]] = PrivateAttr(default_factory=list)
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -261,6 +271,7 @@ class BaseModel(pydantic.BaseModel):
         self._name = ""
         self._preloaded_handles = {}
         self._event_listeners = {}
+        self._change_watchers = []
 
     @classmethod
     def reconstruct_from(cls, old_instance: Any) -> Self:
@@ -334,12 +345,6 @@ class BaseModel(pydantic.BaseModel):
             widget.disabled_frontend_sync = updated  # Triggers normal upward _notify_change -> synced to TS!
         return self
 
-    def __getattribute__(self, name: str) -> Any:
-        val = super().__getattribute__(name)
-        if isinstance(val, _CachedValue):
-            return val.value
-        return val
-
     @classmethod
     def _is_subclass(cls, tp: Any) -> bool:
         origin = get_origin(tp)
@@ -348,35 +353,6 @@ class BaseModel(pydantic.BaseModel):
         if origin in (Union, types.UnionType):
             return any(cls._is_subclass(arg) for arg in get_args(tp))
         return isinstance(tp, type) and issubclass(tp, BaseModel)
-
-    @classmethod
-    def model_all_fields(cls) -> dict[str, pydantic.fields.FieldInfo | pydantic.fields.ComputedFieldInfo]:
-        return {**cls.model_fields, **cls.model_computed_fields}
-
-    @classmethod
-    def model_parameters(cls) -> tuple[str, ...]:
-        """Return the ordered tuple of parameter field names declared on `cls` and its base classes."""
-        return cls._model_parameters
-
-    def parameters(self, recursive: bool = True) -> tuple[str, ...]:
-        """Return parameter field paths for this instance, descending into submodels and watched dicts when `recursive=True`."""
-        if not recursive:
-            return type(self)._model_parameters
-
-        result: list[str] = []
-        for name in type(self)._model_parameters:
-            val = getattr(self, name, None)
-            if isinstance(val, BaseModel):
-                for sub_param in val.parameters(recursive=True):
-                    result.append(f"{name}.{sub_param}")
-            elif isinstance(val, dict) and type(self)._is_model_dict_field(name):
-                for dict_key, item in val.items():
-                    if isinstance(item, BaseModel):
-                        for sub_param in item.parameters(recursive=True):
-                            result.append(f"{name}.{dict_key}.{sub_param}")
-            else:
-                result.append(name)
-        return tuple(result)
 
     @classmethod
     @functools.cache
@@ -441,15 +417,175 @@ class BaseModel(pydantic.BaseModel):
         clone._rebind_self(recursive=True)
         return clone
 
-    ### UPWARD CHANGE & COMMAND PROPAGATION ###
-    def _notify_change(self, field: str, value: Any) -> None:
-        """Propagate a field mutation upward to the root BaseWidgetModel."""
+    ### FIELD ACCESS ###
+    @classmethod
+    def model_all_fields(cls) -> dict[str, pydantic.fields.FieldInfo | pydantic.fields.ComputedFieldInfo]:
+        return {**cls.model_fields, **cls.model_computed_fields}
+
+    def __getattribute__(self, name: str) -> Any:
+        val = super().__getattribute__(name)
+        if isinstance(val, _CachedValue):
+            return val.value
+        return val
+
+    def _resolve_container(self, path: str | Sequence[str]) -> tuple[Any, BaseModel, str]:
+        """Traverse `path` and return `(target_object, nearest_owning_BaseModel, field_name_on_owner)`."""
+        parts = path.split(".") if isinstance(path, str) else list(path)
+        if not parts:
+            raise ValueError("Field path cannot be empty.")
+
+        curr: Any = self
+        owner_model: BaseModel = self
+        owner_field: str = parts[0]
+
+        for idx, part in enumerate(parts):
+            if isinstance(curr, BaseModel):
+                owner_model = curr
+                owner_field = part
+                curr = getattr(curr, part)
+            elif isinstance(curr, dict):
+                curr = curr[part]
+                if isinstance(curr, BaseModel) and idx + 1 < len(parts):
+                    owner_model = curr
+                    owner_field = parts[idx + 1]
+            else:
+                raise TypeError(f"Cannot traverse '{part}' on {type(curr).__name__} in path '{'.'.join(parts)}'.")
+
+        return curr, owner_model, owner_field
+
+    def get_field(self, path: str | Sequence[str]) -> Any:
+        """Return the value at `path` (supports dotted paths like `'layers.l1.opacity'`)."""
+        target, _, _ = self._resolve_container(path)
+        return target
+
+    ### FIELD ASSIGNMENT & VALIDATION ###
+    def set_field(self, name: str | Sequence[str], value: Any, *, source: ChangeSource = "python") -> None:
+        """Assign a model field (or dotted path like `'layers.l1.opacity'`) and emit notifications tagged with `source`."""
+        parts = name.split(".") if isinstance(name, str) else list(name)
+        if not parts:
+            raise ValueError("Field path cannot be empty.")
+
+        # 1. `name` is a nested field
+        if len(parts) > 1:
+            parent, owner_model, owner_field = self._resolve_container(parts[:-1])
+            field = parts[-1]
+
+            if isinstance(parent, BaseModel):
+                parent.set_field(field, value, source=source)
+            elif isinstance(parent, dict):
+                if is_deleted(value):
+                    if field in parent:
+                        if isinstance(parent, _WatchedDict):
+                            parent.delete(field, source=source)
+                        else:
+                            del parent[field]
+                            owner_model.notify_field_changed(owner_field, source=source)
+                else:
+                    if isinstance(parent, _WatchedDict):
+                        parent.set(field, value, source=source)
+                    else:
+                        parent[field] = value
+                        owner_model.notify_field_changed(owner_field, source=source)
+            else:
+                raise TypeError(f"Cannot set field '{field}' on {type(parent).__name__}.")
+            return
+
+        # 2. `name` is a direct field of this model
+        field = parts[0]
+        if field in type(self).model_fields:
+            # Ignore frontend overwrites of CachedResource fields
+            if source == "frontend":
+                raw_current = self.__dict__.get(field)
+                if isinstance(raw_current, _CachedValue) or (isinstance(value, str) and value.startswith(RSC_PREFIX)):
+                    return
+
+            old_value = getattr(self, field, None)
+            try:
+                super().__setattr__(field, value)
+            except pydantic.ValidationError as exc:
+                raise _format_validation_error(exc, self._get_full_path(field)) from exc
+
+            new_value = getattr(self, field)
+
+            # If the field was a CachedResource, remove any preloaded handles associated with the previous value
+            if isinstance(self.__dict__.get(field), _CachedValue):
+                assigned_key = self.__dict__[field].key
+                handles = self._preloaded_handles.get(field)
+                if handles:
+                    self._preloaded_handles[field] = [h for h in handles if h.key != assigned_key]
+
+            # Ensure the new value is bound to this model and notify watchers if it changed
+            self._bind_child(field, new_value, recursive=True)
+            if old_value is not new_value:
+                self._notify_change(field, new_value, source=source)
+            return
+
+        else:  # 3. Fallback for regular/private attributes
+            super().__setattr__(field, value)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        self.set_field(name, value, source="python")
+
+    @contextmanager
+    def mutate(self, field_name: str) -> Generator[Any]:
+        """Context manager allowing to mutate an atomic field in place and notify on exit."""
+        yield getattr(self, field_name)
+        self.notify_field_changed(field_name)
+
+    ### CHANGES & COMMAND PROPAGATION ###
+    def on_change(
+        self,
+        callback: Callable[[str, Any], None] | Callable[[str, Any, ChangeSource], None],
+        *,
+        recursive: bool = True,
+    ) -> EventSubscription:
+        """Subscribe to field mutations on this model (and optionally its nested submodels).
+
+        `callback` may accept either `(field_path, value)` or `(field_path, value, source)`
+        where `source` is `"python"` or `"frontend"`.
+        """
+        sig = inspect.signature(callback)
+        positional = [
+            p
+            for p in sig.parameters.values()
+            if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        ]
+        has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
+        pass_source = has_varargs or len(positional) >= 3
+
+        entry = (ChangeWatcherOptions(recursive=recursive, pass_source=pass_source), callback)
+        self._change_watchers.append(entry)
+
+        def _remove() -> None:
+            if entry in self._change_watchers:
+                self._change_watchers.remove(entry)
+
+        return EventSubscription(_remove)
+
+    def notify_field_changed(self, field_name: str, source: ChangeSource = "python") -> None:
+        """Force sending a notification for an atomic field modified in place."""
+        if field_name in type(self).model_all_fields():
+            self._notify_change(field_name, getattr(self, field_name), source=source)
+
+    def _notify_change(self, field: str, value: Any, *, source: ChangeSource = "python") -> None:
+        """Propagate a field mutation to local watchers and upward to parent models."""
+        is_child_change = "." in field
+
+        for options, watcher in list(self._change_watchers):
+            if is_child_change and not options.recursive:
+                continue
+            if options.pass_source:
+                watcher(field, value, source)
+            else:
+                watcher(field, value)
+
         if self._parent_ref is not None and (parent := self._parent_ref()) is not None:
             full_path = f"{self._name}.{field}" if self._name else field
-            parent._notify_change(full_path, value)
-        self._update_dependent_fields(field)
+            parent._notify_change(full_path, value, source=source)
 
-    def _update_dependent_fields(self, changed_path: str) -> None:
+        self._update_dependent_fields(field, source=source)
+
+    def _update_dependent_fields(self, changed_path: str, source: ChangeSource) -> None:
         """Invalidate and notify computed fields depending on `changed_path`."""
         dependent_fields = type(self)._dependent_fields
         if not dependent_fields:
@@ -464,7 +600,7 @@ class BaseModel(pydantic.BaseModel):
             old_value = self.__dict__.pop(field, _MISSING)  # type: ignore
             new_value = getattr(self, field)
             if old_value is _MISSING or old_value != new_value:
-                self._notify_change(field, new_value)
+                self._notify_change(field, new_value, source=source)
 
     def _notify_command(self, cmd_name: str, args: list[Any]) -> None:
         """Propagate an imperative command call upward to the root BaseWidgetModel."""
@@ -472,40 +608,114 @@ class BaseModel(pydantic.BaseModel):
             full_path = f"{self._name}.{cmd_name}" if self._name else cmd_name
             parent._notify_command(full_path, args)
 
-    def notify_field_changed(self, field_name: str) -> None:
-        """Force sending a notification for an atomic field modified in place."""
-        if field_name in type(self).model_all_fields():
-            self._notify_change(field_name, getattr(self, field_name))
+    ### PARAMETERS ###
+    @classmethod
+    def model_parameters(cls) -> tuple[str, ...]:
+        """Return the ordered tuple of parameter field names declared on `cls` and its base classes."""
+        return cls._model_parameters
 
-    @contextmanager
-    def mutate(self, field_name: str) -> Generator[Any]:
-        """Context manager allowing to mutate an atomic field in place and notify on exit."""
-        yield getattr(self, field_name)
-        self.notify_field_changed(field_name)
+    def _list_children_parameters(
+        self, prefix: str = "", sep: str = ".", recursive: bool = True
+    ) -> Generator[str, None, None]:
+        """Recursively yield parameter field paths for this instance, descending into submodels and watched dicts."""
+        for field_name in self.model_all_fields():
+            key = f"{prefix}{sep}{field_name}" if prefix else field_name
+            val = getattr(self, field_name)
+            if recursive and isinstance(val, BaseModel):
+                yield from val._list_children_parameters(prefix=key, sep=sep, recursive=True)
+            elif recursive and isinstance(val, dict) and type(self)._is_model_dict_field(field_name):
+                for dict_key, dict_item in val.items():
+                    item_prefix = f"{key}{sep}{dict_key}"
+                    if isinstance(dict_item, BaseModel):
+                        yield from dict_item._list_children_parameters(prefix=item_prefix, sep=sep, recursive=True)
+                    else:
+                        yield item_prefix
+            elif field_name in type(self)._model_parameters:
+                yield key
 
-    def __setattr__(self, name: str, value: Any) -> None:
-        if name in type(self).model_fields:
-            old_value = getattr(self, name, None)
-            try:
-                super().__setattr__(name, value)
-            except pydantic.ValidationError as exc:
-                raise _format_validation_error(exc, self._get_full_path(name)) from exc
+    def parameters(self, recursive: bool = True) -> tuple[str, ...]:
+        """Return parameter field paths for this instance, descending into submodels and watched dicts when `recursive=True`."""
+        out: tuple[str, ...] = type(self)._model_parameters
+        if recursive:
+            out += tuple(self._list_children_parameters(recursive=True))
+        return out
 
-            new_value = getattr(self, name)
+    def _dump_parameters_dict(self) -> dict[str, Any]:
+        """Serialize all parameter paths (`self.parameters(recursive=True)`) into a flat JSON dict."""
+        result: dict[str, Any] = {}
+        for param_path in self.parameters(recursive=True):
+            result[param_path] = self.serialize_field(param_path)
+        return result
 
-            # Remove the handle matching the newly assigned value (it is now held by _CachedValue),
-            # while keeping other preloaded handles alive until consumed or evicted.
-            if isinstance(self.__dict__.get(name), _CachedValue):
-                assigned_key = self.__dict__[name].key
-                handles = self._preloaded_handles.get(name)
-                if handles:
-                    self._preloaded_handles[name] = [h for h in handles if h.key != assigned_key]
+    def _apply_parameters_dict(self, data: Mapping[str, Any]) -> None:
+        """Apply a flat dict of parameter values onto `self` (ignoring unknown/removed parameters)."""
+        valid_params = set(self.parameters(recursive=True))
+        for param_path, value in data.items():
+            if param_path in valid_params:
+                self.set_field(param_path, value, source="memoized")
 
-            self._bind_child(name, new_value, recursive=True)
-            if old_value is not new_value:
-                self._notify_change(name, new_value)
+    def memoize_parameters(
+        self,
+        cfg_file: str | os.PathLike[str],
+        *,
+        frontend_only: bool = True,
+        debounce_s: float = 0.2,
+    ) -> Self:
+        import json
+        import os
+        import threading
+        from pathlib import Path
+
+        path = Path(cfg_file)
+        if path.exists():
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, Mapping):
+                self._apply_parameters_dict(loaded)
         else:
-            super().__setattr__(name, value)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(self._dump_parameters_dict(), indent=2), encoding="utf-8")
+
+        weak_self = weakref.ref(self)
+        write_lock = threading.Lock()
+        pending_timer: threading.Timer | None = None
+
+        def _flush_to_disk() -> None:
+            model_obj = weak_self()
+            if model_obj is None:
+                return
+            payload = json.dumps(model_obj._dump_parameters_dict(), indent=2)
+            with write_lock:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                tmp_path = path.with_suffix(f"{path.suffix}.tmp")
+                tmp_path.write_text(payload, encoding="utf-8")
+                os.replace(tmp_path, path)
+
+        def _on_local_change(local_path: str, _value: Any, source: ChangeSource) -> None:
+            nonlocal pending_timer
+            model_obj = weak_self()
+            if model_obj is None:
+                return
+            if frontend_only and source != "frontend":
+                return
+
+            params = model_obj.parameters(recursive=True)
+            if not any(
+                local_path == p or local_path.startswith(f"{p}.") or p.startswith(f"{local_path}.") for p in params
+            ):
+                return
+
+            with write_lock:
+                if pending_timer is not None:
+                    pending_timer.cancel()
+                if debounce_s <= 0:
+                    _flush_to_disk()
+                else:
+                    pending_timer = threading.Timer(debounce_s, _flush_to_disk)
+                    pending_timer.daemon = True
+                    pending_timer.start()
+
+        self.on_change(_on_local_change, recursive=True)
+        return self
 
     ### EVENT HANDLING (LOCAL & ROUTED) ###
     def _add_event_listener(self, event_name: str, callback: Callable[..., Any]) -> EventSubscription:
@@ -706,35 +916,53 @@ class _WatchedDict(dict):
             parent._bind_child(f"{self._field_name}.{key}", value, recursive=True)
         return value
 
-    def _notify_change(self, sub_path: str, value: Any) -> None:
+    def _notify_change(self, sub_path: str, value: Any, source: ChangeSource = "python") -> None:
         if (parent := self._parent_ref()) is not None:
-            parent._notify_change(f"{self._field_name}.{sub_path}", value)
+            parent._notify_change(f"{self._field_name}.{sub_path}", value, source=source)
 
     def __setitem__(self, key: str, value: Any) -> None:
+        self.set(key, value, source="python")
+
+    def set(self, key: str, value: Any, *, source: ChangeSource = "python") -> None:
+        """Set a key-value pair and notify watchers with the specified source."""
         bound = self._validate_and_bind(key, value)
         super().__setitem__(key, bound)
-        self._notify_change(key, bound)
+        self._notify_change(key, self[key], source=source)
 
-    def update(self, other: Any = (), **kwargs: Any) -> None:
+    def setdefault(self, key: str, default: Any = None, *, source: ChangeSource = "python") -> Any:
+        if key not in self:
+            self.set(key, default, source=source)
+        return self[key]
+
+    def update(
+        self,
+        other: Any = (),
+        _source_: ChangeSource = "python",
+        **kwargs: Any,
+    ) -> None:
         items = other.items() if hasattr(other, "items") else other
         for k, v in items:
-            self[k] = v
+            self.set(k, v, source=_source_)
         for k, v in kwargs.items():
-            self[k] = v
+            self.set(k, v, source=_source_)
 
     def __delitem__(self, key: str) -> None:
-        super().__delitem__(key)
-        self._notify_change(key, _DELETED)
+        self.delete(key, source="python")
 
-    def pop(self, key: str, *args: Any) -> Any:
+    def delete(self, key: str, *, source: ChangeSource = "python") -> None:
+        """Delete a key and notify watchers with the specified source."""
+        super().__delitem__(key)
+        self._notify_change(key, _DELETED, source=source)
+
+    def pop(self, key: str, *args: Any, source: ChangeSource = "python") -> Any:
         existed = key in self
         res = super().pop(key, *args)
         if existed:
-            self._notify_change(key, _DELETED)
+            self._notify_change(key, _DELETED, source=source)
         return res
 
-    def clear(self) -> None:
+    def clear(self, *, source: ChangeSource = "python") -> None:
         keys = list(self.keys())
         super().clear()
         for k in keys:
-            self._notify_change(k, _DELETED)
+            self._notify_change(k, _DELETED, source=source)

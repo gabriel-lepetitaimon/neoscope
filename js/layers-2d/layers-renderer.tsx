@@ -1,10 +1,11 @@
 import React from "react";
 import { ColorMapLayer, ColorMapSchema, LabelMapLayer, LabelMapSchema } from "./map2d";
 import { InferModel, NeoscopeBoundStore, StoreBySchema, recordOfDiscriminated, shallow } from "../framework-glue/base";
-import { BaseLayer2D, BaseLayer2DSchema, LayerComponent, memoLayer } from "./base-layer";
+import { BaseLayer2D, BaseLayer2DSchema, LAYER_COMPONENTS, registerLayerType } from "./base-layer";
 import { GraphLayer, GraphSchema } from "./graph";
 import { Rect, TransformMatrix } from "../utils/geometry";
 import { model, RecordDiscriminatedDef } from "../framework-glue/neoscopeStore";
+import { Folder } from "lucide-react";
 
 export type LayersRecordStore = NeoscopeBoundStore<Record<string, InferModel<BaseLayer2D>>>;
 
@@ -71,12 +72,13 @@ export const GroupSchema: GroupLayerSchema = {
   layers: recordOfDiscriminated("layer_type", {} as Record<string, BaseLayer2D>),
 };
 
-export const GroupLayer = memoLayer<GroupLayerSchema>(
+export const GroupLayer = registerLayerType<GroupLayerSchema>(
+  "Group",
   function GroupLayer({ store, pixelSize }) {
     return <LayersList layersStore={store.sub("layers")} pixelSize={pixelSize} />;
   },
   {
-    name: "GroupLayer",
+    icon: <Folder size={14} />,
     rerenderOnPixelSizeChange: (prev, next, model) =>
       Object.values(model.layers).some((child) => {
         const comp = LAYER_COMPONENTS[child.layer_type as keyof typeof LayerSchemas];
@@ -104,13 +106,6 @@ GroupSchema.layers.schemas = Object.fromEntries(Object.entries(LayerSchemas).map
   string,
   BaseLayer2D
 >;
-
-const LAYER_COMPONENTS: Record<keyof typeof LayerSchemas, LayerComponent<any>> = {
-  ColorMap: ColorMapLayer,
-  LabelMap: LabelMapLayer,
-  Graph: GraphLayer,
-  Group: GroupLayer,
-};
 
 // ==========================================
 //   --- LayersList and LayerItem ---

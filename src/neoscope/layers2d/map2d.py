@@ -7,6 +7,8 @@ from .layer2d_base import BaseLayer2D
 
 class ColorMapLayer(BaseLayer2D, layer_type="ColorMap"):
     image: CachedImageField
+
+    _parameters = ("brightness",)
     brightness: float = Field(default=1.0, ge=0.0, le=10.0)
 
 

@@ -1,10 +1,12 @@
 import * as React from "react";
+import { Image, Tags } from "lucide-react";
 import { cachedField, field, useCache } from "../framework-glue/base";
 import { ImageStr, LabelMap, parseImageString } from "../utils/image";
-import { BaseLayer2DSchema, memoLayer } from "./base-layer";
+import { BaseLayer2DSchema, isParamVisible, registerLayerType } from "./base-layer";
 import { fieldDiscreteColorScale } from "../framework-glue/basic-fields";
 import { Point, Rect } from "../utils/geometry";
 import { DiscreteColorScale } from "../utils/color";
+import { Slider } from "../components/Slider";
 
 function imageField() {
   return cachedField<ImageStr>(() => ({ width: 0, height: 0, data: "" }), {
@@ -28,7 +30,8 @@ export const ColorMapSchema = {
   brightness: field<number>(1),
 };
 
-export const ColorMapLayer = memoLayer<typeof ColorMapSchema>(
+export const ColorMapLayer = registerLayerType<typeof ColorMapSchema>(
+  "ColorMap",
   ({ model, pixelSize }) => {
     const [image] = useCache(model.image);
     return (
@@ -46,12 +49,29 @@ export const ColorMapLayer = memoLayer<typeof ColorMapSchema>(
     );
   },
   {
-    name: "ColorMapLayer",
+    icon: <Image size={14} />,
     rerenderOnPixelSizeChange: pixeliseChanged,
     useBbox: (model) => {
       const [image] = useCache(model.image);
       if (image.width <= 0 || image.height <= 0) return Rect.EMPTY;
       return new Rect(new Point(-0.5, -0.5), new Point(image.height - 0.5, image.width - 0.5));
+    },
+    paramPanel: ({ model, update, holdSync, hiddenParameters }) => {
+      if (!isParamVisible(hiddenParameters, "brightness")) return null;
+      return (
+        <div className="neoscope-inspector-row">
+          <label className="neoscope-inspector-label">Brightness</label>
+          <Slider
+            value={model.brightness}
+            min={0}
+            max={3}
+            step={0.05}
+            onInteractionStart={holdSync}
+            onChange={(v) => update({ brightness: v })}
+          />
+          <span className="neoscope-inspector-value">{model.brightness.toFixed(2)}</span>
+        </div>
+      );
     },
   },
 );
@@ -62,7 +82,8 @@ export const LabelMapSchema = {
   colors: fieldDiscreteColorScale(),
 };
 
-export const LabelMapLayer = memoLayer<typeof LabelMapSchema>(
+export const LabelMapLayer = registerLayerType<typeof LabelMapSchema>(
+  "LabelMap",
   ({ model, pixelSize }) => {
     const [map] = useCache(model.map);
     const colorScale = React.useMemo(
@@ -84,7 +105,7 @@ export const LabelMapLayer = memoLayer<typeof LabelMapSchema>(
     );
   },
   {
-    name: "LabelMapLayer",
+    icon: <Tags size={14} />,
     rerenderOnPixelSizeChange: pixeliseChanged,
     useBbox: (model) => {
       const [map] = useCache(model.map);

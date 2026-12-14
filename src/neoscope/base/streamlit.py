@@ -9,7 +9,7 @@ from typing import Any
 
 import pydantic
 
-from .base_model import is_deleted
+from .base_model import ChangeSource, is_deleted
 from .base_widget_model import BaseWidgetModel
 from .resources import RSC_PREFIX, ResourceManager
 
@@ -179,7 +179,9 @@ class WidgetPersistentState[MODEL: BaseWidgetModel](pydantic.BaseModel):
 
         weak_self = weakref.ref(self)
 
-        def _on_python_change(field_path: str, value: Any) -> None:
+        def _on_python_change(field_path: str, value: Any, source: ChangeSource) -> None:
+            if source == "frontend":
+                return
             state_obj = weak_self()
             if state_obj is None:
                 return
@@ -194,7 +196,7 @@ class WidgetPersistentState[MODEL: BaseWidgetModel](pydantic.BaseModel):
             state_obj.pending_patch[field_path] = value
             state_obj.version += 1
 
-        self.model.on_change(_on_python_change, silenceable=True)
+        self.model.on_change(_on_python_change, recursive=True)
 
         def _on_preload(key: str) -> None:
             if not _is_http_enabled():
@@ -236,7 +238,7 @@ class WidgetPersistentState[MODEL: BaseWidgetModel](pydantic.BaseModel):
             patch = _get_trigger("patch")
             if isinstance(patch, dict):
                 for field_path, new_value in patch.items():
-                    persistent_model.on_frontend_change(field_path, new_value)
+                    persistent_model.set_field(field_path, new_value, source="frontend")
 
         def _handle_frontend_event() -> None:
             _handle_frontend_patch()

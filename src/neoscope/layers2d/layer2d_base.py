@@ -15,7 +15,7 @@ type TransformMatrix = tuple[tuple[float, float, float], tuple[float, float, flo
 # fmt: off
 type BlendMode = Literal[
     "normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light",
-    "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity", "plus-darker", "plus-lighter"
+    "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity"
 ]
 # fmt: on
 

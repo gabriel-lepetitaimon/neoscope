@@ -1,16 +1,13 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, Self
 
 import pydantic
 from pydantic import PrivateAttr
 
-from neoscope.utils import ContextFlag
-
-from .base_model import _DELETED, BaseModel
-from .resources import RSC_PREFIX, _CachedValue
+from .base_model import BaseModel
 
 _WIDGET_KEY = "__WIDGET__"
 
@@ -43,10 +40,8 @@ class BaseWidgetModel(BaseModel):
     resizable: bool = True
     """Whether the widget height can be resized by the user in the frontend."""
 
-    _change_watchers: list[tuple[ChangeWatcherOptions, Callable[[str, Any], None]]] = PrivateAttr(default_factory=list)
     _command_watchers: list[Callable[[str, list[Any]], None]] = PrivateAttr(default_factory=list)
     _pending_commands: list[dict[str, Any]] = PrivateAttr(default_factory=list)
-    _silence_change_notifications: ContextFlag = PrivateAttr(default_factory=ContextFlag)
     _anywidget_instance: NeoscopeAnyWidget[Self] | None = PrivateAttr(default=None)
     _streamlit_state: WidgetPersistentState[Self] | None = PrivateAttr(default=None)
 
@@ -55,10 +50,8 @@ class BaseWidgetModel(BaseModel):
 
     def _init_private_state(self) -> None:
         super()._init_private_state()
-        self._change_watchers = []
         self._command_watchers = []
         self._pending_commands = []
-        self._silence_change_notifications = ContextFlag()
         self._anywidget_instance = None
         self._streamlit_state = None
 
@@ -73,17 +66,7 @@ class BaseWidgetModel(BaseModel):
             raise ValueError(f"Widget name not found for model {cls.__name__}")
         return widget_name
 
-    ### WIDGET STATE WATCHERS & PROPAGATION ###
-    def on_change(self, callback: Callable[[str, Any], None], silenceable: bool = False) -> None:
-        options = ChangeWatcherOptions(silenceable=silenceable)
-        self._change_watchers.append((options, callback))
-
-    def _notify_change(self, field: str, value: Any) -> None:
-        for options, watcher in self._change_watchers:
-            if not options.silenceable or not self._silence_change_notifications:
-                watcher(field, value)
-        super()._notify_change(field, value)
-
+    ### COMMANDS ###
     def on_command(self, callback: Callable[[str, list[Any]], None]) -> None:
         self._command_watchers.append(callback)
 
@@ -101,40 +84,6 @@ class BaseWidgetModel(BaseModel):
         cmds = list(self._pending_commands)
         self._pending_commands.clear()
         return cmds
-
-    ### STATE SYNCHRONIZATION ###
-    def on_frontend_change(self, key: str | Sequence[str], value: Any) -> bool:
-        """Update the model when a state patch is received from the frontend."""
-
-        if isinstance(key, str):
-            key = key.split(".")
-
-        curr: Any = self
-        for k in key[:-1]:
-            curr = curr[k] if isinstance(curr, dict) else getattr(curr, k)
-        last_key = key[-1]
-
-        if value == _DELETED:
-            if isinstance(curr, dict) and last_key in curr:
-                with self._silence_change_notifications:
-                    del curr[last_key]
-                return True
-            return False
-
-        if isinstance(curr, BaseModel):
-            raw_current = curr.__dict__.get(last_key)
-            if isinstance(raw_current, _CachedValue) or (isinstance(value, str) and value.startswith(RSC_PREFIX)):
-                return False
-
-        with self._silence_change_notifications:
-            try:
-                if isinstance(curr, dict):
-                    curr[last_key] = value
-                else:
-                    setattr(curr, last_key, value)
-            except pydantic.ValidationError:
-                return False
-        return True
 
     ### ANYWIDGET INTEGRATION ###
     def anywidget(self) -> NeoscopeAnyWidget[Self]:
