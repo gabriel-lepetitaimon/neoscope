@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Mapping, Sequence
-from typing import Literal
-
-from pydantic import Field
+from typing import Any, Literal, overload
 
 from glakit.geometry import IntRect, Point, Rect
+from glakit.typing import TypedKey
+from pydantic import Field
 
 from .base import ViewerWidget, command, event_subscribe
 from .layers2d.layer2d_base import BaseLayer2D, Layer2D, _LayerContainerMixin
@@ -73,7 +73,7 @@ class View2D(_LayerContainerMixin, ViewerWidget, widget="View2D"):
 class View2DGroup(tuple[View2D, ...]):
     """Tuple of `View2D` instances supporting batch layer assignment and view commands."""
 
-    def add_layer(self, name: str, layer: Layer2D | Sequence[Layer2D]) -> None:
+    def add_layer[L: BaseLayer2D](self, name: str | TypedKey[str, L], layer: L | Sequence[L]) -> None:
         if isinstance(layer, (BaseLayer2D, Mapping)):
             for idx, v in enumerate(self):
                 v.add_layer(name, layer if idx == 0 else copy.copy(layer))
@@ -84,10 +84,25 @@ class View2DGroup(tuple[View2D, ...]):
             for v, lyr in zip(self, layers, strict=True):
                 v.add_layer(name, lyr)
 
-    def __setitem__(self, key: str, value: Layer2D | Sequence[Layer2D]) -> None:
+    @overload
+    def __getitem__[L: BaseLayer2D](self, key: TypedKey[str, L]) -> tuple[L, ...]: ...
+    @overload
+    def __getitem__(self, key: str) -> tuple[BaseLayer2D, ...]: ...
+    @overload
+    def __getitem__(self, key: int) -> View2D: ...
+    @overload
+    def __getitem__(self, key: slice) -> View2DGroup: ...
+    def __getitem__(self, key: int | slice | str | TypedKey[str, Any]) -> Any:
+        if isinstance(key, (str, TypedKey)):
+            return tuple(v[key] for v in self)
+        if isinstance(key, slice):
+            return View2DGroup(super().__getitem__(key))
+        return super().__getitem__(key)
+
+    def __setitem__[L: BaseLayer2D](self, key: str | TypedKey[str, L], value: L | Sequence[L]) -> None:
         self.add_layer(key, value)
 
-    def __delitem__(self, key: str) -> None:
+    def __delitem__(self, key: str | TypedKey[str, Any]) -> None:
         for v in self:
             del v[key]
 
