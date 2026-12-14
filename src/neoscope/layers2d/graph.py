@@ -19,7 +19,7 @@ type Symbol = Literal['asterisk', 'circle', 'cross', 'diamond', 'diamond2', 'plu
 
 
 class GraphNodes(BaseModel):
-    pos: PointArrayField
+    pos: PointArrayField = Field(default_factory=list)
     """ Node positions in 2D space. Each node is represented by a point (x, y). """
 
     label: list[str] | Literal["index"] | None = None
@@ -63,7 +63,7 @@ type _BSplinesLikeWithDash = Sequence[BSplineLike | Sequence[tuple[BSplineLike, 
 
 
 class GraphEdges(BaseModel):
-    adj_list: IntPairArrayField
+    adj_list: IntPairArrayField = Field(default_factory=list)
     """ List of edges, where each edge is represented by a pair of node indices."""
 
     curve: OptionalCoerced[list[IntPointArray], Sequence[IntPointArrayLike]] = None  # pyright: ignore[reportAssignmentType]
@@ -166,8 +166,8 @@ class GraphLayer(BaseLayer2D, layer_type="Graph"):
     Nodes: ClassVar[type[GraphNodes]] = GraphNodes
     Edges: ClassVar[type[GraphEdges]] = GraphEdges
 
-    nodes: GraphNodes
-    edges: GraphEdges
+    nodes: GraphNodes = Field(default_factory=GraphNodes)
+    edges: GraphEdges = Field(default_factory=GraphEdges)
 
     _parameters = ("only_highlight",)
     only_highlight: bool = False
