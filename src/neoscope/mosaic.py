@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
-from typing import Any, NamedTuple, overload
+from typing import Any, Literal, NamedTuple, overload
 
 from pydantic import Field
+
+from glakit.typing import TypedKey
 
 from .base import ViewerWidget
 from .base.base_widget_model import AnyViewerWidget
@@ -11,7 +13,9 @@ from .view2d import View2D, View2DGroup
 
 type SliceLike1D = slice | list[int]
 type Index1D = int | SliceLike1D
-type CellKey = int | tuple[int, int] | str
+type TypedSliceLike1D[W: ViewerWidget] = list[TypedKey[int, W]]
+type WidgetKey[W: ViewerWidget] = TypedKey[str, W] | TypedKey[int, W] | TypedKey[tuple[int, int], W]
+type CellKey[W: ViewerWidget] = int | tuple[int, int] | str | WidgetKey[W]
 
 
 class _CellKey(NamedTuple):
@@ -124,6 +128,8 @@ class Mosaic(ViewerWidget, widget="Mosaic"):
         raise IndexError(f"Mosaic of shape {self.shape} is full")
 
     def _resolve_key(self, key: CellKey, *, create_named: bool = False) -> _CellKey | None:
+        if isinstance(key, TypedKey):
+            key = key.key
         if isinstance(key, str):
             if "|" in key:
                 raise ValueError("Widget name cannot contain '|'")
@@ -133,32 +139,55 @@ class Mosaic(ViewerWidget, widget="Mosaic"):
         idx = self._to_mosaic_id(key)
         return self._key_by_index(idx) or _CellKey(idx)
 
-    def _resolve_indices(self, keys: CellKey | Sequence[CellKey]) -> list[int]:
-        items: Sequence[CellKey] = (
-            [keys]  # type: ignore
-            if isinstance(keys, (str, int))
+    def _resolve_indices(self, keys: CellKey[Any] | Sequence[CellKey[Any]]) -> list[TypedKey[int, Any]]:
+        items: Sequence[CellKey[Any]] = (
+            [keys]  # type: ignore[list-item]
+            if isinstance(keys, (str, int, TypedKey))
             or (isinstance(keys, tuple) and len(keys) == 2 and all(isinstance(k, int) for k in keys))
             else keys
         )
-        indices: list[int] = []
+        resolved: list[TypedKey[int, Any]] = []
         for k in items:
-            if isinstance(k, str):
-                if (mkey := self._key_by_name(k)) is None:
-                    raise KeyError(f"No widget named {k!r} in Mosaic")
-                indices.append(mkey.mosaic_id)
+            raw_k = k.key if isinstance(k, TypedKey) else k
+            if isinstance(raw_k, str):
+                if (mkey := self._key_by_name(raw_k)) is None:
+                    raise KeyError(f"No widget named {raw_k!r} in Mosaic")
+                idx = mkey.mosaic_id
             else:
-                indices.append(self._to_mosaic_id(k))
-        return indices
+                idx = self._to_mosaic_id(raw_k)
+            resolved.append(
+                TypedKey(idx, k.type, strict=k.strict) if isinstance(k, TypedKey) else TypedKey(idx, ViewerWidget)
+            )
+        return resolved
 
-    def _get(self, key: CellKey) -> AnyViewerWidget | None:
+    @overload
+    def _get(self, key: CellKey[Any], *, allow_none: Literal[False]) -> AnyViewerWidget: ...
+    @overload
+    def _get(self, key: CellKey[Any], *, allow_none: Literal[True] = True) -> AnyViewerWidget | None: ...
+    def _get(self, key: CellKey[Any], *, allow_none: bool = True) -> AnyViewerWidget | None:
+        typed_key = key if isinstance(key, TypedKey) else None
         mkey = self._resolve_key(key)
         if mkey is None:
-            if isinstance(key, str):
-                raise KeyError(f"No widget named {key!r} in Mosaic")
+            if isinstance(key, (str, TypedKey)):
+                raise KeyError(f"No widget named {str(key)!r} in Mosaic")
             return None
-        return self.widgets.get(str(mkey))
+        widget = self.widgets.get(str(mkey))
+        if typed_key is not None:
+            if widget is None:
+                if allow_none:
+                    return None
+                raise KeyError(f"No widget found for key {typed_key.key!r} in Mosaic")
+            try:
+                return typed_key.validate(widget)
+            except TypeError as e:
+                raise KeyError(
+                    f"Invalid widget type for {typed_key.key!r} (expected: {typed_key.type}, got: {type(widget).__name__})"
+                ) from e
+        return widget
 
     def _set(self, key: CellKey, value: AnyViewerWidget | None) -> None:
+        if isinstance(key, TypedKey) and value is not None:
+            value = key.validate(value)
         mkey = self._resolve_key(key, create_named=value is not None)
         if mkey is None:
             return
@@ -167,7 +196,11 @@ class Mosaic(ViewerWidget, widget="Mosaic"):
         else:
             self.widgets[str(mkey)] = value
 
-    def rename(self, key: CellKey, new_name: str | None) -> None:
+    def rename(self, key: CellKey, new_name: str | TypedKey[str, Any] | None) -> None:
+        if isinstance(key, TypedKey):
+            key = key.key
+        if isinstance(new_name, TypedKey):
+            new_name = new_name.key
         if "|" in (new_name or ""):
             raise ValueError("Widget name cannot contain '|'")
         old_key = self._key_by_name(key) if isinstance(key, str) else self._key_by_index(key)
@@ -182,40 +215,67 @@ class Mosaic(ViewerWidget, widget="Mosaic"):
             self.widgets = {(new_raw if k == old_raw else k): v for k, v in self.widgets.items()}
 
     @overload
-    def __getitem__(self, key: CellKey) -> ViewerWidget: ...
+    def __getitem__[W: ViewerWidget](self, key: WidgetKey[W]) -> W: ...
     @overload
-    def __getitem__(self, key: SliceLike1D | list[tuple[int, int]] | list[str]) -> _CellsList: ...
+    def __getitem__(self, key: str) -> ViewerWidget: ...
+    @overload
+    def __getitem__(self, key: int | tuple[int, int]) -> ViewerWidget | None: ...
+    @overload
+    def __getitem__[W: ViewerWidget](self, key: Sequence[WidgetKey[W]]) -> _CellsList[W]: ...
+    @overload
+    def __getitem__(self, key: SliceLike1D | list[CellKey[Any]]) -> _CellsList[ViewerWidget]: ...
     @overload
     def __getitem__(self, key: tuple[Index1D, Index1D]) -> _MosaicSlice: ...
     def __getitem__(
-        self, key: SliceLike1D | CellKey | list[tuple[int, int]] | list[str] | tuple[Index1D, Index1D]
-    ) -> ViewerWidget | None | _CellsList | _MosaicSlice:
-        if isinstance(key, str):
+        self, key: SliceLike1D | CellKey[Any] | Sequence[CellKey[Any]] | tuple[Index1D, Index1D]
+    ) -> ViewerWidget | None | _CellsList[Any] | _MosaicSlice:
+        if isinstance(key, (str, TypedKey)):
             return self._get(key)
         if isinstance(key, Sequence) and not isinstance(key, tuple):
             return _CellsList(self, self._resolve_indices(key))
-        return self._slice[key]
+        return self._slice[key]  # type: ignore
 
+    @overload
+    def __setitem__[W: ViewerWidget](self, key: WidgetKey[W], value: W | None) -> None: ...
+    @overload
+    def __setitem__(self, key: str, value: ViewerWidget | None) -> None: ...
+    @overload
+    def __setitem__[W: ViewerWidget](
+        self, key: Sequence[WidgetKey[W]], value: W | None | Sequence[W | None]
+    ) -> None: ...
+    @overload
     def __setitem__(
         self,
-        key: SliceLike1D | CellKey | list[tuple[int, int]] | list[str] | tuple[Index1D, Index1D],
+        key: SliceLike1D | CellKey[Any] | Sequence[CellKey[Any]] | tuple[Index1D, Index1D],
+        value: ViewerWidget | None | Sequence[ViewerWidget | None],
+    ) -> None: ...
+    def __setitem__(
+        self,
+        key: SliceLike1D | CellKey[Any] | Sequence[CellKey[Any]] | tuple[Index1D, Index1D],
         value: ViewerWidget | None | Sequence[ViewerWidget | None],
     ) -> None:
-        if isinstance(key, str):
+        if isinstance(key, (str, TypedKey)):
             if value is not None and not isinstance(value, ViewerWidget):
                 raise TypeError("Expected a ViewerWidget or None for named cell assignment")
             self._set(key, value)
         elif isinstance(key, Sequence) and not isinstance(key, tuple):
             _CellsList(self, self._resolve_indices(key))[:] = value
         else:
-            self._slice[key] = value
+            self._slice[key] = value  # type: ignore
+
+    def __delitem__(self, key: SliceLike1D | CellKey | Sequence[CellKey] | tuple[Index1D, Index1D]) -> None:
+        self[key] = None
 
     def iter(self) -> Iterator[ViewerWidget]:
         """Iterate over populated widgets in row-major order."""
         return iter(self._slice)
 
-    def view2d(self, key: CellKey) -> View2D:
-        """Return the `View2D` widget at the specified cell key, or None if not a `View2D`."""
+    @overload
+    def view2d[W: View2D](self, key: WidgetKey[W]) -> W: ...
+    @overload
+    def view2d(self, key: int | tuple[int, int] | str) -> View2D: ...
+    def view2d(self, key: CellKey) -> ViewerWidget:
+        """Return the widget at the specified cell key, raising KeyError if absent."""
         widget = self._get(key)
         if not isinstance(widget, ViewerWidget):
             raise KeyError(f"No widget found for key {key!r}")
@@ -233,7 +293,7 @@ class Mosaic(ViewerWidget, widget="Mosaic"):
         cursor: bool = True,
     ) -> None:
         """Sync child widgets matching `keys` (or all widgets if `keys` is None)."""
-        target_indices = set(self._resolve_indices(keys)) if keys is not None else None
+        target_indices = {k.key for k in self._resolve_indices(keys)} if keys is not None else None
         group_id = id(keys) if keys is not None else id(self)
         for raw_key, widget in self.widgets.items():
             if target_indices is None or _CellKey.parse(raw_key).mosaic_id in target_indices:
@@ -244,7 +304,7 @@ class Mosaic(ViewerWidget, widget="Mosaic"):
 
     def highlight(self, keys: CellKey | Sequence[CellKey] | None = None) -> None:
         """Highlight the specified cells."""
-        target = set(self._resolve_indices(keys)) if keys is not None else self._slice._indices
+        target = {k.key for k in (self._resolve_indices(keys) if keys is not None else self._slice._indices)}
         current = set(self.highlighted or ())
         current.update(target)
         self.highlighted = sorted(current)
@@ -255,68 +315,83 @@ class Mosaic(ViewerWidget, widget="Mosaic"):
             return
         if not self.highlighted:
             return
-        to_remove = set(self._resolve_indices(keys))
+        to_remove = {k.key for k in self._resolve_indices(keys)}
         remaining = [i for i in self.highlighted if i not in to_remove]
         self.highlighted = remaining or None
 
 
-class _CellsList:
+class _CellsList[W: ViewerWidget]:
     """1D view over an ordered sequence of global cell indices in a `Mosaic`."""
 
-    def __init__(self, mosaic: Mosaic, indices: Sequence[int]) -> None:
+    def __init__(self, mosaic: Mosaic, indices: Sequence[int | TypedKey[int, Any]]) -> None:
         self._mosaic = mosaic
-        self._indices = list(indices)
+        self._indices: list[TypedKey[int, Any]] = [
+            k if isinstance(k, TypedKey) else TypedKey(k, ViewerWidget) for k in indices
+        ]
 
-    def _local_to_mosaic(self, id_local: int) -> int:
+    def _local_to_mosaic(self, id_local: int | TypedKey[int, Any]) -> TypedKey[int, Any]:
+        raw_local = id_local.key if isinstance(id_local, TypedKey) else id_local
         total = len(self._indices)
-        idx = total + id_local if id_local < 0 else id_local
+        idx = total + raw_local if raw_local < 0 else raw_local
         if not (0 <= idx < total):
-            raise IndexError(f"Linear index {id_local} out of bounds for selection of size {total}")
-        return self._indices[idx]
+            raise IndexError(f"Linear index {raw_local} out of bounds for selection of size {total}")
+        base = self._indices[idx]
+        return TypedKey(base.key, id_local.type, strict=id_local.strict) if isinstance(id_local, TypedKey) else base
 
     @overload
-    def __getitem__(self, key: int) -> ViewerWidget | None: ...
+    def __getitem__[T: ViewerWidget](self, key: TypedKey[int, T]) -> T: ...
     @overload
-    def __getitem__(self, key: SliceLike1D) -> _CellsList: ...
-    def __getitem__(self, key: int | SliceLike1D) -> ViewerWidget | None | _CellsList:
-        if isinstance(key, int):
+    def __getitem__[T: ViewerWidget](self, key: list[TypedKey[int, T]]) -> _CellsList[T]: ...
+    @overload
+    def __getitem__(self, key: int) -> W | None: ...
+    @overload
+    def __getitem__(self, key: SliceLike1D) -> _CellsList[W]: ...
+    def __getitem__(self, key: int | SliceLike1D | TypedKey[int, Any] | list[TypedKey[int, Any]]) -> Any:
+        if isinstance(key, (int, TypedKey)):
             return self._mosaic._get(self._local_to_mosaic(key))
-        if isinstance(key, (slice, Sequence)) and not isinstance(key, (str, bytes)):
+        if isinstance(key, slice):
             selected = [self._indices[i] for i in _resolve_indices_1D(key, len(self._indices))]
+            return _CellsList(self._mosaic, selected)
+        if isinstance(key, list):
+            selected = [self._local_to_mosaic(item) for item in key]
             return _CellsList(self._mosaic, selected)
         raise TypeError(f"Invalid cell selection index: {key!r}")
 
-    def __setitem__(
-        self,
-        key: int | SliceLike1D,
-        value: ViewerWidget | None | Sequence[ViewerWidget | None],
-    ) -> None:
-        if isinstance(key, int):
+    @overload
+    def __setitem__[T: ViewerWidget](self, key: TypedKey[int, T], value: T | None) -> None: ...
+    @overload
+    def __setitem__[T: ViewerWidget](
+        self, key: list[TypedKey[int, T]], value: T | None | Sequence[T | None]
+    ) -> None: ...
+    @overload
+    def __setitem__(self, key: int | SliceLike1D, value: W | None | Sequence[W | None]) -> None: ...
+    def __setitem__(self, key: int | SliceLike1D | TypedKey[int, Any] | list[TypedKey[int, Any]], value: Any) -> None:
+        if isinstance(key, (int, TypedKey)):
             if value is not None and not isinstance(value, ViewerWidget):
                 raise TypeError("Expected a ViewerWidget or None for single-cell assignment")
             self._mosaic._set(self._local_to_mosaic(key), value)
             return
 
-        if isinstance(key, (slice, Sequence)) and not isinstance(key, (str, bytes)):
-            sub = self[key]
+        if isinstance(key, (slice, list)):
+            sub = self[key]  # type: ignore[index]
             assert isinstance(sub, _CellsList)
             if value is None or isinstance(value, ViewerWidget):
-                for idx in sub._indices:
-                    self._mosaic._set(idx, value)
+                for cell in sub._indices:
+                    self._mosaic._set(cell, value)
             else:
                 items = list(value)
                 if len(items) != len(sub):
                     raise ValueError(f"Cannot assign {len(items)} widgets to selection of size {len(sub)}")
-                for idx, w in zip(sub._indices, items, strict=True):
-                    self._mosaic._set(idx, w)
+                for cell, w in zip(sub._indices, items, strict=True):
+                    self._mosaic._set(cell, w)
             return
 
         raise TypeError(f"Invalid cell selection index: {key!r}")
 
-    def __iter__(self) -> Iterator[ViewerWidget]:
-        for idx in self._indices:
-            if (w := self._mosaic._get(idx)) is not None:
-                yield w
+    def __iter__(self) -> Iterator[W]:
+        for cell in self._indices:
+            if (w := self._mosaic._get(cell)) is not None:
+                yield w  # type: ignore[misc]
 
     def __len__(self) -> int:
         return len(self._indices)
@@ -342,7 +417,7 @@ class _CellsList:
         self._mosaic.unhighlight(self._indices)
 
 
-class _MosaicSlice(_CellsList):
+class _MosaicSlice(_CellsList[ViewerWidget]):
     """2D sub-grid view of a `Mosaic`, extending `_CellsList` with 2D `(row, col)` indexing."""
 
     def __init__(self, mosaic: Mosaic, rows: Sequence[int], cols: Sequence[int]) -> None:
@@ -358,18 +433,27 @@ class _MosaicSlice(_CellsList):
         return self._rows[r_local] * self._mosaic.cols + self._cols[c_local]
 
     @overload
+    def __getitem__[W: ViewerWidget](self, key: TypedKey[int, W] | TypedKey[tuple[int, int], W]) -> W: ...
+    @overload
     def __getitem__(self, key: int | tuple[int, int]) -> ViewerWidget | None: ...
     @overload
-    def __getitem__(self, key: SliceLike1D) -> _CellsList: ...
+    def __getitem__(self, key: SliceLike1D) -> _CellsList[ViewerWidget]: ...
     @overload
     def __getitem__(self, key: tuple[Index1D, Index1D]) -> _MosaicSlice: ...
-    @overload
     def __getitem__(
-        self, key: int | tuple[int, int] | SliceLike1D | tuple[Index1D, Index1D]
-    ) -> ViewerWidget | None | _CellsList | _MosaicSlice: ...
-    def __getitem__(
-        self, key: int | tuple[int, int] | SliceLike1D | tuple[Index1D, Index1D]
-    ) -> ViewerWidget | None | _CellsList | _MosaicSlice:
+        self,
+        key: int
+        | tuple[int, int]
+        | SliceLike1D
+        | tuple[Index1D, Index1D]
+        | TypedKey[int, Any]
+        | TypedKey[tuple[int, int], Any],
+    ) -> Any:
+        if isinstance(key, TypedKey):
+            widget = self[key.key]
+            if widget is None:
+                raise KeyError(f"No widget found for key {key.key!r}")
+            return key.validate(widget)
         if isinstance(key, tuple) and len(key) == 2:
             r_sel, c_sel = key
             if isinstance(r_sel, int) and isinstance(c_sel, int):
@@ -381,11 +465,30 @@ class _MosaicSlice(_CellsList):
             return _MosaicSlice(self._mosaic, sub_rows, sub_cols)
         return super().__getitem__(key)
 
-    def __setitem__(
+    @overload
+    def __setitem__[W: ViewerWidget](self, key: TypedKey[int, W], value: W | None) -> None: ...
+    @overload
+    def __setitem__[W: ViewerWidget](self, key: TypedKey[tuple[int, int], W], value: W | None) -> None: ...
+    @overload
+    def __setitem__[W: ViewerWidget](
         self,
         key: int | tuple[int, int] | SliceLike1D | tuple[Index1D, Index1D],
-        value: ViewerWidget | None | Sequence[ViewerWidget | None],
+        value: W | None | Sequence[W | None],
+    ) -> None: ...
+    def __setitem__(  # type: ignore[override]
+        self,
+        key: int
+        | tuple[int, int]
+        | SliceLike1D
+        | tuple[Index1D, Index1D]
+        | TypedKey[int, Any]
+        | TypedKey[tuple[int, int], Any],
+        value: Any,
     ) -> None:
+        if isinstance(key, TypedKey):
+            self[key.key] = key.validate(value) if value is not None else None
+            return
+
         if isinstance(key, tuple) and len(key) == 2:
             r_sel, c_sel = key
             if isinstance(r_sel, int) and isinstance(c_sel, int):

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Annotated, Any, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal, overload
 
 from pydantic import Field, SerializeAsAny, WrapValidator
 
 from glakit.geometry import Point, Rect, RectLike
 from glakit.transform import AffineTransform, AffineTransformLike
+from glakit.typing import TypedKey
 
 from ..base import BaseModel
 from ..base.fields import AbsRelPointField, Coerced
@@ -21,7 +22,7 @@ type BlendMode = Literal[
 
 
 class BaseLayer2D(BaseModel):
-    _layer_types_registry: ClassVar[dict[str, type["BaseLayer2D"]]] = {}
+    _layer_types_registry: ClassVar[dict[str, type[BaseLayer2D]]] = {}
 
     def __init_subclass__(cls, *, layer_type: str, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -86,15 +87,21 @@ Layer2D = Annotated[SerializeAsAny[BaseLayer2D], WrapValidator(validate_layer)]
 #################################################################################
 ## GroupLayer and _LayerContainerMixin
 #################################################################################
+type LayerKey[L: BaseLayer2D] = TypedKey[str, L]
+
+
 class _LayerContainerMixin:
     """Shared nested path indexing (`'group.sublayer'`) for View2D and GroupLayer."""
 
     layers: dict[str, BaseLayer2D]
 
-    def _resolve_layer_parent(self, key: str, *, create_parent: bool = False) -> tuple[_LayerContainerMixin, str]:
-        if "." not in key:
-            return self, key
-        head, tail = key.split(".", 1)
+    def _resolve_layer_parent(
+        self, key: str | TypedKey[str, Any], *, create_parent: bool = False
+    ) -> tuple[_LayerContainerMixin, str]:
+        raw_key = key.key if isinstance(key, TypedKey) else key
+        if "." not in raw_key:
+            return self, raw_key
+        head, tail = raw_key.split(".", 1)
         if head in self.layers:
             child = self.layers[head]
         elif create_parent:
@@ -105,7 +112,9 @@ class _LayerContainerMixin:
             raise TypeError(f"Layer '{head}' ({type(child).__name__}) is not a GroupLayer and cannot contain '{tail}'.")
         return child._resolve_layer_parent(tail, create_parent=create_parent)
 
-    def add_layer(self, name: str, layer: BaseLayer2D) -> BaseLayer2D:
+    def add_layer[L: BaseLayer2D](self, name: str | TypedKey[str, L], layer: L) -> L:
+        if isinstance(name, TypedKey):
+            layer = name.validate(layer)
         target, leaf = self._resolve_layer_parent(name, create_parent=True)
         if layer.z_index is None:
             existing_z = [lyr.z_index for lyr in target.layers.values() if lyr.z_index is not None]
@@ -113,18 +122,25 @@ class _LayerContainerMixin:
         target.layers[leaf] = layer
         return layer
 
-    def __setitem__(self, key: str, value: BaseLayer2D) -> None:
+    def __setitem__[L: BaseLayer2D](self, key: str | TypedKey[str, L], value: L) -> None:
         self.add_layer(key, value)
 
-    def __getitem__(self, key: str) -> BaseLayer2D:
+    @overload
+    def __getitem__[L: BaseLayer2D](self, key: TypedKey[str, L]) -> L: ...
+    @overload
+    def __getitem__(self, key: str) -> BaseLayer2D: ...
+    def __getitem__(self, key: str | TypedKey[str, Any]) -> BaseLayer2D:
         target, leaf = self._resolve_layer_parent(key)
-        return target.layers[leaf]
+        layer = target.layers[leaf]
+        return key.validate(layer) if isinstance(key, TypedKey) else layer
 
-    def __delitem__(self, key: str) -> None:
+    def __delitem__(self, key: str | TypedKey[str, Any]) -> None:
         target, leaf = self._resolve_layer_parent(key)
         del target.layers[leaf]
 
-    def __contains__(self, key: str) -> bool:
+    def __contains__(self, key: object) -> bool:
+        if not isinstance(key, (str, TypedKey)):
+            return False
         try:
             target, leaf = self._resolve_layer_parent(key)
         except (KeyError, TypeError):
