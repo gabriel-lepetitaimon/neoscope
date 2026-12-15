@@ -71,9 +71,8 @@ export class LabelMap {
 
     return resultUrl;
   }
+}
 
-  public useColorScale(colorScale: DiscreteColorScale): string {
-    return useAsyncValue(() => (this.data ? this.colorize(colorScale) : Promise.resolve("")), [this, colorScale], "")
-      .data;
-  }
+export function useColorizedLabelMap(map: LabelMap, colorScale: DiscreteColorScale): string {
+  return useAsyncValue(() => (map.data ? map.colorize(colorScale) : Promise.resolve("")), [map, colorScale], "").data;
 }

@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Image, Tags } from "lucide-react";
 import { cachedField, field, useCache } from "../framework-glue/base";
-import { ImageStr, LabelMap, parseImageString } from "../utils/image";
+import { ImageStr, LabelMap, parseImageString, useColorizedLabelMap } from "../utils/image";
 import { BaseLayer2DSchema, isParamVisible, registerLayerType } from "./base-layer";
 import { fieldDiscreteColorScale } from "../framework-glue/basic-fields";
 import { Point, Rect } from "../utils/geometry";
@@ -90,7 +90,7 @@ export const LabelMapLayer = registerLayerType<typeof LabelMapSchema>(
       () => new DiscreteColorScale(model.colors.palette, model.colors.mappings),
       [model.colors.palette, model.colors.mappings],
     );
-    const data = map.useColorScale(colorScale);
+    const data = useColorizedLabelMap(map, colorScale);
 
     if (!data) return null;
     return (

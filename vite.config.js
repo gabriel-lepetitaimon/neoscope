@@ -26,6 +26,7 @@ export default defineConfig(() => {
 
   return {
     resolve: {
+      dedupe: ["react", "react-dom"],
       alias: {
         __FRAMEWORK_CSS__: path.resolve(__dirname, `./js/framework-glue/${target}.min.css`),
       },

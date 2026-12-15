@@ -19692,9 +19692,6 @@ const _LabelMap = class _LabelMap {
     canvas.height = 0;
     return resultUrl;
   }
-  useColorScale(colorScale) {
-    return useAsyncValue(() => this.data ? this.colorize(colorScale) : Promise.resolve(""), [this, colorScale], "").data;
-  }
 };
 _LabelMap.parse = textDeserializer((labelMapStr) => {
   if (!labelMapStr.includes("|")) return new _LabelMap();
@@ -19704,6 +19701,9 @@ _LabelMap.parse = textDeserializer((labelMapStr) => {
   return new _LabelMap(maxLabel, width, height, data);
 });
 let LabelMap = _LabelMap;
+function useColorizedLabelMap(map, colorScale) {
+  return useAsyncValue(() => map.data ? map.colorize(colorScale) : Promise.resolve(""), [map, colorScale], "").data;
+}
 const Slider = ({
   value,
   min: min2 = 0,
@@ -19881,7 +19881,7 @@ registerLayerType(
       () => new DiscreteColorScale(model2.colors.palette, model2.colors.mappings),
       [model2.colors.palette, model2.colors.mappings]
     );
-    const data = map.useColorScale(colorScale);
+    const data = useColorizedLabelMap(map, colorScale);
     if (!data) return null;
     return /* @__PURE__ */ jsxRuntimeExports.jsx(
       "image",
