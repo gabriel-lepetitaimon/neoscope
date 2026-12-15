@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Annotated, Any, Self, overload
 
-from pydantic import BeforeValidator, Field, PrivateAttr, model_serializer, model_validator
+from pydantic import BeforeValidator, Field, PrivateAttr
 
 from glakit.color import RGBA, ColorLike, colormap
 from neoscope.base import BaseModel

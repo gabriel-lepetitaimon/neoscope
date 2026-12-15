@@ -52,14 +52,14 @@ export class LabelMap {
     ctx.drawImage(img, 0, 0);
     const imageData = ctx.getImageData(0, 0, this.width, this.height);
 
-    const lut32 = colorScale.toLUT32(this.maxLabel);
+    const lut32 = colorScale.toLUT32(this.maxLabel + 1);
     const pixels32 = new Uint32Array(imageData.data.buffer);
     const max = this.maxLabel;
 
     for (let i = 0; i < pixels32.length; i++) {
       const v = (pixels32[i] ^ 0xff000000) >>> 0;
       if (v === 0) pixels32[i] = 0;
-      else pixels32[i] = v <= max ? lut32[v - 1] : 0;
+      else pixels32[i] = v <= max ? lut32[v] : 0;
     }
 
     ctx.putImageData(imageData, 0, 0);

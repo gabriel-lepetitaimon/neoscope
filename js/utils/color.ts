@@ -220,14 +220,11 @@ export class DiscreteColorScale<K extends string | number = string | number> {
   get(key: K): Color {
     for (let i = this.colorMaps.length - 1; i >= 0; i--) {
       const explicit = this.colorMaps[i].map.get(key);
-      if (explicit !== undefined) {
-        return explicit;
-      }
+      if (explicit !== undefined) return explicit;
     }
 
-    if (this.palette.length === 0) {
+    if (this.palette.length === 0)
       throw new Error(`Key "${String(key)}" not found in any colormap layer and fallback palette is empty.`);
-    }
 
     return this.ordinalScale(key);
   }
