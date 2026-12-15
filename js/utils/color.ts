@@ -148,6 +148,8 @@ export class Color {
     imgDataArray[i + 2] = this.b;
     imgDataArray[i + 3] = this.a;
   }
+
+  public static readonly TRANSPARENT = new Color(0, 0, 0, 0);
 }
 
 export type DiscreteColorScaleLayerJSON<K extends string | number = string | number> = [string, [K, HexColor][]];
@@ -223,9 +225,7 @@ export class DiscreteColorScale<K extends string | number = string | number> {
       if (explicit !== undefined) return explicit;
     }
 
-    if (this.palette.length === 0)
-      throw new Error(`Key "${String(key)}" not found in any colormap layer and fallback palette is empty.`);
-
+    if (this.palette.length === 0) return Color.TRANSPARENT;
     return this.ordinalScale(key);
   }
 
