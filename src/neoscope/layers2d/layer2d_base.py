@@ -7,7 +7,7 @@ from pydantic import Field, SerializeAsAny, WrapValidator
 
 from glakit.geometry import Point, Rect, RectLike
 from glakit.transform import AffineTransform, AffineTransformLike
-from glakit.typing import TypedKey
+from glakit.typing import DefaultKey, TypedKey
 
 from ..base import BaseModel
 from ..base.fields import AbsRelPointField, Coerced
@@ -130,7 +130,9 @@ class _LayerContainerMixin:
     @overload
     def __getitem__(self, key: str) -> BaseLayer2D: ...
     def __getitem__(self, key: str | TypedKey[str, Any]) -> BaseLayer2D:
-        target, leaf = self._resolve_layer_parent(key)
+        target, leaf = self._resolve_layer_parent(key, create_parent=isinstance(key, DefaultKey))
+        if isinstance(key, DefaultKey) and leaf not in target.layers:
+            return target.add_layer(leaf, key.get_default())
         layer = target.layers[leaf]
         return key.validate(layer) if isinstance(key, TypedKey) else layer
 

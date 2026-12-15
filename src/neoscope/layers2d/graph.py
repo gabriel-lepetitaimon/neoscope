@@ -5,7 +5,7 @@ from typing import ClassVar, Literal, Self
 from pydantic import Field, model_validator
 
 from glakit.bezier import BSpline, BSplineLike
-from glakit.geometry import IntPointArray, IntPointArrayLike
+from glakit.geometry import IntPointArray, IntPointArrayLike, PointArray
 from glakit.typing import IntPairArrayLike, as_int_pairs
 
 from ..base.base_model import BaseModel, command
@@ -19,7 +19,7 @@ type Symbol = Literal['asterisk', 'circle', 'cross', 'diamond', 'diamond2', 'plu
 
 
 class GraphNodes(BaseModel):
-    pos: PointArrayField = Field(default_factory=list)
+    pos: PointArrayField = Field(default_factory=PointArray.empty)  # type: ignore
     """ Node positions in 2D space. Each node is represented by a point (x, y). """
 
     label: list[str] | Literal["index"] | None = None
@@ -63,7 +63,7 @@ type _BSplinesLikeWithDash = Sequence[BSplineLike | Sequence[tuple[BSplineLike, 
 
 
 class GraphEdges(BaseModel):
-    adj_list: IntPairArrayField = Field(default_factory=list)
+    adj_list: IntPairArrayField = Field(default_factory=list)  # type: ignore
     """ List of edges, where each edge is represented by a pair of node indices."""
 
     curve: OptionalCoerced[list[IntPointArray], Sequence[IntPointArrayLike]] = None  # pyright: ignore[reportAssignmentType]
@@ -166,8 +166,8 @@ class GraphLayer(BaseLayer2D, layer_type="Graph"):
     Nodes: ClassVar[type[GraphNodes]] = GraphNodes
     Edges: ClassVar[type[GraphEdges]] = GraphEdges
 
-    nodes: GraphNodes = Field(default_factory=GraphNodes)
-    edges: GraphEdges = Field(default_factory=GraphEdges)
+    nodes: GraphNodes = Field(default_factory=GraphNodes)  # type: ignore
+    edges: GraphEdges = Field(default_factory=GraphEdges)  # type: ignore
 
     _parameters = ("only_highlight",)
     only_highlight: bool = False

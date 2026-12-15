@@ -5,7 +5,7 @@ from typing import Any, Literal, NamedTuple, overload
 
 from pydantic import Field
 
-from glakit.typing import TypedKey
+from glakit.typing import DefaultKey, TypedKey
 
 from .base import ViewerWidget
 from .base.base_widget_model import AnyViewerWidget
@@ -168,12 +168,20 @@ class Mosaic(ViewerWidget, widget="Mosaic"):
         typed_key = key if isinstance(key, TypedKey) else None
         mkey = self._resolve_key(key)
         if mkey is None:
+            if isinstance(key, DefaultKey):
+                default_widget = key.get_default()
+                self._set(key, default_widget)
+                return default_widget
             if isinstance(key, (str, TypedKey)):
                 raise KeyError(f"No widget named {str(key)!r} in Mosaic")
             return None
         widget = self.widgets.get(str(mkey))
         if typed_key is not None:
             if widget is None:
+                if isinstance(typed_key, DefaultKey):
+                    default_widget = typed_key.get_default()
+                    self._set(typed_key, default_widget)
+                    return default_widget
                 if allow_none:
                     return None
                 raise KeyError(f"No widget found for key {typed_key.key!r} in Mosaic")
@@ -289,16 +297,22 @@ class Mosaic(ViewerWidget, widget="Mosaic"):
         self,
         keys: CellKey | Sequence[CellKey] | None = None,
         *,
-        view: bool = True,
+        view: bool | Literal["hide-rulers"] = "hide-rulers",
         cursor: bool = True,
     ) -> None:
         """Sync child widgets matching `keys` (or all widgets if `keys` is None)."""
         target_indices = {k.key for k in self._resolve_indices(keys)} if keys is not None else None
         group_id = id(keys) if keys is not None else id(self)
         for raw_key, widget in self.widgets.items():
-            if target_indices is None or _CellKey.parse(raw_key).mosaic_id in target_indices:
+            key = _CellKey.parse(raw_key)
+            if target_indices is None or key.mosaic_id in target_indices:
                 if hasattr(widget, "transform_group"):
                     widget.transform_group = f"MosaicTransformGroup_{group_id}" if view else None
+                    if view == "hide-rulers":
+                        if key.mosaic_id % self.cols != 0 and hasattr(widget, "left_ruler"):
+                            widget.left_ruler = False
+                        if key.mosaic_id // self.cols != 0 and hasattr(widget, "top_ruler"):
+                            widget.top_ruler = False
                 if hasattr(widget, "cursor_group"):
                     widget.cursor_group = f"MosaicCursorGroup_{group_id}" if cursor else None
 
