@@ -47,6 +47,13 @@ class BaseLayer2D(BaseModel):
     visibility: bool = True
     z_index: int | None = None
 
+    def _repr_mimebundle_(self, **kwargs: Any) -> tuple[dict[str, Any], dict[str, Any]] | dict[str, Any] | None:
+        from ..view2d import View2D
+
+        view = View2D()
+        view["main"] = self
+        return view._repr_mimebundle_(**kwargs)
+
 
 def validate_layer(value: Any, handler: Any) -> BaseLayer2D:
     """Validate that the provided value is a valid BaseLayer2D instance or a dictionary that can be deserialized into one."""
