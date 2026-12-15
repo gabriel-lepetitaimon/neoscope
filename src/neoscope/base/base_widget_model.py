@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, Self
 import pydantic
 from pydantic import PrivateAttr
 
+from glakit.geometry import Point
+
 from .base_model import BaseModel
 
 _WIDGET_KEY = "__WIDGET__"
@@ -185,3 +187,60 @@ def validate_viewer_widget(value: Any, handler: Any) -> ViewerWidget:
 
 
 AnyViewerWidget = Annotated[pydantic.SerializeAsAny[ViewerWidget], pydantic.WrapValidator(validate_viewer_widget)]
+
+
+type ModifierKey = Literal["alt", "ctrl", "shift", "meta"]
+type MouseButton = Literal["left", "middle", "right", "back", "forward"]
+
+
+class ClickEvent(pydantic.BaseModel, frozen=True):
+    """Event data for a click event on the image viewer."""
+
+    y: float
+    """The y-coordinate of the click event."""
+
+    x: float
+    """The x-coordinate of the click event."""
+
+    @property
+    def cursor(self) -> Point:
+        """The cursor position as a Point object."""
+        return Point(self.y, self.x)
+
+    modifiers: tuple[ModifierKey, ...] = ()
+    """The modifier keys pressed during the click event."""
+
+    button: int | None = None
+    """The mouse button pressed during the click event (0 for left, 1 for middle, 2 for right)."""
+
+    buttons: tuple[int, ...] = ()
+    """The buttons pressed during the click event."""
+
+    @property
+    def mouse_button(self) -> MouseButton | None:
+        """The mouse button pressed during the click event as a MouseButton enum."""
+        if self.button is None or self.pointerType != "mouse":
+            return None
+        mapping: dict[int, MouseButton] = {0: "left", 1: "middle", 2: "right", 3: "back", 4: "forward"}
+        return mapping.get(self.button)
+
+    @property
+    def mouse_buttons(self) -> tuple[MouseButton, ...]:
+        """The buttons pressed during the click event as a tuple of MouseButton enums."""
+        mapping: dict[int, MouseButton] = {0: "left", 1: "middle", 2: "right", 3: "back", 4: "forward"}
+        return tuple(mapping[b] for b in self.buttons if b in mapping)
+
+    pointerId: int | None = None
+    """The ID of the pointer that triggered the click event."""
+
+    pointerType: Literal["mouse", "touch", "pen"] = "mouse"
+    """The type of the pointer that triggered the click event."""
+
+    pressure: float = 0.0
+    """The pressure of the pointer that triggered the click event."""
+
+    tiltX: float = 0.0
+    """The x-tilt of the pen that triggered the click event."""
+
+    tiltY: float = 0.0
+    """The y-tilt of the pen that triggered the click event."""

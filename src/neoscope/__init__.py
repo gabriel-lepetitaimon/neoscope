@@ -23,7 +23,7 @@ else:
 ###################################################
 # Package-level imports for convenience
 ###################################################
-from .base import HelloButton
+from .base import ClickEvent, HelloButton
 from .base.streamlit import neoscope_routes, render_streamlit
 from .image_viewer import ImageViewer
 from .layer_opacity_slider import LayerOpacitySlider, LayersParamInspector

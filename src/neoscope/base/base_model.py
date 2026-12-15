@@ -62,47 +62,114 @@ class EventSubscription:
         self.unsubscribe()
 
 
+type ArgsDeserializer = Callable[[Sequence[Any], dict[str, Any]], tuple[tuple[Any, ...], dict[str, Any]]]
+
+
+class EventListener(NamedTuple):
+    """Callable wrapper pairing an event callback with an optional argument deserializer."""
+
+    callback: Callable[..., Any]
+    args_deserializer: ArgsDeserializer | None = None
+
+    @staticmethod
+    def from_signature(func: Callable[..., Any], *, skip_self: bool = True) -> ArgsDeserializer:
+        """Build a lazy Pydantic-based argument deserializer from `func`'s type annotations."""
+        sig = inspect.signature(func)
+        param_names = list(sig.parameters.keys())[1:] if skip_self else list(sig.parameters.keys())
+        adapters: dict[str, pydantic.TypeAdapter[Any]] | None = None
+
+        def _get_adapters() -> dict[str, pydantic.TypeAdapter[Any]]:
+            nonlocal adapters
+            if adapters is None:
+                module = inspect.getmodule(func)
+                globalns = vars(module) if module is not None else None
+                hints = get_type_hints(func, globalns=globalns)
+                adapters = {name: pydantic.TypeAdapter(hints[name]) for name in param_names if name in hints}
+            return adapters
+
+        def _deserialize(args: Sequence[Any], kwargs: dict[str, Any]) -> tuple[tuple[Any, ...], dict[str, Any]]:
+            param_adapters = _get_adapters()
+            if not param_adapters:
+                return tuple(args), kwargs
+
+            bound = sig.bind_partial(None, *args, **kwargs) if skip_self else sig.bind_partial(*args, **kwargs)
+            for name, adapter in param_adapters.items():
+                if name in bound.arguments:
+                    bound.arguments[name] = adapter.validate_python(bound.arguments[name])
+
+            out_args = bound.args[1:] if skip_self else bound.args
+            return out_args, bound.kwargs
+
+        return _deserialize
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        if self.args_deserializer is not None:
+            args, kwargs = self.args_deserializer(args, kwargs)
+        return self.callback(*args, **kwargs)
+
+
 class BoundEventSubscriber[**P]:
     """Object bound to a model instance, allowing to subscribe to an event with a callback."""
 
-    def __init__(self, model: BaseModel, event_name: str, doc: str | None = None):
+    def __init__(self, model: BaseModel, descriptor: EventSubscribeDescriptor[P]):
         self._model = model
-        self._event_name = event_name
-        self.__doc__ = doc
+        self._descriptor = descriptor
+        self.__doc__ = descriptor.__doc__
 
     def __call__(self, callback: Callable[P, Any]) -> EventSubscription:
-        return self._model._add_event_listener(self._event_name, callback)
+        listener = EventListener(callback, args_deserializer=self._descriptor.args_deserializer)
+        return self._model._add_event_listener(self._descriptor.event_name, listener)
 
 
 class EventSubscribeDescriptor[**P]:
     """Descriptor exposing the subscription method with its signature and docstring."""
 
-    def __init__(self, event_name: str, func: Callable[..., Any]):
+    def __init__(
+        self,
+        event_name: str,
+        func: Callable[..., Any],
+        *,
+        args_deserializer: ArgsDeserializer | None = None,
+    ):
         self.event_name = event_name
         self.func = func
+        self.args_deserializer = (
+            args_deserializer if args_deserializer is not None else EventListener.from_signature(func, skip_self=True)
+        )
         functools.update_wrapper(self, func)  # type: ignore
 
     def __get__(self, instance: BaseModel | None, owner: type[BaseModel]) -> Any:
         if instance is None:
             return self
-        return BoundEventSubscriber[P](instance, self.event_name, self.__doc__)
+        return BoundEventSubscriber[P](instance, self)
 
 
-def event(name: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+def event(
+    name: str,
+    *,
+    args_deserializer: ArgsDeserializer | None = None,
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Decorator for marking an internal method as the default handler for an event."""
 
     def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
-        setattr(func, _EVENT_CALLBACK_ATTR, name)
+        deserializer = (
+            args_deserializer if args_deserializer is not None else EventListener.from_signature(func, skip_self=True)
+        )
+        setattr(func, _EVENT_CALLBACK_ATTR, (name, deserializer))
         return func
 
     return decorator
 
 
-def event_subscribe[**P](name: str) -> Callable[[Callable[P, Any]], EventSubscribeDescriptor[P]]:
+def event_subscribe[**P](
+    name: str,
+    *,
+    args_deserializer: ArgsDeserializer | None = None,
+) -> Callable[[Callable[P, Any]], EventSubscribeDescriptor[P]]:
     """Decorator for exposing a typed and documented subscription method on a BaseModel."""
 
     def decorator(func: Callable[P, Any]) -> EventSubscribeDescriptor[P]:
-        return EventSubscribeDescriptor[P](name, func)
+        return EventSubscribeDescriptor[P](name, func, args_deserializer=args_deserializer)
 
     return decorator
 
@@ -215,14 +282,15 @@ class BaseModel(pydantic.BaseModel):
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
-        events_callback: dict[str, Callable[..., Any]] = {}
+        events_callback: dict[str, EventListener] = {}
         param_names: dict[str, None] = {}
 
         # --- Scan for @event decorators and _parameters across MRO  ---
         for base in reversed(cls.__mro__):
             for attr_value in base.__dict__.values():
                 if callable(attr_value) and hasattr(attr_value, _EVENT_CALLBACK_ATTR):
-                    events_callback[getattr(attr_value, _EVENT_CALLBACK_ATTR)] = attr_value
+                    ev_name, deserializer = getattr(attr_value, _EVENT_CALLBACK_ATTR)
+                    events_callback[ev_name] = EventListener(attr_value, args_deserializer=deserializer)
 
             for name in base.__dict__.get("_parameters", ()):
                 param_names[name] = None
@@ -257,7 +325,7 @@ class BaseModel(pydantic.BaseModel):
     _parent_ref: weakref.ref[BaseModel] | None = PrivateAttr(default=None)
     _name: str = PrivateAttr(default="")
     _preloaded_handles: dict[str, list[ResourceHandle]] = PrivateAttr(default_factory=dict)
-    _event_listeners: dict[str, list[Callable[..., Any]]] = PrivateAttr(default_factory=dict)
+    _event_listeners: dict[str, list[EventListener]] = PrivateAttr(default_factory=dict)
     _change_watchers: list[tuple[ChangeWatcherOptions, Callable[..., None]]] = PrivateAttr(default_factory=list)
 
     def __init__(self, **kwargs: Any) -> None:
@@ -718,13 +786,18 @@ class BaseModel(pydantic.BaseModel):
         return self
 
     ### EVENT HANDLING (LOCAL & ROUTED) ###
-    def _add_event_listener(self, event_name: str, callback: Callable[..., Any]) -> EventSubscription:
+    def _add_event_listener(
+        self,
+        event_name: str,
+        listener: EventListener | Callable[..., Any],
+    ) -> EventSubscription:
+        entry = listener if isinstance(listener, EventListener) else EventListener(listener)
         listeners = self._event_listeners.setdefault(event_name, [])
-        listeners.append(callback)
+        listeners.append(entry)
 
         def _remove() -> None:
-            if callback in listeners:
-                listeners.remove(callback)
+            if entry in listeners:
+                listeners.remove(entry)
 
         return EventSubscription(_remove)
 
@@ -759,6 +832,7 @@ class BaseModel(pydantic.BaseModel):
                 if isinstance(item, BaseModel):
                     item._dispatch_event(sub_event, args=args, kwargs=kwargs)
             return
+
         internal_cb = type(self)._events_callback.get(event_path)
         if internal_cb is not None:
             internal_cb(self, *args, **kwargs)

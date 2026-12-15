@@ -53,7 +53,8 @@ export function useScenePointerEventListener(
 
     const getUserEvents = (): PointerEventsListener => ({
       onDown: (ev, ctrls) => {
-        if (ev.button === 0 || ev.button === 1 || ev.pointerType === "touch") {
+        const button = _buttonMap[ev.button];
+        if (button === "left" || button === "middle" || ev.pointerType === "touch") {
           ctrls.startPan(ev);
         }
       },
@@ -288,6 +289,15 @@ export function useScenePointerEventListener(
  *  === Event types and helpers ===
  *************************************/
 export type ModifierKey = "alt" | "ctrl" | "shift" | "meta";
+export type MouseButton = "left" | "middle" | "right" | "back" | "forward";
+
+const _buttonMap: Record<number, MouseButton> = {
+  0: "left",
+  1: "middle",
+  2: "right",
+  3: "back",
+  4: "forward",
+};
 
 interface BaseInputEvent {
   altKey: boolean;
@@ -295,8 +305,8 @@ interface BaseInputEvent {
   shiftKey: boolean;
   metaKey: boolean;
   button: number;
-  buttons: number;
-  modifiers: Set<ModifierKey>;
+  buttons: number[];
+  modifiers: ModifierKey[];
 }
 
 export interface ScenePointerEvent extends BaseInputEvent {
@@ -312,18 +322,27 @@ export interface ScenePointerEvent extends BaseInputEvent {
 }
 
 function createBaseInputEvent(ev: MouseEvent | WheelEvent): BaseInputEvent {
-  const modifiers = new Set<ModifierKey>();
-  if (ev.altKey) modifiers.add("alt");
-  if (ev.ctrlKey) modifiers.add("ctrl");
-  if (ev.shiftKey) modifiers.add("shift");
-  if (ev.metaKey) modifiers.add("meta");
+  const modifiers: ModifierKey[] = [];
+  if (ev.altKey) modifiers.push("alt");
+  if (ev.ctrlKey) modifiers.push("ctrl");
+  if (ev.shiftKey) modifiers.push("shift");
+  if (ev.metaKey) modifiers.push("meta");
+
+  const buttons: number[] = [];
+  let b = ev.buttons;
+  while (b > 0) {
+    const lowestBit = b & -b;
+    buttons.push(lowestBit);
+    b &= ~lowestBit;
+  }
+
   return {
     altKey: ev.altKey,
     ctrlKey: ev.ctrlKey,
     shiftKey: ev.shiftKey,
     metaKey: ev.metaKey,
     button: ev.button,
-    buttons: ev.buttons,
+    buttons,
     modifiers,
   };
 }

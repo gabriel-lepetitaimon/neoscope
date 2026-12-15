@@ -1,5 +1,5 @@
 from .base_model import BaseModel, command, computed_field, event, event_subscribe
-from .base_widget_model import BaseWidgetModel, ViewerWidget
+from .base_widget_model import BaseWidgetModel, ViewerWidget, ClickEvent
 from .resources import CachedResource
 
 

@@ -12,12 +12,12 @@ import {
   field,
 } from "./framework-glue/base";
 import { useZoomTransform } from "./utils/zoom-area-controller";
-import { ModifierKey, useCursorStore, useScenePointerEventListener } from "./utils/zoom-area-events";
+import { useCursorStore, useScenePointerEventListener } from "./utils/zoom-area-events";
 import { asPoint, asRect, Point, PointLikeDict, Rect, RectLike } from "./utils/geometry";
 import { ImageStr, parseImageString } from "./utils/image";
 
 import { fieldRect } from "./framework-glue/basic-fields";
-import { ZoomViewport } from "./components/ZoomViewport";
+import { ClickEvent, pointerEventToClickEvent, ZoomViewport } from "./components/ZoomViewport";
 import { usePendingQueue } from "./utils/react";
 
 /*************************************************************************
@@ -31,8 +31,7 @@ export const ImageViewerSchema = {
   topRuler: field(true),
   cursorGroup: field<string | null>(null),
   transformGroup: field<string | null>(null),
-
-  click: event<(y: number, x: number, modifiers: Set<ModifierKey>) => void>(),
+  click: event<(event: ClickEvent) => void>(),
   onResetView: command<(animate?: boolean) => void>(),
   onSetView: command<(rect: RectLike, animate: boolean, allow_zoom: "in-out" | "in" | "out" | "none") => void>(),
   onCenterView: command<(center: PointLikeDict, animate?: boolean) => void>(),
@@ -65,7 +64,7 @@ export const ImageViewer: ViewerWidgetComponent<typeof ImageViewerSchema> = ({ s
   const [zoomState, zoomController, ref] = useZoomTransform(domain, 50, undefined, transform_group);
   useScenePointerEventListener(
     zoomController,
-    { onClick: (ev) => click(ev.cursor.y, ev.cursor.x, ev.modifiers) },
+    { onClick: (ev) => click(pointerEventToClickEvent(ev)) },
     React.useCallback((pos) => useCursorStore.getState(activeCursorGroup).setCursorPos(pos), [activeCursorGroup]),
   );
 

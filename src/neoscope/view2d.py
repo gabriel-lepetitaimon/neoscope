@@ -4,11 +4,12 @@ import copy
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal, overload
 
-from glakit.geometry import IntRect, Point, Rect
-from glakit.typing import TypedKey
 from pydantic import Field
 
-from .base import ViewerWidget, command, event_subscribe
+from glakit.geometry import IntRect, Point, Rect
+from glakit.typing import TypedKey
+
+from .base import ClickEvent, ViewerWidget, command, event_subscribe
 from .layers2d.layer2d_base import BaseLayer2D, Layer2D, _LayerContainerMixin
 
 
@@ -38,14 +39,12 @@ class View2D(_LayerContainerMixin, ViewerWidget, widget="View2D"):
     """ The cursor group for the view. This allows multiple widgets to share the same cursor state. If not set, the view will have its own independent cursor state. """
 
     @event_subscribe("click")
-    def on_click(self, y: int, x: int, modifiers: list[Literal["alt", "ctrl", "shift", "meta"]]) -> None:
+    def on_click(self, click: ClickEvent) -> None:
         """Event handler for click events on the image.
 
         Parameters
         ----------
-            y (int): The y-coordinate of the click event.
-            x (int): The x-coordinate of the click event.
-            modifiers (list[Literal['alt', 'ctrl', 'shift', 'meta']]): The modifier keys pressed during the click event.
+            event (ClickEvent): The click event data containing coordinates, modifiers, and pressed buttons.
         """
 
     @command("onSetView")
@@ -92,7 +91,7 @@ class View2DGroup(tuple[View2D, ...]):
     def __getitem__(self, key: int) -> View2D: ...
     @overload
     def __getitem__(self, key: slice) -> View2DGroup: ...
-    def __getitem__(self, key: int | slice | str | TypedKey[str, Any]) -> Any:
+    def __getitem__(self, key: int | slice | str | TypedKey[str, Any]) -> Any:  # type: ignore[override]
         if isinstance(key, (str, TypedKey)):
             return tuple(v[key] for v in self)
         if isinstance(key, slice):

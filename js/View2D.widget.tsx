@@ -11,11 +11,11 @@ import {
   ViewerWidgetComponent,
 } from "./framework-glue/base";
 import { useZoomTransform } from "./utils/zoom-area-controller";
-import { useScenePointerEventListener, ModifierKey, useCursorStore } from "./utils/zoom-area-events";
+import { useScenePointerEventListener, useCursorStore } from "./utils/zoom-area-events";
 import { asPoint, asRect, asRectOrNull, Point, PointLikeDict, Rect, RectLike } from "./utils/geometry";
 import { fieldRectOrNull } from "./framework-glue/basic-fields";
 import { LayerSchemas, LayersRenderer } from "./layers-2d/layers-renderer";
-import { ZoomViewport } from "./components/ZoomViewport";
+import { ClickEvent, pointerEventToClickEvent, ZoomViewport } from "./components/ZoomViewport";
 import { usePendingQueue } from "./utils/react";
 
 /*************************************************************************
@@ -29,7 +29,7 @@ export const View2DSchema = {
   top_ruler: field(true),
   cursor_group: field<string | number | null>(null),
   transform_group: field<string | number | null>(null),
-  click: event<(y: number, x: number, modifiers: Set<ModifierKey>) => void>(),
+  click: event<(event: ClickEvent) => void>(),
   onSetView: command<(rect: RectLike, animate: boolean, allow_zoom: "in-out" | "in" | "out" | "none") => void>(),
   onCenterView: command<(center: PointLikeDict, animate?: boolean) => void>(),
   onResetView: command<(animate: boolean) => void>(),
@@ -82,7 +82,9 @@ export const View2D: ViewerWidgetComponent<typeof View2DSchema> = ({ store }) =>
   );
   useScenePointerEventListener(
     zoomController,
-    { onClick: (ev) => click(ev.cursor.y, ev.cursor.x, ev.modifiers) },
+    {
+      onClick: (ev) => click(pointerEventToClickEvent(ev)),
+    },
     setCursorPos,
   );
   onSetView((rect, animate, allow_zoom) => {

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { ZoomAreaController, ZoomAreaState } from "../utils/zoom-area-controller";
-import { useCursorStore } from "../utils/zoom-area-events";
+import { ModifierKey, ScenePointerEvent } from "../utils/zoom-area-events";
 import { HorizontalRuler, VerticalRuler } from "./RulerAxis";
 import CursorOverlay from "./CursorOverlay";
 import { WidgetLoadingBar } from "./LoadingBar";
@@ -17,6 +17,34 @@ export interface ZoomViewportProps {
   cursorGroup?: string | number | null;
   roundViewportCorners?: boolean;
   children: (ctx: { pixelSize: number; zoomState: ZoomAreaState }) => React.ReactNode;
+}
+
+export interface ClickEvent {
+  y: number;
+  x: number;
+  modifiers: ModifierKey[];
+  button: number;
+  buttons: number[];
+  pointerId: number;
+  pointerType: "mouse" | "touch" | "pen";
+  pressure: number;
+  tiltX: number;
+  tiltY: number;
+}
+
+export function pointerEventToClickEvent(ev: ScenePointerEvent): ClickEvent {
+  return {
+    y: ev.cursor.y,
+    x: ev.cursor.x,
+    modifiers: ev.modifiers,
+    button: ev.button,
+    buttons: ev.buttons,
+    pointerId: ev.pointerId,
+    pointerType: ev.pointerType,
+    pressure: ev.pressure,
+    tiltX: ev.tiltX,
+    tiltY: ev.tiltY,
+  };
 }
 
 export function ZoomViewport({

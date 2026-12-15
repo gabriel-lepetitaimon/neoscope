@@ -2,7 +2,7 @@ from typing import Literal
 
 from glakit.geometry import Point, Rect
 
-from .base import CachedResource, ViewerWidget, command, computed_field, event_subscribe
+from .base import CachedResource, ClickEvent, ViewerWidget, command, computed_field, event_subscribe
 from .utils.image import ImageField
 
 
@@ -28,12 +28,12 @@ class ImageViewer(ViewerWidget, widget="ImageViewer"):
             return Rect.empty()
 
     @event_subscribe("click")
-    def on_click(self, y: float, x: float) -> None:
+    def on_click(self, click: ClickEvent) -> None:
         """Event handler for click events on the image.
 
-        Args:
-            y (float): The y-coordinate of the click event.
-            x (float): The x-coordinate of the click event.
+        Parameters
+        ----------
+            event (ClickEvent): The click event data containing coordinates, modifiers, and pressed buttons.
         """
 
     @command("onResetView")
