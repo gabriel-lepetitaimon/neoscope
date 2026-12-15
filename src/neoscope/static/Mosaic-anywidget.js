@@ -17300,7 +17300,8 @@ function useScenePointerEventListener(zoomController, userEvents, onCursorChange
     let pinch = null;
     const getUserEvents = () => ({
       onDown: (ev, ctrls) => {
-        if (ev.button === 0 || ev.button === 1 || ev.pointerType === "touch") {
+        const button = _buttonMap[ev.button];
+        if (button === "left" || button === "middle" || ev.pointerType === "touch") {
           ctrls.startPan(ev);
         }
       },
@@ -17489,19 +17490,33 @@ function useScenePointerEventListener(zoomController, userEvents, onCursorChange
     };
   }, [zoomController, zoomController.areaNode]);
 }
+const _buttonMap = {
+  0: "left",
+  1: "middle",
+  2: "right",
+  3: "back",
+  4: "forward"
+};
 function createBaseInputEvent(ev) {
-  const modifiers = /* @__PURE__ */ new Set();
-  if (ev.altKey) modifiers.add("alt");
-  if (ev.ctrlKey) modifiers.add("ctrl");
-  if (ev.shiftKey) modifiers.add("shift");
-  if (ev.metaKey) modifiers.add("meta");
+  const modifiers = [];
+  if (ev.altKey) modifiers.push("alt");
+  if (ev.ctrlKey) modifiers.push("ctrl");
+  if (ev.shiftKey) modifiers.push("shift");
+  if (ev.metaKey) modifiers.push("meta");
+  const buttons = [];
+  let b = ev.buttons;
+  while (b > 0) {
+    const lowestBit = b & -b;
+    buttons.push(lowestBit);
+    b &= ~lowestBit;
+  }
   return {
     altKey: ev.altKey,
     ctrlKey: ev.ctrlKey,
     shiftKey: ev.shiftKey,
     metaKey: ev.metaKey,
     button: ev.button,
-    buttons: ev.buttons,
+    buttons,
     modifiers
   };
 }
@@ -19218,13 +19233,10 @@ class DiscreteColorScale {
   get(key) {
     for (let i = this.colorMaps.length - 1; i >= 0; i--) {
       const explicit = this.colorMaps[i].map.get(key);
-      if (explicit !== void 0) {
-        return explicit;
-      }
+      if (explicit !== void 0) return explicit;
     }
-    if (this.palette.length === 0) {
+    if (this.palette.length === 0)
       throw new Error(`Key "${String(key)}" not found in any colormap layer and fallback palette is empty.`);
-    }
     return this.ordinalScale(key);
   }
   set(key, color2) {
@@ -19675,13 +19687,13 @@ const _LabelMap = class _LabelMap {
     if (!ctx) throw new Error("Could not get 2D rendering context");
     ctx.drawImage(img, 0, 0);
     const imageData = ctx.getImageData(0, 0, this.width, this.height);
-    const lut32 = colorScale.toLUT32(this.maxLabel);
+    const lut32 = colorScale.toLUT32(this.maxLabel + 1);
     const pixels32 = new Uint32Array(imageData.data.buffer);
     const max = this.maxLabel;
     for (let i = 0; i < pixels32.length; i++) {
       const v = (pixels32[i] ^ 4278190080) >>> 0;
       if (v === 0) pixels32[i] = 0;
-      else pixels32[i] = v <= max ? lut32[v - 1] : 0;
+      else pixels32[i] = v <= max ? lut32[v] : 0;
     }
     ctx.putImageData(imageData, 0, 0);
     const resultUrl = canvas.toDataURL("image/png");
@@ -19768,7 +19780,7 @@ const BaseLayer2DSchema = {
 };
 const BASE_LAYER_KEYS = new Set(Object.keys(BaseLayer2DSchema));
 const LAYER_COMPONENTS = {};
-function memoLayer(layerType, Component, options) {
+function registerLayerType(layerType, Component, options) {
   const { useBbox, rerenderOnPixelSizeChange = () => true } = options;
   Object.defineProperty(Component, "layerType", { value: layerType });
   const Memoized = reactExports.memo(
@@ -19818,7 +19830,7 @@ const ColorMapSchema = {
   image: imageField(),
   brightness: field(1)
 };
-memoLayer(
+registerLayerType(
   "ColorMap",
   ({ model: model2, pixelSize }) => {
     const [image] = useCache(model2.image);
@@ -19870,7 +19882,7 @@ const LabelMapSchema = {
   map: labelMapField(),
   colors: fieldDiscreteColorScale()
 };
-memoLayer(
+registerLayerType(
   "LabelMap",
   ({ model: model2, pixelSize }) => {
     const [map] = useCache(model2.map);
@@ -20259,7 +20271,7 @@ function resolveLabelText(labelField, index) {
   if (labelField === "index") return String(index);
   return labelField[index] ?? null;
 }
-memoLayer(
+registerLayerType(
   "Graph",
   ({ model: model2 }) => {
     const { nodes, edges, only_highlight } = model2;
@@ -20652,7 +20664,7 @@ const GroupSchema = {
   ...BaseLayer2DSchema,
   layers: recordOfDiscriminated("layer_type", {})
 };
-memoLayer(
+registerLayerType(
   "Group",
   function GroupLayer2({ store, pixelSize }) {
     return /* @__PURE__ */ jsxRuntimeExports.jsx(LayersList, { layersStore: store.sub("layers"), pixelSize });
@@ -21295,6 +21307,20 @@ function WidgetLoadingBar() {
     }
   );
 }
+function pointerEventToClickEvent(ev) {
+  return {
+    y: ev.cursor.y,
+    x: ev.cursor.x,
+    modifiers: ev.modifiers,
+    button: ev.button,
+    buttons: ev.buttons,
+    pointerId: ev.pointerId,
+    pointerType: ev.pointerType,
+    pressure: ev.pressure,
+    tiltX: ev.tiltX,
+    tiltY: ev.tiltY
+  };
+}
 function ZoomViewport({
   zoomState,
   zoomController,
@@ -21404,7 +21430,9 @@ const View2D = ({ store }) => {
   );
   useScenePointerEventListener(
     zoomController,
-    { onClick: (ev) => click(ev.cursor.y, ev.cursor.x, ev.modifiers) },
+    {
+      onClick: (ev) => click(pointerEventToClickEvent(ev))
+    },
     setCursorPos
   );
   onSetView((rect, animate, allow_zoom) => {
@@ -21464,7 +21492,7 @@ const ImageViewer = ({ store }) => {
   const [zoomState, zoomController, ref] = useZoomTransform(domain, 50, void 0, transform_group);
   useScenePointerEventListener(
     zoomController,
-    { onClick: (ev) => click(ev.cursor.y, ev.cursor.x, ev.modifiers) },
+    { onClick: (ev) => click(pointerEventToClickEvent(ev)) },
     reactExports.useCallback((pos) => useCursorStore.getState(activeCursorGroup).setCursorPos(pos), [activeCursorGroup])
   );
   const isViewportReady = zoomState.zoomArea.clientRect.checkStrictPositiveSize();

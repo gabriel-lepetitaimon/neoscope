@@ -17626,13 +17626,10 @@ class DiscreteColorScale {
   get(key) {
     for (let i = this.colorMaps.length - 1; i >= 0; i--) {
       const explicit = this.colorMaps[i].map.get(key);
-      if (explicit !== void 0) {
-        return explicit;
-      }
+      if (explicit !== void 0) return explicit;
     }
-    if (this.palette.length === 0) {
+    if (this.palette.length === 0)
       throw new Error(`Key "${String(key)}" not found in any colormap layer and fallback palette is empty.`);
-    }
     return this.ordinalScale(key);
   }
   set(key, color2) {
@@ -18470,7 +18467,7 @@ const BASE_LAYER_KEYS = new Set(Object.keys(BaseLayer2DSchema));
 const LAYER_COMPONENTS = {};
 const LAYER_PARAM_PANELS = {};
 const LAYER_ICONS = {};
-function memoLayer(layerType, Component, options) {
+function registerLayerType(layerType, Component, options) {
   const { useBbox, rerenderOnPixelSizeChange = () => true } = options;
   Object.defineProperty(Component, "layerType", { value: layerType });
   const Memoized = reactExports.memo(
@@ -18606,9 +18603,7 @@ const BLEND_MODES = [
   "hue",
   "saturation",
   "color",
-  "luminosity",
-  "plus-darker",
-  "plus-lighter"
+  "luminosity"
 ];
 function useAsyncValue(factory, deps, initialValue) {
   const [state, setState] = reactExports.useState({
@@ -18666,13 +18661,13 @@ const _LabelMap = class _LabelMap {
     if (!ctx) throw new Error("Could not get 2D rendering context");
     ctx.drawImage(img, 0, 0);
     const imageData = ctx.getImageData(0, 0, this.width, this.height);
-    const lut32 = colorScale.toLUT32(this.maxLabel);
+    const lut32 = colorScale.toLUT32(this.maxLabel + 1);
     const pixels32 = new Uint32Array(imageData.data.buffer);
     const max = this.maxLabel;
     for (let i = 0; i < pixels32.length; i++) {
       const v = (pixels32[i] ^ 4278190080) >>> 0;
       if (v === 0) pixels32[i] = 0;
-      else pixels32[i] = v <= max ? lut32[v - 1] : 0;
+      else pixels32[i] = v <= max ? lut32[v] : 0;
     }
     ctx.putImageData(imageData, 0, 0);
     const resultUrl = canvas.toDataURL("image/png");
@@ -18709,7 +18704,7 @@ const ColorMapSchema = {
   image: imageField(),
   brightness: field(1)
 };
-memoLayer(
+registerLayerType(
   "ColorMap",
   ({ model: model2, pixelSize }) => {
     const [image] = useCache(model2.image);
@@ -18761,7 +18756,7 @@ const LabelMapSchema = {
   map: labelMapField(),
   colors: fieldDiscreteColorScale()
 };
-memoLayer(
+registerLayerType(
   "LabelMap",
   ({ model: model2, pixelSize }) => {
     const [map] = useCache(model2.map);
@@ -19150,7 +19145,7 @@ function resolveLabelText(labelField, index) {
   if (labelField === "index") return String(index);
   return labelField[index] ?? null;
 }
-memoLayer(
+registerLayerType(
   "Graph",
   ({ model: model2 }) => {
     const { nodes, edges, only_highlight } = model2;
@@ -19505,7 +19500,7 @@ const GroupSchema = {
   ...BaseLayer2DSchema,
   layers: recordOfDiscriminated("layer_type", {})
 };
-memoLayer(
+registerLayerType(
   "Group",
   function GroupLayer2({ store, pixelSize }) {
     return /* @__PURE__ */ jsxRuntimeExports.jsx(LayersList, { layersStore: store.sub("layers"), pixelSize });
