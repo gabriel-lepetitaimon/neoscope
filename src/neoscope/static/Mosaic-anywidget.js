@@ -15914,6 +15914,8 @@ function createNeoscopeRenderer(render, createStore2, opts) {
 }
 function NeoscopeWidgetContainer({ store, transport, opts, children }) {
   const widgetId = store((s2) => s2.widget_id);
+  const globalCss = store((s2) => s2.globalCss);
+  const customCss = store((s2) => s2.css);
   React.useEffect(() => {
     if (!widgetId) return;
     return registerWidgetStore(widgetId, store);
@@ -15934,7 +15936,9 @@ function NeoscopeWidgetContainer({ store, transport, opts, children }) {
       }
     );
   }
-  return /* @__PURE__ */ jsxRuntimeExports.jsx(NeoscopeStoreContext.Provider, { value: { store, transport }, children: /* @__PURE__ */ jsxRuntimeExports.jsx(ResourceLoadingProvider, { isolated: true, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className, style, children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsx(NeoscopeStoreContext.Provider, { value: { store, transport }, children: /* @__PURE__ */ jsxRuntimeExports.jsx(ResourceLoadingProvider, { isolated: true, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className, style, "data-widget-id": widgetId || void 0, children: [
+    globalCss && /* @__PURE__ */ jsxRuntimeExports.jsx("style", { "data-neoscope-global-css": "", children: globalCss }),
+    customCss && /* @__PURE__ */ jsxRuntimeExports.jsx("style", { children: widgetId ? `@scope ([data-widget-id="${widgetId}"]) { ${customCss} }` : customCss }),
     children,
     resizeHandle
   ] }) }) });
@@ -15943,7 +15947,9 @@ const BaseWidgetSchema = {
   widget_id: field(""),
   disabled_frontend_sync: field(() => []),
   height: field(null),
-  resizable: field(true)
+  resizable: field(true),
+  globalCss: field(""),
+  css: field("")
 };
 const ViewerWidgetSchema = {
   ...BaseWidgetSchema,
@@ -19068,9 +19074,9 @@ MonotoneX.prototype = {
 Object.create(MonotoneX.prototype).point = function(x, y) {
   MonotoneX.prototype.point.call(this, y, x);
 };
-class Color {
+const _Color = class _Color {
   constructor(r, g, b, a2 = 255) {
-    this.rgba = [Color.clampByte(r), Color.clampByte(g), Color.clampByte(b), Color.clampByte(a2)];
+    this.rgba = [_Color.clampByte(r), _Color.clampByte(g), _Color.clampByte(b), _Color.clampByte(a2)];
   }
   get r() {
     return this.rgba[0];
@@ -19098,38 +19104,38 @@ class Color {
     return Math.min(255, Math.max(0, Math.round(value)));
   }
   lighten(factor = 0.2) {
-    const lightenChannel = (c2) => Color.clampByte(c2 + (255 - c2) * factor);
-    return new Color(lightenChannel(this.r), lightenChannel(this.g), lightenChannel(this.b), this.a);
+    const lightenChannel = (c2) => _Color.clampByte(c2 + (255 - c2) * factor);
+    return new _Color(lightenChannel(this.r), lightenChannel(this.g), lightenChannel(this.b), this.a);
   }
   darken(factor = 0.2) {
-    const darkenChannel = (c2) => Color.clampByte(c2 * (1 - factor));
-    return new Color(darkenChannel(this.r), darkenChannel(this.g), darkenChannel(this.b), this.a);
+    const darkenChannel = (c2) => _Color.clampByte(c2 * (1 - factor));
+    return new _Color(darkenChannel(this.r), darkenChannel(this.g), darkenChannel(this.b), this.a);
   }
   /**
    * Parse a Color, HEX string (#rgb, #rgba, #rrggbb, #rrggbbaa), CSS color name, or RGB/RGBA tuple.
    */
   static from(value) {
-    if (value instanceof Color) {
+    if (value instanceof _Color) {
       return value;
     }
     if (Array.isArray(value)) {
       if (value.length === 3) {
-        return new Color(value[0], value[1], value[2], 255);
+        return new _Color(value[0], value[1], value[2], 255);
       }
       if (value.length === 4) {
-        return new Color(value[0], value[1], value[2], value[3]);
+        return new _Color(value[0], value[1], value[2], value[3]);
       }
       throw new Error(`Invalid color tuple length: expected 3 or 4, got ${value.length}`);
     }
     if (typeof value === "string") {
       const clean = value.trim();
       if (clean.startsWith("#")) {
-        return Color.fromHex(clean);
+        return _Color.fromHex(clean);
       }
       const parsed = color(clean);
       if (parsed) {
         const rgb2 = parsed.rgb();
-        return new Color(rgb2.r, rgb2.g, rgb2.b, Math.round(rgb2.opacity * 255));
+        return new _Color(rgb2.r, rgb2.g, rgb2.b, Math.round(rgb2.opacity * 255));
       }
       throw new Error(`Invalid color string: "${value}"`);
     }
@@ -19145,14 +19151,14 @@ class Color {
       const g = parseInt(clean[1] + clean[1], 16);
       const b = parseInt(clean[2] + clean[2], 16);
       const a2 = clean.length === 4 ? parseInt(clean[3] + clean[3], 16) : 255;
-      return new Color(r, g, b, a2);
+      return new _Color(r, g, b, a2);
     }
     if (clean.length === 6 || clean.length === 8) {
       const r = parseInt(clean.slice(0, 2), 16);
       const g = parseInt(clean.slice(2, 4), 16);
       const b = parseInt(clean.slice(4, 6), 16);
       const a2 = clean.length === 8 ? parseInt(clean.slice(6, 8), 16) : 255;
-      return new Color(r, g, b, a2);
+      return new _Color(r, g, b, a2);
     }
     throw new Error(`Invalid HEX color: "${hex2}"`);
   }
@@ -19186,7 +19192,9 @@ class Color {
     imgDataArray[i + 2] = this.b;
     imgDataArray[i + 3] = this.a;
   }
-}
+};
+_Color.TRANSPARENT = new _Color(0, 0, 0, 0);
+let Color = _Color;
 class DiscreteColorScale {
   constructor(palette = [], mappings = []) {
     this.palette = Array.from(palette, (c2) => Color.from(c2));
@@ -19235,8 +19243,7 @@ class DiscreteColorScale {
       const explicit = this.colorMaps[i].map.get(key);
       if (explicit !== void 0) return explicit;
     }
-    if (this.palette.length === 0)
-      throw new Error(`Key "${String(key)}" not found in any colormap layer and fallback palette is empty.`);
+    if (this.palette.length === 0) return Color.TRANSPARENT;
     return this.ordinalScale(key);
   }
   set(key, color2) {

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+import weakref
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, Self
 
@@ -25,6 +26,9 @@ class ChangeWatcherOptions:
 
 
 class BaseWidgetModel(BaseModel):
+    _global_css: ClassVar[str] = ""
+    _live_widgets: ClassVar[weakref.WeakSet[BaseWidgetModel]] = weakref.WeakSet()
+
     def __init_subclass__(cls, widget: str | None = None, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         if widget is not None and not hasattr(cls, _WIDGET_KEY):
@@ -42,6 +46,12 @@ class BaseWidgetModel(BaseModel):
     resizable: bool = True
     """Whether the widget height can be resized by the user in the frontend."""
 
+    globalCss: str = pydantic.Field(default_factory=lambda: BaseWidgetModel._global_css)
+    """Global CSS rules shared across all widget instances."""
+
+    css: str = ""
+    """Scoped CSS rules applied exclusively to this widget instance."""
+
     _command_watchers: list[Callable[[str, list[Any]], None]] = PrivateAttr(default_factory=list)
     _pending_commands: list[dict[str, Any]] = PrivateAttr(default_factory=list)
     _anywidget_instance: NeoscopeAnyWidget[Self] | None = PrivateAttr(default=None)
@@ -56,6 +66,7 @@ class BaseWidgetModel(BaseModel):
         self._pending_commands = []
         self._anywidget_instance = None
         self._streamlit_state = None
+        BaseWidgetModel._live_widgets.add(self)
 
     @classmethod
     def widget_name(cls) -> str:
@@ -67,6 +78,18 @@ class BaseWidgetModel(BaseModel):
         if widget_name is None:
             raise ValueError(f"Widget name not found for model {cls.__name__}")
         return widget_name
+
+    @classmethod
+    def set_global_css(cls, css: str) -> None:
+        """Set global CSS rules applied to all existing and future widget instances."""
+        BaseWidgetModel._global_css = css
+        for widget in list(BaseWidgetModel._live_widgets):
+            widget.globalCss = css
+
+    @classmethod
+    def global_css(cls) -> str:
+        """Get the current global CSS rules applied to all widget instances."""
+        return BaseWidgetModel._global_css
 
     ### COMMANDS ###
     def on_command(self, callback: Callable[[str, list[Any]], None]) -> None:

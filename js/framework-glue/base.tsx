@@ -81,6 +81,8 @@ interface NeoscopeWidgetContainerProps {
 
 function NeoscopeWidgetContainer({ store, transport, opts, children }: NeoscopeWidgetContainerProps) {
   const widgetId = store((s) => s.widget_id as string | undefined);
+  const globalCss = store((s) => s.globalCss as string | undefined);
+  const customCss = store((s) => s.css as string | undefined);
 
   React.useEffect(() => {
     if (!widgetId) return;
@@ -107,7 +109,11 @@ function NeoscopeWidgetContainer({ store, transport, opts, children }: NeoscopeW
   return (
     <NeoscopeStoreContext.Provider value={{ store, transport }}>
       <ResourceLoadingProvider isolated={true}>
-        <div className={className} style={style}>
+        <div className={className} style={style} data-widget-id={widgetId || undefined}>
+          {globalCss && <style data-neoscope-global-css="">{globalCss}</style>}
+          {customCss && (
+            <style>{widgetId ? `@scope ([data-widget-id="${widgetId}"]) { ${customCss} }` : customCss}</style>
+          )}
           {children}
           {resizeHandle}
         </div>
@@ -124,6 +130,8 @@ export const BaseWidgetSchema = {
   disabled_frontend_sync: field<string[]>(() => []),
   height: field<string | number | null>(null),
   resizable: field<boolean>(true),
+  globalCss: field<string>(""),
+  css: field<string>(""),
 } satisfies ModelSchema;
 
 export type BaseWidget = typeof BaseWidgetSchema;

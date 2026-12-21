@@ -15914,6 +15914,8 @@ function createNeoscopeRenderer(render, createStore2, opts) {
 }
 function NeoscopeWidgetContainer({ store, transport, opts, children }) {
   const widgetId = store((s2) => s2.widget_id);
+  const globalCss = store((s2) => s2.globalCss);
+  const customCss = store((s2) => s2.css);
   React.useEffect(() => {
     if (!widgetId) return;
     return registerWidgetStore(widgetId, store);
@@ -15934,7 +15936,9 @@ function NeoscopeWidgetContainer({ store, transport, opts, children }) {
       }
     );
   }
-  return /* @__PURE__ */ jsxRuntimeExports.jsx(NeoscopeStoreContext.Provider, { value: { store, transport }, children: /* @__PURE__ */ jsxRuntimeExports.jsx(ResourceLoadingProvider, { isolated: true, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className, style, children: [
+  return /* @__PURE__ */ jsxRuntimeExports.jsx(NeoscopeStoreContext.Provider, { value: { store, transport }, children: /* @__PURE__ */ jsxRuntimeExports.jsx(ResourceLoadingProvider, { isolated: true, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className, style, "data-widget-id": widgetId || void 0, children: [
+    globalCss && /* @__PURE__ */ jsxRuntimeExports.jsx("style", { "data-neoscope-global-css": "", children: globalCss }),
+    customCss && /* @__PURE__ */ jsxRuntimeExports.jsx("style", { children: widgetId ? `@scope ([data-widget-id="${widgetId}"]) { ${customCss} }` : customCss }),
     children,
     resizeHandle
   ] }) }) });
@@ -15943,7 +15947,9 @@ const BaseWidgetSchema = {
   widget_id: field(""),
   disabled_frontend_sync: field(() => []),
   height: field(null),
-  resizable: field(true)
+  resizable: field(true),
+  globalCss: field(""),
+  css: field("")
 };
 const ViewerWidgetSchema = {
   ...BaseWidgetSchema,

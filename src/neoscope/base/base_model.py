@@ -333,6 +333,8 @@ class BaseModel(pydantic.BaseModel):
         self._init_private_state()
         self._rebind_self(recursive=False)  # Bind all children to this model
 
+    __hash__ = object.__hash__  # type: ignore
+
     def _init_private_state(self) -> None:
         """Initialize private runtime attributes bypassed by `model_construct()`."""
         self._parent_ref = None
