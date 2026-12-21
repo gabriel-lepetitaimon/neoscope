@@ -200,7 +200,7 @@ else:
 ##############################################################################
 # === UIntMapField ===
 ##############################################################################
-type UIntMapLike = np.ndarray[tuple[int, int], np.dtype[np.unsignedinteger]]
+type UIntMapLike = np.ndarray[tuple[int, int], np.dtype[np.integer]] | np.ndarray[tuple[int, int], np.dtype[np.bool_]]
 
 
 def _validate_uint_map_field(obj: UIntMapLike) -> np.ndarray[tuple[int, int], np.dtype[np.uint32]]:
@@ -224,6 +224,9 @@ def _validate_uint_map_field(obj: UIntMapLike) -> np.ndarray[tuple[int, int], np
     if isinstance(obj, np.ndarray):
         if obj.ndim != 2:
             raise ValueError("Array must be 2D.")
+        if np.issubdtype(obj.dtype, np.bool_):
+            return obj.astype(np.uint32)
+
         if not np.issubdtype(obj.dtype, np.integer):
             raise ValueError("Array must be of integer type.")
         if np.issubdtype(obj.dtype, np.signedinteger) and np.any(obj < 0):
