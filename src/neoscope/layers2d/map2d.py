@@ -25,7 +25,7 @@ class LabelMapLayer(BaseLayer2D, layer_type="LabelMap"):
     map: CachedUIntMapField = Field(default=EMPTY_MAP)  # type: ignore
 
     _parameters = ("colors",)
-    colors: DiscreteColorScaleField = Field(default_factory=DiscreteColorScale)  # pyright: ignore[reportAssignmentType]
+    colors: DiscreteColorScaleField = Field(default_factory=DiscreteColorScale.default)  # pyright: ignore[reportAssignmentType]
 
 
 # class InstanceMap(BaseLayer2D):
