@@ -214,35 +214,43 @@ export function createNeoscopeStore<S extends ModelSchema>(
   ): NeoscopeBoundStore<SubState> => {
     const subCache = new Map<string, NeoscopeBoundStore<any>>();
 
+    const wrapSubState = (rootState: any, store: NeoscopeStore<any>): SubState => {
+      let currentNode: SchemaNode | undefined = { __kind: "submodel", schema };
+      let currentVal: any = rootState;
+      let currentPrefix = "";
+
+      for (const seg of pathSegments) {
+        if (!currentNode || currentVal == null) break;
+        currentNode = resolveChildSchemaNode(currentNode, currentVal, seg);
+        currentVal = currentVal[seg];
+        currentPrefix = currentPrefix ? `${currentPrefix}.${seg}` : seg;
+      }
+
+      if (!currentNode || !currentVal || typeof currentVal !== "object") {
+        return currentVal;
+      }
+      return createScopedProxy(currentNode, currentVal, currentPrefix, store);
+    };
+
     return {
+      path: pathSegments,
+      useGetter(): () => SubState {
+        const ctx = React.useContext(NeoscopeStoreContext);
+        if (!ctx) throw new Error("This hook must be used within a NeoscopeStoreContext provider.");
+        const { store } = ctx;
+        return React.useCallback(() => wrapSubState(store.getState(), store), [store]);
+      },
+
       use<U>(selector?: (state: SubState) => U, equalityFn?: (a: U, b: U) => boolean) {
         const ctx = React.useContext(NeoscopeStoreContext);
         if (!ctx) throw new Error("This hook must be used within a NeoscopeStoreContext provider.");
         const { store } = ctx;
 
-        const wrapSubState = (rootState: any): SubState => {
-          let currentNode: SchemaNode | undefined = { __kind: "submodel", schema };
-          let currentVal: any = rootState;
-          let currentPrefix = "";
-
-          for (const seg of pathSegments) {
-            if (!currentNode || currentVal == null) break;
-            currentNode = resolveChildSchemaNode(currentNode, currentVal, seg);
-            currentVal = currentVal[seg];
-            currentPrefix = currentPrefix ? `${currentPrefix}.${seg}` : seg;
-          }
-
-          if (!currentNode || !currentVal || typeof currentVal !== "object") {
-            return currentVal;
-          }
-          return createScopedProxy(currentNode, currentVal, currentPrefix, store);
-        };
-
-        if (!selector) return store((state) => wrapSubState(state));
+        if (!selector) return store((state) => wrapSubState(state, store));
 
         return equalityFn
-          ? useStoreWithEqualityFn(store, (state) => selector(wrapSubState(state)), equalityFn)
-          : store((state) => selector(wrapSubState(state)));
+          ? useStoreWithEqualityFn(store, (state) => selector(wrapSubState(state, store)), equalityFn)
+          : store((state) => selector(wrapSubState(state, store)));
       },
 
       sub<K extends SubModelKeys<SubState>>(key: K): NeoscopeBoundStore<SubState[K]> {
@@ -506,6 +514,8 @@ type SubModelKeys<State> = {
 }[keyof State & string];
 
 export interface NeoscopeBoundStore<State> {
+  readonly path: string[];
+  useGetter(): () => State;
   use(): State;
   use<U>(selector: (state: State) => U, equalityFn?: (a: U, b: U) => boolean): U;
   sub<K extends SubModelKeys<State>>(key: K): NeoscopeBoundStore<State[K]>;

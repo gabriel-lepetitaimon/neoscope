@@ -14562,28 +14562,35 @@ function createNeoscopeStore(rawSchema) {
   };
   const createBoundStore = (pathSegments) => {
     const subCache = /* @__PURE__ */ new Map();
+    const wrapSubState = (rootState, store) => {
+      let currentNode = { __kind: "submodel", schema };
+      let currentVal = rootState;
+      let currentPrefix = "";
+      for (const seg of pathSegments) {
+        if (!currentNode || currentVal == null) break;
+        currentNode = resolveChildSchemaNode(currentNode, currentVal, seg);
+        currentVal = currentVal[seg];
+        currentPrefix = currentPrefix ? `${currentPrefix}.${seg}` : seg;
+      }
+      if (!currentNode || !currentVal || typeof currentVal !== "object") {
+        return currentVal;
+      }
+      return createScopedProxy(currentNode, currentVal, currentPrefix, store);
+    };
     return {
+      path: pathSegments,
+      useGetter() {
+        const ctx = reactExports.useContext(NeoscopeStoreContext);
+        if (!ctx) throw new Error("This hook must be used within a NeoscopeStoreContext provider.");
+        const { store } = ctx;
+        return reactExports.useCallback(() => wrapSubState(store.getState(), store), [store]);
+      },
       use(selector, equalityFn) {
         const ctx = reactExports.useContext(NeoscopeStoreContext);
         if (!ctx) throw new Error("This hook must be used within a NeoscopeStoreContext provider.");
         const { store } = ctx;
-        const wrapSubState = (rootState) => {
-          let currentNode = { __kind: "submodel", schema };
-          let currentVal = rootState;
-          let currentPrefix = "";
-          for (const seg of pathSegments) {
-            if (!currentNode || currentVal == null) break;
-            currentNode = resolveChildSchemaNode(currentNode, currentVal, seg);
-            currentVal = currentVal[seg];
-            currentPrefix = currentPrefix ? `${currentPrefix}.${seg}` : seg;
-          }
-          if (!currentNode || !currentVal || typeof currentVal !== "object") {
-            return currentVal;
-          }
-          return createScopedProxy(currentNode, currentVal, currentPrefix, store);
-        };
-        if (!selector) return store((state) => wrapSubState(state));
-        return equalityFn ? useStoreWithEqualityFn(store, (state) => selector(wrapSubState(state)), equalityFn) : store((state) => selector(wrapSubState(state)));
+        if (!selector) return store((state) => wrapSubState(state, store));
+        return equalityFn ? useStoreWithEqualityFn(store, (state) => selector(wrapSubState(state, store)), equalityFn) : store((state) => selector(wrapSubState(state, store)));
       },
       sub(key) {
         let cached = subCache.get(key);
@@ -16174,6 +16181,135 @@ function asRect(r) {
   if ("y" in r && "x" in r) return new Rect(new Point(r.y, r.x));
   throw new Error("Invalid RectLike object: " + JSON.stringify(r));
 }
+class AffineTransform {
+  constructor(xx = 1, xy = 0, yx = 0, yy = 1, tx = 0, ty = 0) {
+    this.xx = xx;
+    this.xy = xy;
+    this.yx = yx;
+    this.yy = yy;
+    this.tx = tx;
+    this.ty = ty;
+  }
+  static identity() {
+    return IdentityTransform.INSTANCE;
+  }
+  isIdentity() {
+    return this.xx === 1 && this.xy === 0 && this.yx === 0 && this.yy === 1 && this.tx === 0 && this.ty === 0;
+  }
+  static fitRect(src, dst) {
+    if (src.isEmpty() || dst.isEmpty() || src.width === 0 || src.height === 0) {
+      return IdentityTransform.INSTANCE;
+    }
+    const sy = dst.height / src.height;
+    const sx = dst.width / src.width;
+    const ty = dst.top - src.top * sy;
+    const tx = dst.left - src.left * sx;
+    if (sx === 1 && sy === 1 && tx === 0 && ty === 0) {
+      return IdentityTransform.INSTANCE;
+    }
+    return new AffineTransform(sx, 0, 0, sy, tx, ty);
+  }
+  static fromCSSMatrix(cssMatrix) {
+    const match = cssMatrix.match(/matrix\(([^)]+)\)/);
+    if (!match) throw new Error("Invalid CSS matrix string: " + cssMatrix);
+    const m = match[1].split(",").map(Number);
+    if (m.length !== 6) throw new Error("Invalid CSS matrix string: " + cssMatrix);
+    return AffineTransform.create(m[0], m[2], m[1], m[3], m[4], m[5]);
+  }
+  static create(xx, xy, yx, yy, tx, ty) {
+    if (xx === 1 && xy === 0 && yx === 0 && yy === 1 && tx === 0 && ty === 0) {
+      return IdentityTransform.INSTANCE;
+    }
+    return new AffineTransform(xx, xy, yx, yy, tx, ty);
+  }
+  withOrigin(ox, oy) {
+    if (ox === 0 && oy === 0) return this;
+    return AffineTransform.create(
+      this.xx,
+      this.xy,
+      this.yx,
+      this.yy,
+      this.tx + ox - (this.xx * ox + this.xy * oy),
+      this.ty + oy - (this.yx * ox + this.yy * oy)
+    );
+  }
+  toCSSMatrix() {
+    return `matrix(${this.xx}, ${this.yx}, ${this.xy}, ${this.yy}, ${this.tx}, ${this.ty})`;
+  }
+  toArray() {
+    return [this.xx, this.xy, this.yx, this.yy, this.tx, this.ty];
+  }
+  /** Serialize as 2x3 matrix [[yy, yx, ty], [xy, xx, tx]] matching Python AffineTransform.M in (y, x) order */
+  toYXMatrix() {
+    return [
+      [this.yy, this.yx, this.ty],
+      [this.xy, this.xx, this.tx]
+    ];
+  }
+  apply(p) {
+    if ("x" in p && "y" in p)
+      return new Point(this.yy * p.y + this.yx * p.x + this.ty, this.xy * p.y + this.xx * p.x + this.tx);
+    return Rect.bbox(
+      asRect(p).corners().map((corner) => this.apply(corner))
+    );
+  }
+  /** Compose `this` after `other` (`(this ∘ other)(p) = this.apply(other.apply(p))`). */
+  compose(other) {
+    if (other instanceof IdentityTransform) return this;
+    return AffineTransform.create(
+      this.xx * other.xx + this.xy * other.yx,
+      this.xx * other.xy + this.xy * other.yy,
+      this.yx * other.xx + this.yy * other.yx,
+      this.yx * other.xy + this.yy * other.yy,
+      this.xx * other.tx + this.xy * other.ty + this.tx,
+      this.yx * other.tx + this.yy * other.ty + this.ty
+    );
+  }
+  /** Return the inverse affine transformation (optionally anchored at `origin`). */
+  invert(origin) {
+    if (origin && (origin.x !== 0 || origin.y !== 0)) {
+      return this.withOrigin(origin.x, origin.y).invert();
+    }
+    const det = this.xx * this.yy - this.xy * this.yx;
+    if (Math.abs(det) < 1e-12) {
+      return IdentityTransform.INSTANCE;
+    }
+    const invDet = 1 / det;
+    const xx = this.yy * invDet;
+    const xy = -this.xy * invDet;
+    const yx = -this.yx * invDet;
+    const yy = this.xx * invDet;
+    const tx = -(xx * this.tx + xy * this.ty);
+    const ty = -(yx * this.tx + yy * this.ty);
+    return AffineTransform.create(xx, xy, yx, yy, tx, ty);
+  }
+}
+const _IdentityTransform = class _IdentityTransform extends AffineTransform {
+  constructor() {
+    super(1, 0, 0, 1, 0, 0);
+  }
+  isIdentity() {
+    return true;
+  }
+  withOrigin(_ox, _oy) {
+    return this;
+  }
+  toCSSMatrix() {
+    return "matrix(1, 0, 0, 1, 0, 0)";
+  }
+  apply(p) {
+    if ("x" in p && "y" in p) return p instanceof Point ? p : new Point(p.y, p.x);
+    return asRect(p);
+  }
+  compose(other) {
+    return other;
+  }
+  invert(_origin) {
+    return this;
+  }
+};
+_IdentityTransform.INSTANCE = Object.freeze(new _IdentityTransform());
+let IdentityTransform = _IdentityTransform;
 class Animator {
   constructor(opt, context) {
     this.context = context;

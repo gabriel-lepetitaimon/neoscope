@@ -288,6 +288,10 @@ export class BSpline {
     return bbox;
   }
 
+  arcLength(fastUpperBound: boolean = true): number {
+    return this.segments.reduce((sum, seg) => sum + seg.arcLength(fastUpperBound), 0);
+  }
+
   /** Evaluate the position along the BSpline for u in [0, segments.length]. */
   evaluate(u: number): Point {
     if (this.segments.length === 0) {

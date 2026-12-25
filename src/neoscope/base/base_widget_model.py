@@ -267,3 +267,16 @@ class ClickEvent(pydantic.BaseModel, frozen=True):
 
     tiltY: float = 0.0
     """The y-tilt of the pen that triggered the click event."""
+
+    class Element(pydantic.BaseModel, frozen=True):
+        """Information about the element that was clicked."""
+
+        path: list[str]
+        """The path to the clicked element in the scene graph."""
+        id: int
+        """The unique identifier of the clicked element."""
+
+        def __str__(self) -> str:
+            return f"{'.'.join(self.path)}[{self.id}]"
+
+    element: Element | None = None

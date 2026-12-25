@@ -9,6 +9,7 @@ import { Point, PointTuple, Rect } from "../utils/geometry";
 import { BSpline, BSplineRenderOptions, fieldBSpline } from "../utils/bezier";
 
 import "../css/graphLayer.css";
+import { HitAnchor, HitEventType, useHitAnchors } from "../utils/hitmap";
 
 // Mapping of Python symbol names to D3 symbol types
 const D3_SYMBOL_MAP: Record<string, d3.SymbolType> = {
@@ -42,6 +43,8 @@ export const GraphNodesSchema = {
   line_width: field<number>(2.0),
   highlighted: field<number[] | null>(null),
   onPulseHighlight: command<(nodes: number[], timeout?: number) => void>(),
+  clickable: field<number[] | boolean>(false),
+  hoverable: field<number[] | boolean>(false),
 };
 
 export const GraphEdgesSchema = {
@@ -55,6 +58,8 @@ export const GraphEdgesSchema = {
   mid_arrow: field<ArrowDirection | ArrowDirection[]>(0),
   highlighted: field<number[] | null>(null),
   onPulseHighlight: command<(edges: number[], timeout?: number) => void>(),
+  clickable: field<number[] | boolean>(false),
+  hoverable: field<number[] | boolean>(false),
 };
 
 export const GraphSchema = {
@@ -91,24 +96,24 @@ interface ComputedEdge {
 
 export const GraphLayer = registerLayerType<typeof GraphSchema>(
   "Graph",
-  ({ model }) => {
-    const { nodes, edges, only_highlight } = model;
+  ({ model, store }) => {
+    const { only_highlight } = model;
 
-    // 0. Pulse highlight commands
+    // === NODES ===
+    const { nodes } = model;
     const pulsedNodes = usePulseHighlight(nodes.onPulseHighlight);
-    const pulsedEdges = usePulseHighlight(edges.onPulseHighlight);
 
-    // 1. Pre-compute node symbols with unit area (size = 1), scaled in screen pixels via CSS
+    // 0. Pre-compute node symbols with unit area (size = 1), scaled in screen pixels via CSS
     const symbolPathCache = React.useMemo(() => {
       const cache = new Map<SymbolName, string>();
-      const generator = d3.symbol().size(1);
+      const generator = d3.symbol().size(Math.PI / 4);
       for (const [name, symType] of Object.entries(D3_SYMBOL_MAP) as [SymbolName, d3.SymbolType][])
         cache.set(name, generator.type(symType)() ?? "");
 
       return cache;
     }, []);
 
-    // 2. Compute node attributes
+    // 1. Compute node attributes
     const nodeFillScale = React.useMemo(
       () => new DiscreteColorScale(nodes.color.palette, nodes.color.mappings),
       [nodes.color.palette, nodes.color.mappings],
@@ -129,7 +134,7 @@ export const GraphLayer = registerLayerType<typeof GraphSchema>(
       }));
     }, [nodes.pos, nodes.symbol, nodeFillScale, nodeStrokeScale, nodes.size, nodes.line_width]);
 
-    // 3. Render nodes
+    // 2. Render nodes
     const nodePaths = React.useMemo(() => {
       if (only_highlight) return [];
       return nodeData.map((n, i) => (
@@ -168,7 +173,7 @@ export const GraphLayer = registerLayerType<typeof GraphSchema>(
       );
     };
 
-    // 4. Render node labels
+    // 3. Render node labels
     const nodeLabels = React.useMemo(() => {
       if (!nodes.label) return [];
 
@@ -176,13 +181,61 @@ export const GraphLayer = registerLayerType<typeof GraphSchema>(
         const text = resolveLabelText(nodes.label, i);
         if (!text) return [];
 
-        const o = Math.sqrt(n.size) + n.lineWidth;
+        const o = n.size * 0.5 + n.lineWidth;
         const offset = new Point(-o, o);
         return [renderLabel({ key: `nl-${i}`, text, pos: n.pos, offset, color: n.fillColor, variant: "node" })];
       });
     }, [nodeData, nodes.label]);
 
-    // 5. Compute edge attributes
+    // 4. Register nodes to HitMap
+    const nodeAnchors = React.useMemo<HitAnchor[]>(() => {
+      const eventsByIdx = resolveElementEvents(nodeData.length, nodes.clickable, nodes.hoverable);
+      if (eventsByIdx.length === 0) return [];
+
+      const anchors: HitAnchor[] = [];
+      for (let i = 0; i < nodeData.length; i++) {
+        const events = eventsByIdx[i];
+        if (!events) continue;
+        const n = nodeData[i];
+        anchors.push({
+          elemID: i,
+          localPos: n.pos,
+          radius: n.size * 0.5 + n.lineWidth + 10,
+          zIndex: 1,
+          events,
+        });
+      }
+      if (nodes.label) {
+        anchors.push(
+          ...nodeData.flatMap((n, i) => {
+            const events = eventsByIdx[i];
+            if (!events) return [];
+            const text = resolveLabelText(nodes.label, i);
+            if (!text) return [];
+            const o = n.size * 0.5 + n.lineWidth;
+            const offset = new Point(-o, o);
+            return [
+              {
+                elemID: i,
+                localPos: n.pos.add(offset),
+                radius: 10,
+                zIndex: 1,
+                events,
+              },
+            ];
+          }),
+        );
+      }
+      console.log("nodeAnchors", nodeData, anchors);
+      return anchors;
+    }, [nodeData, nodes.clickable, nodes.hoverable, nodes.label]);
+    useHitAnchors(store.sub("nodes").path, nodeAnchors);
+
+    // === EDGES ===
+    const { edges } = model;
+    const pulsedEdges = usePulseHighlight(edges.onPulseHighlight);
+
+    // 0. Compute edge attributes
     let edgesMode = edges.mode;
     if (edgesMode === "auto") edgesMode = (edges.bspline && "bspline") ?? (edges.curve && "curve") ?? "line";
     const edgesSourceDep = { bspline: edges.bspline, curve: edges.curve, line: nodes.pos }[edgesMode];
@@ -214,7 +267,7 @@ export const GraphLayer = registerLayerType<typeof GraphSchema>(
       });
     }, [edgesMode, edgesSourceDep, edgeColorScale, edges.line_width, edges.mid_arrow, nodes.pos]);
 
-    // 6. Render edges
+    // 1. Render edges
     const edgePaths = React.useMemo(() => {
       if (only_highlight) return [];
       return edgeData.flatMap((e, i) => {
@@ -253,7 +306,7 @@ export const GraphLayer = registerLayerType<typeof GraphSchema>(
       });
     };
 
-    // 7. Render edge labels
+    // 2. Render edge labels
     const edgeLabels = React.useMemo(() => {
       if (!edges.label) return [];
 
@@ -270,6 +323,39 @@ export const GraphLayer = registerLayerType<typeof GraphSchema>(
         return [renderLabel({ key: `el-${i}`, text, pos: mid, offset, color: e.color, variant: "edge" })];
       });
     }, [edgeData, edges.label]);
+
+    // 3. Register edges to HitMap
+    const edgeAnchors = React.useMemo<HitAnchor[]>(() => {
+      const eventsByIdx = resolveElementEvents(edgeData.length, edges.clickable, edges.hoverable);
+      if (eventsByIdx.length === 0) return [];
+
+      const anchors: HitAnchor[] = [];
+      for (let i = 0; i < edgeData.length; i++) {
+        const events = eventsByIdx[i];
+        const e = edgeData[i];
+        if (!events || !e) continue;
+
+        const len = e.curve.arcLength(true);
+        const numSamples = Math.max(2, Math.ceil(len / 5) + 1);
+
+        for (let s = 0; s < numSamples; s++) {
+          const u = e.curve.relativePosToT(s / (numSamples - 1));
+          const pt = e.curve.evaluate(u);
+          if (!pt) continue;
+          anchors.push({
+            elemID: i,
+            localPos: pt,
+            radius: e.lineWidth * 0.5 + 6,
+            zIndex: 0,
+            events,
+            linkPrev: s > 0,
+            linkNext: s < numSamples - 1,
+          });
+        }
+      }
+      return anchors;
+    }, [edgeData, edges.clickable, edges.hoverable]);
+    useHitAnchors(store.sub("edges").path, edgeAnchors);
 
     return (
       <g className="graph-layer">
@@ -525,4 +611,26 @@ export function Highlighter({ highlighted, pulsing, createHighlight, deps, class
       })}
     </g>
   );
+}
+
+const CLICK_AND_HOVER: ReadonlySet<HitEventType> = new Set(["click", "hover"]);
+const HOVER_ONLY: ReadonlySet<HitEventType> = new Set(["hover"]);
+
+function resolveElementEvents(
+  count: number,
+  clickable: number[] | boolean,
+  hoverable: number[] | boolean,
+): (ReadonlySet<HitEventType> | null)[] {
+  if (!clickable && !hoverable) return [];
+  const clickSet = Array.isArray(clickable) ? new Set(clickable) : null;
+  const hoverSet = Array.isArray(hoverable) ? new Set(hoverable) : null;
+
+  const out: (ReadonlySet<HitEventType> | null)[] = new Array(count).fill(null);
+  for (let i = 0; i < count; i++) {
+    const canClick = clickable === true || (clickSet !== null && clickSet.has(i));
+    const canHover = canClick || hoverable === true || (hoverSet !== null && hoverSet.has(i));
+    if (canClick) out[i] = CLICK_AND_HOVER;
+    else if (canHover) out[i] = HOVER_ONLY;
+  }
+  return out;
 }

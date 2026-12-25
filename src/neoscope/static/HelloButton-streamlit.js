@@ -14562,28 +14562,35 @@ function createNeoscopeStore(rawSchema) {
   };
   const createBoundStore = (pathSegments) => {
     const subCache = /* @__PURE__ */ new Map();
+    const wrapSubState = (rootState, store) => {
+      let currentNode = { __kind: "submodel", schema };
+      let currentVal = rootState;
+      let currentPrefix = "";
+      for (const seg of pathSegments) {
+        if (!currentNode || currentVal == null) break;
+        currentNode = resolveChildSchemaNode(currentNode, currentVal, seg);
+        currentVal = currentVal[seg];
+        currentPrefix = currentPrefix ? `${currentPrefix}.${seg}` : seg;
+      }
+      if (!currentNode || !currentVal || typeof currentVal !== "object") {
+        return currentVal;
+      }
+      return createScopedProxy(currentNode, currentVal, currentPrefix, store);
+    };
     return {
+      path: pathSegments,
+      useGetter() {
+        const ctx = reactExports.useContext(NeoscopeStoreContext);
+        if (!ctx) throw new Error("This hook must be used within a NeoscopeStoreContext provider.");
+        const { store } = ctx;
+        return reactExports.useCallback(() => wrapSubState(store.getState(), store), [store]);
+      },
       use(selector, equalityFn) {
         const ctx = reactExports.useContext(NeoscopeStoreContext);
         if (!ctx) throw new Error("This hook must be used within a NeoscopeStoreContext provider.");
         const { store } = ctx;
-        const wrapSubState = (rootState) => {
-          let currentNode = { __kind: "submodel", schema };
-          let currentVal = rootState;
-          let currentPrefix = "";
-          for (const seg of pathSegments) {
-            if (!currentNode || currentVal == null) break;
-            currentNode = resolveChildSchemaNode(currentNode, currentVal, seg);
-            currentVal = currentVal[seg];
-            currentPrefix = currentPrefix ? `${currentPrefix}.${seg}` : seg;
-          }
-          if (!currentNode || !currentVal || typeof currentVal !== "object") {
-            return currentVal;
-          }
-          return createScopedProxy(currentNode, currentVal, currentPrefix, store);
-        };
-        if (!selector) return store((state) => wrapSubState(state));
-        return equalityFn ? useStoreWithEqualityFn(store, (state) => selector(wrapSubState(state)), equalityFn) : store((state) => selector(wrapSubState(state)));
+        if (!selector) return store((state) => wrapSubState(state, store));
+        return equalityFn ? useStoreWithEqualityFn(store, (state) => selector(wrapSubState(state, store)), equalityFn) : store((state) => selector(wrapSubState(state, store)));
       },
       sub(key) {
         let cached = subCache.get(key);

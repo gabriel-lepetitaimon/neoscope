@@ -45,6 +45,12 @@ class GraphNodes(BaseModel):
     highlighted: list[int] | None = None
     """ Optional list of indices of highlighted nodes. """
 
+    clickable: list[int] | bool = False
+    """ Optional list of indices of clickable nodes. If set to True, all nodes are clickable. If set to False, no nodes are clickable. If a list of indices is provided, only those nodes will be clickable. """
+
+    hoverable: list[int] | bool = False
+    """ Optional list of indices of hoverable nodes. If set to True, all nodes are hoverable. If set to False, no nodes are hoverable. If a list of indices is provided, only those nodes will be hoverable. """
+
     @command("onPulseHighlight")
     def pulse_highlight(self, nodes: list[int], timeout: float = 1.0) -> None:
         """Pulse the highlight of the specified edges.
@@ -93,6 +99,12 @@ class GraphEdges(BaseModel):
 
     highlighted: list[int] | None = None
     """ Optional list of indices of highlighted edges. """
+
+    clickable: list[int] | bool = False
+    """ Optional list of indices of clickable edges. If set to True, all edges are clickable. If set to False, no edges are clickable. If a list of indices is provided, only those edges will be clickable. """
+
+    hoverable: list[int] | bool = False
+    """ Optional list of indices of hoverable edges. If set to True, all edges are hoverable. If set to False, no edges are hoverable. If a list of indices is provided, only those edges will be hoverable. """
 
     @command("onPulseHighlight")
     def pulse(self, edges: list[int], timeout: float = 1.8) -> None:

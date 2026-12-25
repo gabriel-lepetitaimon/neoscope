@@ -5,7 +5,7 @@ import {
   Point,
   Rect,
   RectLike,
-  TransformMatrix,
+  AffineTransform,
   TransformMatrixLike,
 } from "../utils/geometry";
 import { field, FieldDef, jsonDeserializer, subModel } from "./neoscopeStore";
@@ -32,9 +32,9 @@ export function fieldRectOrNull(defaultValue: Rect | null | (() => Rect | null) 
 }
 
 export function fieldTransformOrRect(
-  defaultValue: TransformMatrix | Rect | (() => TransformMatrix | Rect) = TransformMatrix.identity,
-): FieldDef<TransformMatrix | Rect> {
-  return field<TransformMatrix | Rect>(defaultValue, {
+  defaultValue: AffineTransform | Rect | (() => AffineTransform | Rect) = AffineTransform.identity,
+): FieldDef<AffineTransform | Rect> {
+  return field<AffineTransform | Rect>(defaultValue, {
     serialize: (val) => (val instanceof Rect ? [val.topLeft, val.bottomRight] : val.toYXMatrix()),
     deserialize: jsonDeserializer((json) => {
       if (Array.isArray(json) && json.length === 2 && Array.isArray(json[0]) && json[0].length === 2) {

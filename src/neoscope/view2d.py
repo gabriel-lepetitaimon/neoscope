@@ -47,6 +47,15 @@ class View2D(_LayerContainerMixin, ViewerWidget, widget="View2D"):
             event (ClickEvent): The click event data containing coordinates, modifiers, and pressed buttons.
         """
 
+    @event_subscribe("hover")
+    def on_hover(self, hover: ClickEvent) -> None:
+        """Event handler for hover events on the image.
+
+        Parameters
+        ----------
+            event (ClickEvent): The hover event data containing coordinates, modifiers, and pressed buttons.
+        """
+
     @command("onSetView")
     def set_view(
         self, rect: Rect, animate: bool = True, allow_zoom: Literal["in-out", "in", "out", "none"] = "in-out"

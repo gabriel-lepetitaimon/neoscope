@@ -3,9 +3,10 @@ import { ColorMapLayer, ColorMapSchema, LabelMapLayer, LabelMapSchema } from "./
 import { InferModel, NeoscopeBoundStore, StoreBySchema, recordOfDiscriminated, shallow } from "../framework-glue/base";
 import { BaseLayer2D, BaseLayer2DSchema, LAYER_COMPONENTS, registerLayerType } from "./base-layer";
 import { GraphLayer, GraphSchema } from "./graph";
-import { Rect, TransformMatrix } from "../utils/geometry";
+import { Rect, AffineTransform } from "../utils/geometry";
 import { model, RecordDiscriminatedDef } from "../framework-glue/neoscopeStore";
 import { Folder } from "lucide-react";
+import { HitMapContext } from "../utils/hitmap";
 
 export type LayersRecordStore = NeoscopeBoundStore<Record<string, InferModel<BaseLayer2D>>>;
 
@@ -139,10 +140,11 @@ export const LayerItem = React.memo(function LayerItem({
   const LayerComponent = LAYER_COMPONENTS[model.layer_type as keyof typeof LayerSchemas];
   if (!LayerComponent) throw new Error(`Unknown layer type: ${model.layer_type}`);
 
+  // -- BBox calculation --
   const localBbox = LayerComponent.useBbox(model);
 
   const matrix = React.useMemo(() => {
-    if (model.transform instanceof Rect) return TransformMatrix.fitRect(localBbox, model.transform);
+    if (model.transform instanceof Rect) return AffineTransform.fitRect(localBbox, model.transform);
 
     const [[oyNorm, oxNorm], mode] = model.transform_origin;
     if (mode === "rel") {
@@ -163,6 +165,27 @@ export const LayerItem = React.memo(function LayerItem({
     if (!model._bbox.equals(worldBbox)) model.set({ _bbox: worldBbox });
   }, [model, worldBbox]);
 
+  // -- HitMap registration --
+  const hitmap = React.useContext(HitMapContext);
+
+  React.useEffect(() => {
+    if (!hitmap) return;
+    hitmap.setLocalTransform(layerStore.path, matrix);
+    return () => hitmap.removeLocalTransform(layerStore.path);
+  }, [hitmap, layerStore.path, matrix]);
+
+  const getLayer = layerStore.useGetter();
+
+  React.useEffect(() => {
+    if (!hitmap) return;
+    hitmap.registerLocalInfoHook(layerStore.path, () => {
+      const curr = getLayer();
+      return { zIndex: curr.z_index, visible: curr.visibility };
+    });
+    return () => hitmap.unregisterLocalInfoHook(layerStore.path);
+  }, [hitmap, layerStore.path, getLayer]);
+
+  // -- Render --
   return (
     <g
       transform={matrix.toCSSMatrix()}

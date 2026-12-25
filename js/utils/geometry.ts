@@ -171,6 +171,23 @@ export function asPointOrNull(p: PointLikeDict | null): Point | null {
 
 export const ORIGIN = Point.ORIGIN;
 
+export function squareDistToSegment(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 1e-12) {
+    const px = p.x - a.x;
+    const py = p.y - a.y;
+    return px * px + py * py;
+  }
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq));
+  const projX = a.x + t * dx;
+  const projY = a.y + t * dy;
+  const ex = p.x - projX;
+  const ey = p.y - projY;
+  return ex * ex + ey * ey;
+}
+
 /*********************************************************
  *     === RECT ===
  *********************************************************/
@@ -407,7 +424,7 @@ export function asRectOrNull(r: RectLike | null): Rect | null {
 /*********************************************************
  *     === TRANSFORM ===
  *********************************************************/
-export class TransformMatrix {
+export class AffineTransform {
   constructor(
     public xx: number = 1,
     public xy: number = 0,
@@ -417,32 +434,46 @@ export class TransformMatrix {
     public ty: number = 0,
   ) {}
 
-  static identity(): TransformMatrix {
-    return new TransformMatrix();
+  static identity(): IdentityTransform {
+    return IdentityTransform.INSTANCE;
   }
 
-  static fitRect(src: Rect, dst: Rect): TransformMatrix {
+  isIdentity(): boolean {
+    return this.xx === 1 && this.xy === 0 && this.yx === 0 && this.yy === 1 && this.tx === 0 && this.ty === 0;
+  }
+
+  static fitRect(src: Rect, dst: Rect): AffineTransform {
     if (src.isEmpty() || dst.isEmpty() || src.width === 0 || src.height === 0) {
-      return TransformMatrix.identity();
+      return IdentityTransform.INSTANCE;
     }
     const sy = dst.height / src.height;
     const sx = dst.width / src.width;
     const ty = dst.top - src.top * sy;
     const tx = dst.left - src.left * sx;
-    return new TransformMatrix(sx, 0, 0, sy, tx, ty);
+    if (sx === 1 && sy === 1 && tx === 0 && ty === 0) {
+      return IdentityTransform.INSTANCE;
+    }
+    return new AffineTransform(sx, 0, 0, sy, tx, ty);
   }
 
-  static fromCSSMatrix(cssMatrix: string): TransformMatrix {
+  static fromCSSMatrix(cssMatrix: string): AffineTransform {
     const match = cssMatrix.match(/matrix\(([^)]+)\)/);
     if (!match) throw new Error("Invalid CSS matrix string: " + cssMatrix);
     const m = match[1].split(",").map(Number);
     if (m.length !== 6) throw new Error("Invalid CSS matrix string: " + cssMatrix);
-    return new TransformMatrix(m[0], m[2], m[1], m[3], m[4], m[5]);
+    return AffineTransform.create(m[0], m[2], m[1], m[3], m[4], m[5]);
   }
 
-  withOrigin(ox: number, oy: number): TransformMatrix {
+  static create(xx: number, xy: number, yx: number, yy: number, tx: number, ty: number): AffineTransform {
+    if (xx === 1 && xy === 0 && yx === 0 && yy === 1 && tx === 0 && ty === 0) {
+      return IdentityTransform.INSTANCE;
+    }
+    return new AffineTransform(xx, xy, yx, yy, tx, ty);
+  }
+
+  withOrigin(ox: number, oy: number): AffineTransform {
     if (ox === 0 && oy === 0) return this;
-    return new TransformMatrix(
+    return AffineTransform.create(
       this.xx,
       this.xy,
       this.yx,
@@ -453,7 +484,6 @@ export class TransformMatrix {
   }
 
   toCSSMatrix(): string {
-    // CSS matrix(a, b, c, d, tx, ty): x' = a*x + c*y + tx, y' = b*x + d*y + ty
     return `matrix(${this.xx}, ${this.yx}, ${this.xy}, ${this.yy}, ${this.tx}, ${this.ty})`;
   }
 
@@ -480,6 +510,73 @@ export class TransformMatrix {
         .map((corner) => this.apply(corner)),
     );
   }
+
+  /** Compose `this` after `other` (`(this ∘ other)(p) = this.apply(other.apply(p))`). */
+  compose(other: AffineTransform): AffineTransform {
+    if (other instanceof IdentityTransform) return this;
+    return AffineTransform.create(
+      this.xx * other.xx + this.xy * other.yx,
+      this.xx * other.xy + this.xy * other.yy,
+      this.yx * other.xx + this.yy * other.yx,
+      this.yx * other.xy + this.yy * other.yy,
+      this.xx * other.tx + this.xy * other.ty + this.tx,
+      this.yx * other.tx + this.yy * other.ty + this.ty,
+    );
+  }
+
+  /** Return the inverse affine transformation (optionally anchored at `origin`). */
+  invert(origin?: Point): AffineTransform {
+    if (origin && (origin.x !== 0 || origin.y !== 0)) {
+      return this.withOrigin(origin.x, origin.y).invert();
+    }
+    const det = this.xx * this.yy - this.xy * this.yx;
+    if (Math.abs(det) < 1e-12) {
+      return IdentityTransform.INSTANCE;
+    }
+    const invDet = 1 / det;
+    const xx = this.yy * invDet;
+    const xy = -this.xy * invDet;
+    const yx = -this.yx * invDet;
+    const yy = this.xx * invDet;
+    const tx = -(xx * this.tx + xy * this.ty);
+    const ty = -(yx * this.tx + yy * this.ty);
+    return AffineTransform.create(xx, xy, yx, yy, tx, ty);
+  }
+}
+
+export class IdentityTransform extends AffineTransform {
+  static readonly INSTANCE: IdentityTransform = Object.freeze(new IdentityTransform());
+
+  constructor() {
+    super(1, 0, 0, 1, 0, 0);
+  }
+
+  override isIdentity(): boolean {
+    return true;
+  }
+
+  override withOrigin(_ox: number, _oy: number): IdentityTransform {
+    return this;
+  }
+
+  override toCSSMatrix(): string {
+    return "matrix(1, 0, 0, 1, 0, 0)";
+  }
+
+  override apply(p: Point): Point;
+  override apply(r: Rect): Rect;
+  override apply(p: Point | Rect | RectLike | PointLikeDict): Point | Rect {
+    if ("x" in p && "y" in p) return p instanceof Point ? p : new Point(p.y, p.x);
+    return asRect(p);
+  }
+
+  override compose(other: AffineTransform): AffineTransform {
+    return other;
+  }
+
+  override invert(_origin?: Point): IdentityTransform {
+    return this;
+  }
 }
 
 interface TransformMatrixInterface {
@@ -492,28 +589,28 @@ interface TransformMatrixInterface {
 }
 
 export type TransformMatrixLike =
-  | TransformMatrix
+  | AffineTransform
   | TransformMatrixInterface
   | string
   | [number, number, number, number, number, number]
   | [[number, number, number], [number, number, number]];
 
-export function asTransformMatrix(m: TransformMatrixLike): TransformMatrix {
-  if (m instanceof TransformMatrix) return m;
-  if (typeof m === "string") return TransformMatrix.fromCSSMatrix(m);
+export function asTransformMatrix(m: TransformMatrixLike): AffineTransform {
+  if (m instanceof AffineTransform) return m.isIdentity() ? IdentityTransform.INSTANCE : m;
+  if (typeof m === "string") return AffineTransform.fromCSSMatrix(m);
   if (Array.isArray(m)) {
-    if (m.length === 6) return new TransformMatrix(...m);
+    if (m.length === 6) return AffineTransform.create(...m);
     if (m.length === 2 && Array.isArray(m[0]) && Array.isArray(m[1]) && m[0].length === 3 && m[1].length === 3) {
-      // 2x3 matrix in (y, x) order: row 0 = [yy, yx, ty], row 1 = [xy, xx, tx]
       const [[yy, yx, ty], [xy, xx, tx]] = m;
-      return new TransformMatrix(xx, xy, yx, yy, tx, ty);
+      return AffineTransform.create(xx, xy, yx, yy, tx, ty);
     }
     throw new Error("Invalid TransformMatrixLike array: " + JSON.stringify(m));
   }
   if ("xx" in m && "xy" in m && "yx" in m && "yy" in m && "tx" in m && "ty" in m)
-    return new TransformMatrix(m.xx, m.xy, m.yx, m.yy, m.tx, m.ty);
+    return AffineTransform.create(m.xx, m.xy, m.yx, m.yy, m.tx, m.ty);
   throw new Error("Invalid TransformMatrixLike object: " + JSON.stringify(m));
 }
+
 /*********************************************************
  *     === TRANSFORM ===
  *********************************************************/

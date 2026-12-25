@@ -14562,28 +14562,35 @@ function createNeoscopeStore(rawSchema) {
   };
   const createBoundStore = (pathSegments) => {
     const subCache = /* @__PURE__ */ new Map();
+    const wrapSubState = (rootState, store) => {
+      let currentNode = { __kind: "submodel", schema };
+      let currentVal = rootState;
+      let currentPrefix = "";
+      for (const seg of pathSegments) {
+        if (!currentNode || currentVal == null) break;
+        currentNode = resolveChildSchemaNode(currentNode, currentVal, seg);
+        currentVal = currentVal[seg];
+        currentPrefix = currentPrefix ? `${currentPrefix}.${seg}` : seg;
+      }
+      if (!currentNode || !currentVal || typeof currentVal !== "object") {
+        return currentVal;
+      }
+      return createScopedProxy(currentNode, currentVal, currentPrefix, store);
+    };
     return {
+      path: pathSegments,
+      useGetter() {
+        const ctx = reactExports.useContext(NeoscopeStoreContext);
+        if (!ctx) throw new Error("This hook must be used within a NeoscopeStoreContext provider.");
+        const { store } = ctx;
+        return reactExports.useCallback(() => wrapSubState(store.getState(), store), [store]);
+      },
       use(selector, equalityFn) {
         const ctx = reactExports.useContext(NeoscopeStoreContext);
         if (!ctx) throw new Error("This hook must be used within a NeoscopeStoreContext provider.");
         const { store } = ctx;
-        const wrapSubState = (rootState) => {
-          let currentNode = { __kind: "submodel", schema };
-          let currentVal = rootState;
-          let currentPrefix = "";
-          for (const seg of pathSegments) {
-            if (!currentNode || currentVal == null) break;
-            currentNode = resolveChildSchemaNode(currentNode, currentVal, seg);
-            currentVal = currentVal[seg];
-            currentPrefix = currentPrefix ? `${currentPrefix}.${seg}` : seg;
-          }
-          if (!currentNode || !currentVal || typeof currentVal !== "object") {
-            return currentVal;
-          }
-          return createScopedProxy(currentNode, currentVal, currentPrefix, store);
-        };
-        if (!selector) return store((state) => wrapSubState(state));
-        return equalityFn ? useStoreWithEqualityFn(store, (state) => selector(wrapSubState(state)), equalityFn) : store((state) => selector(wrapSubState(state)));
+        if (!selector) return store((state) => wrapSubState(state, store));
+        return equalityFn ? useStoreWithEqualityFn(store, (state) => selector(wrapSubState(state, store)), equalityFn) : store((state) => selector(wrapSubState(state, store)));
       },
       sub(key) {
         let cached = subCache.get(key);
@@ -16078,6 +16085,22 @@ function asPoint(p) {
   return new Point(p.y, p.x);
 }
 const ORIGIN = Point.ORIGIN;
+function squareDistToSegment(p, a2, b) {
+  const dx = b.x - a2.x;
+  const dy = b.y - a2.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 1e-12) {
+    const px = p.x - a2.x;
+    const py = p.y - a2.y;
+    return px * px + py * py;
+  }
+  const t = Math.max(0, Math.min(1, ((p.x - a2.x) * dx + (p.y - a2.y) * dy) / lenSq));
+  const projX = a2.x + t * dx;
+  const projY = a2.y + t * dy;
+  const ex = p.x - projX;
+  const ey = p.y - projY;
+  return ex * ex + ey * ey;
+}
 const _Rect = class _Rect {
   constructor(p1, p2) {
     if (p2 !== void 0) {
@@ -16245,7 +16268,7 @@ function asRect(r) {
 function asRectOrNull(r) {
   return r != null ? asRect(r) : null;
 }
-class TransformMatrix {
+class AffineTransform {
   constructor(xx = 1, xy = 0, yx = 0, yy = 1, tx = 0, ty = 0) {
     this.xx = xx;
     this.xy = xy;
@@ -16255,28 +16278,40 @@ class TransformMatrix {
     this.ty = ty;
   }
   static identity() {
-    return new TransformMatrix();
+    return IdentityTransform.INSTANCE;
+  }
+  isIdentity() {
+    return this.xx === 1 && this.xy === 0 && this.yx === 0 && this.yy === 1 && this.tx === 0 && this.ty === 0;
   }
   static fitRect(src, dst) {
     if (src.isEmpty() || dst.isEmpty() || src.width === 0 || src.height === 0) {
-      return TransformMatrix.identity();
+      return IdentityTransform.INSTANCE;
     }
     const sy = dst.height / src.height;
     const sx = dst.width / src.width;
     const ty = dst.top - src.top * sy;
     const tx = dst.left - src.left * sx;
-    return new TransformMatrix(sx, 0, 0, sy, tx, ty);
+    if (sx === 1 && sy === 1 && tx === 0 && ty === 0) {
+      return IdentityTransform.INSTANCE;
+    }
+    return new AffineTransform(sx, 0, 0, sy, tx, ty);
   }
   static fromCSSMatrix(cssMatrix) {
     const match = cssMatrix.match(/matrix\(([^)]+)\)/);
     if (!match) throw new Error("Invalid CSS matrix string: " + cssMatrix);
     const m = match[1].split(",").map(Number);
     if (m.length !== 6) throw new Error("Invalid CSS matrix string: " + cssMatrix);
-    return new TransformMatrix(m[0], m[2], m[1], m[3], m[4], m[5]);
+    return AffineTransform.create(m[0], m[2], m[1], m[3], m[4], m[5]);
+  }
+  static create(xx, xy, yx, yy, tx, ty) {
+    if (xx === 1 && xy === 0 && yx === 0 && yy === 1 && tx === 0 && ty === 0) {
+      return IdentityTransform.INSTANCE;
+    }
+    return new AffineTransform(xx, xy, yx, yy, tx, ty);
   }
   withOrigin(ox, oy) {
     if (ox === 0 && oy === 0) return this;
-    return new TransformMatrix(
+    return AffineTransform.create(
       this.xx,
       this.xy,
       this.yx,
@@ -16305,20 +16340,76 @@ class TransformMatrix {
       asRect(p).corners().map((corner) => this.apply(corner))
     );
   }
+  /** Compose `this` after `other` (`(this ∘ other)(p) = this.apply(other.apply(p))`). */
+  compose(other) {
+    if (other instanceof IdentityTransform) return this;
+    return AffineTransform.create(
+      this.xx * other.xx + this.xy * other.yx,
+      this.xx * other.xy + this.xy * other.yy,
+      this.yx * other.xx + this.yy * other.yx,
+      this.yx * other.xy + this.yy * other.yy,
+      this.xx * other.tx + this.xy * other.ty + this.tx,
+      this.yx * other.tx + this.yy * other.ty + this.ty
+    );
+  }
+  /** Return the inverse affine transformation (optionally anchored at `origin`). */
+  invert(origin) {
+    if (origin && (origin.x !== 0 || origin.y !== 0)) {
+      return this.withOrigin(origin.x, origin.y).invert();
+    }
+    const det = this.xx * this.yy - this.xy * this.yx;
+    if (Math.abs(det) < 1e-12) {
+      return IdentityTransform.INSTANCE;
+    }
+    const invDet = 1 / det;
+    const xx = this.yy * invDet;
+    const xy = -this.xy * invDet;
+    const yx = -this.yx * invDet;
+    const yy = this.xx * invDet;
+    const tx = -(xx * this.tx + xy * this.ty);
+    const ty = -(yx * this.tx + yy * this.ty);
+    return AffineTransform.create(xx, xy, yx, yy, tx, ty);
+  }
 }
+const _IdentityTransform = class _IdentityTransform extends AffineTransform {
+  constructor() {
+    super(1, 0, 0, 1, 0, 0);
+  }
+  isIdentity() {
+    return true;
+  }
+  withOrigin(_ox, _oy) {
+    return this;
+  }
+  toCSSMatrix() {
+    return "matrix(1, 0, 0, 1, 0, 0)";
+  }
+  apply(p) {
+    if ("x" in p && "y" in p) return p instanceof Point ? p : new Point(p.y, p.x);
+    return asRect(p);
+  }
+  compose(other) {
+    return other;
+  }
+  invert(_origin) {
+    return this;
+  }
+};
+_IdentityTransform.INSTANCE = Object.freeze(new _IdentityTransform());
+let IdentityTransform = _IdentityTransform;
 function asTransformMatrix(m) {
-  if (m instanceof TransformMatrix) return m;
-  if (typeof m === "string") return TransformMatrix.fromCSSMatrix(m);
+  if (m instanceof AffineTransform) return m.isIdentity() ? IdentityTransform.INSTANCE : m;
+  if (typeof m === "string") return AffineTransform.fromCSSMatrix(m);
   if (Array.isArray(m)) {
-    if (m.length === 6) return new TransformMatrix(...m);
+    if (m.length === 6) return AffineTransform.create(...m);
     if (m.length === 2 && Array.isArray(m[0]) && Array.isArray(m[1]) && m[0].length === 3 && m[1].length === 3) {
       const [[yy, yx, ty], [xy, xx, tx]] = m;
-      return new TransformMatrix(xx, xy, yx, yy, tx, ty);
+      return AffineTransform.create(xx, xy, yx, yy, tx, ty);
     }
     throw new Error("Invalid TransformMatrixLike array: " + JSON.stringify(m));
   }
   if ("xx" in m && "xy" in m && "yx" in m && "yy" in m && "tx" in m && "ty" in m)
-    return new TransformMatrix(m.xx, m.xy, m.yx, m.yy, m.tx, m.ty);
+    return AffineTransform.create(m.xx, m.xy, m.yx, m.yy, m.tx, m.ty);
   throw new Error("Invalid TransformMatrixLike object: " + JSON.stringify(m));
 }
 class Animator {
@@ -17379,13 +17470,13 @@ function useScenePointerEventListener(zoomController, userEvents, onCursorChange
       if (pointers.size === 2 && tracked && pinch && pinch.phase !== "releasing") {
         ev.preventDefault();
         const [p1, p2] = Array.from(pointers.values());
-        const dist = p2.lastPos.subtract(p1.lastPos).norm();
+        const dist2 = p2.lastPos.subtract(p1.lastPos).norm();
         const mid = p1.lastPos.add(p2.lastPos).divide(2);
-        if (pinch.lastDist > 0 && dist > 0) {
-          if (pinch.phase === "zooming" || Math.abs(dist - pinch.lastDist) > PINCH_THRESHOLD_PX) {
+        if (pinch.lastDist > 0 && dist2 > 0) {
+          if (pinch.phase === "zooming" || Math.abs(dist2 - pinch.lastDist) > PINCH_THRESHOLD_PX) {
             pinch.phase = "zooming";
-            zoomCtrls.zoom(Math.log2(dist / pinch.lastDist), mid, false, false);
-            pinch.lastDist = dist;
+            zoomCtrls.zoom(Math.log2(dist2 / pinch.lastDist), mid, false, false);
+            pinch.lastDist = dist2;
           }
         }
         zoomCtrls.pan(mid.subtract(pinch.lastMid).neg(), false, "view", false);
@@ -18122,11 +18213,11 @@ define(Hcl, hcl, extend(Color$1, {
     return hcl2lab(this).rgb();
   }
 }));
-var A = -0.14861, B = 1.78277, C = -0.29227, D = -0.90649, E = 1.97294, ED = E * D, EB = E * B, BC_DA = B * C - D * A;
+var A = -0.14861, B$1 = 1.78277, C = -0.29227, D$1 = -0.90649, E = 1.97294, ED = E * D$1, EB = E * B$1, BC_DA = B$1 * C - D$1 * A;
 function cubehelixConvert(o) {
   if (o instanceof Cubehelix) return new Cubehelix(o.h, o.s, o.l, o.opacity);
   if (!(o instanceof Rgb)) o = rgbConvert(o);
-  var r = o.r / 255, g = o.g / 255, b = o.b / 255, l = (BC_DA * b + ED * r - EB * g) / (BC_DA + ED - EB), bl = b - l, k2 = (E * (g - l) - C * bl) / D, s2 = Math.sqrt(k2 * k2 + bl * bl) / (E * l * (1 - l)), h = s2 ? Math.atan2(k2, bl) * degrees - 120 : NaN;
+  var r = o.r / 255, g = o.g / 255, b = o.b / 255, l = (BC_DA * b + ED * r - EB * g) / (BC_DA + ED - EB), bl = b - l, k2 = (E * (g - l) - C * bl) / D$1, s2 = Math.sqrt(k2 * k2 + bl * bl) / (E * l * (1 - l)), h = s2 ? Math.atan2(k2, bl) * degrees - 120 : NaN;
   return new Cubehelix(h < 0 ? h + 360 : h, s2, l, o.opacity);
 }
 function cubehelix(h, s2, l, opacity) {
@@ -18150,14 +18241,14 @@ define(Cubehelix, cubehelix, extend(Color$1, {
   rgb() {
     var h = isNaN(this.h) ? 0 : (this.h + 120) * radians, l = +this.l, a2 = isNaN(this.s) ? 0 : this.s * l * (1 - l), cosh = Math.cos(h), sinh = Math.sin(h);
     return new Rgb(
-      255 * (l + a2 * (A * cosh + B * sinh)),
-      255 * (l + a2 * (C * cosh + D * sinh)),
+      255 * (l + a2 * (A * cosh + B$1 * sinh)),
+      255 * (l + a2 * (C * cosh + D$1 * sinh)),
       255 * (l + a2 * (E * cosh)),
       this.opacity
     );
   }
 }));
-const pi$1 = Math.PI, tau$1 = 2 * pi$1, epsilon$1 = 1e-6, tauEpsilon = tau$1 - epsilon$1;
+const pi$1 = Math.PI, tau$2 = 2 * pi$1, epsilon$3 = 1e-6, tauEpsilon = tau$2 - epsilon$3;
 function append(strings) {
   this._ += strings[0];
   for (let i = 1, n = strings.length; i < n; ++i) {
@@ -18190,7 +18281,7 @@ function equalRound(digits) {
     return r(x0) === r(x1) && r(y0) === r(y1);
   };
 }
-class Path {
+let Path$1 = class Path {
   constructor(digits) {
     this._x0 = this._y0 = // start of current subpath
     this._x1 = this._y1 = null;
@@ -18222,12 +18313,12 @@ class Path {
     let x0 = this._x1, y0 = this._y1, x21 = x2 - x1, y21 = y2 - y1, x01 = x0 - x1, y01 = y0 - y1, l01_2 = x01 * x01 + y01 * y01;
     if (this._x1 === null) {
       this._append`M${this._x1 = x1},${this._y1 = y1}`;
-    } else if (!(l01_2 > epsilon$1)) ;
-    else if (!(Math.abs(y01 * x21 - y21 * x01) > epsilon$1) || !r) {
+    } else if (!(l01_2 > epsilon$3)) ;
+    else if (!(Math.abs(y01 * x21 - y21 * x01) > epsilon$3) || !r) {
       this._append`L${this._x1 = x1},${this._y1 = y1}`;
     } else {
       let x20 = x2 - x0, y20 = y2 - y0, l21_2 = x21 * x21 + y21 * y21, l20_2 = x20 * x20 + y20 * y20, l21 = Math.sqrt(l21_2), l01 = Math.sqrt(l01_2), l = r * Math.tan((pi$1 - Math.acos((l21_2 + l01_2 - l20_2) / (2 * l21 * l01))) / 2), t01 = l / l01, t21 = l / l21;
-      if (Math.abs(t01 - 1) > epsilon$1) {
+      if (Math.abs(t01 - 1) > epsilon$3) {
         this._append`L${x1 + t01 * x01},${y1 + t01 * y01}`;
       }
       this._append`A${r},${r},0,0,${+(y01 * x20 > x01 * y20)},${this._x1 = x1 + t21 * x21},${this._y1 = y1 + t21 * y21}`;
@@ -18239,14 +18330,14 @@ class Path {
     let dx = r * Math.cos(a0), dy = r * Math.sin(a0), x0 = x + dx, y0 = y + dy, cw = 1 ^ ccw, da = ccw ? a0 - a1 : a1 - a0;
     if (this._x1 === null) {
       this._append`M${x0},${y0}`;
-    } else if (Math.abs(this._x1 - x0) > epsilon$1 || Math.abs(this._y1 - y0) > epsilon$1) {
+    } else if (Math.abs(this._x1 - x0) > epsilon$3 || Math.abs(this._y1 - y0) > epsilon$3) {
       this._append`L${x0},${y0}`;
     }
     if (!r) return;
-    if (da < 0) da = da % tau$1 + tau$1;
+    if (da < 0) da = da % tau$2 + tau$2;
     if (da > tauEpsilon) {
       this._append`A${r},${r},0,1,${cw},${x - dx},${y - dy}A${r},${r},0,1,${cw},${this._x1 = x0},${this._y1 = y0}`;
-    } else if (da > epsilon$1) {
+    } else if (da > epsilon$3) {
       const x1 = x + r * Math.cos(a1);
       const y1 = y + r * Math.sin(a1);
       if (da >= pi$1 && this._equal(x0, y0, x1, y1)) {
@@ -18262,6 +18353,1360 @@ class Path {
   }
   toString() {
     return this._;
+  }
+};
+const epsilon$1 = 11102230246251565e-32;
+const splitter = 134217729;
+const resulterrbound = (3 + 8 * epsilon$1) * epsilon$1;
+function sum(elen, e, flen, f, h) {
+  let Q, Qnew, hh, bvirt;
+  let enow = e[0];
+  let fnow = f[0];
+  let eindex = 0;
+  let findex = 0;
+  if (fnow > enow === fnow > -enow) {
+    Q = enow;
+    enow = e[++eindex];
+  } else {
+    Q = fnow;
+    fnow = f[++findex];
+  }
+  let hindex = 0;
+  if (eindex < elen && findex < flen) {
+    if (fnow > enow === fnow > -enow) {
+      Qnew = enow + Q;
+      hh = Q - (Qnew - enow);
+      enow = e[++eindex];
+    } else {
+      Qnew = fnow + Q;
+      hh = Q - (Qnew - fnow);
+      fnow = f[++findex];
+    }
+    Q = Qnew;
+    if (hh !== 0) {
+      h[hindex++] = hh;
+    }
+    while (eindex < elen && findex < flen) {
+      if (fnow > enow === fnow > -enow) {
+        Qnew = Q + enow;
+        bvirt = Qnew - Q;
+        hh = Q - (Qnew - bvirt) + (enow - bvirt);
+        enow = e[++eindex];
+      } else {
+        Qnew = Q + fnow;
+        bvirt = Qnew - Q;
+        hh = Q - (Qnew - bvirt) + (fnow - bvirt);
+        fnow = f[++findex];
+      }
+      Q = Qnew;
+      if (hh !== 0) {
+        h[hindex++] = hh;
+      }
+    }
+  }
+  while (eindex < elen) {
+    Qnew = Q + enow;
+    bvirt = Qnew - Q;
+    hh = Q - (Qnew - bvirt) + (enow - bvirt);
+    enow = e[++eindex];
+    Q = Qnew;
+    if (hh !== 0) {
+      h[hindex++] = hh;
+    }
+  }
+  while (findex < flen) {
+    Qnew = Q + fnow;
+    bvirt = Qnew - Q;
+    hh = Q - (Qnew - bvirt) + (fnow - bvirt);
+    fnow = f[++findex];
+    Q = Qnew;
+    if (hh !== 0) {
+      h[hindex++] = hh;
+    }
+  }
+  if (Q !== 0 || hindex === 0) {
+    h[hindex++] = Q;
+  }
+  return hindex;
+}
+function estimate(elen, e) {
+  let Q = e[0];
+  for (let i = 1; i < elen; i++) Q += e[i];
+  return Q;
+}
+function vec(n) {
+  return new Float64Array(n);
+}
+const ccwerrboundA = (3 + 16 * epsilon$1) * epsilon$1;
+const ccwerrboundB = (2 + 12 * epsilon$1) * epsilon$1;
+const ccwerrboundC = (9 + 64 * epsilon$1) * epsilon$1 * epsilon$1;
+const B = vec(4);
+const C1 = vec(8);
+const C2 = vec(12);
+const D = vec(16);
+const u = vec(4);
+function orient2dadapt(ax, ay, bx, by, cx, cy, detsum) {
+  let acxtail, acytail, bcxtail, bcytail;
+  let bvirt, c2, ahi, alo, bhi, blo, _i, _j, _0, s1, s0, t12, t02, u3;
+  const acx = ax - cx;
+  const bcx = bx - cx;
+  const acy = ay - cy;
+  const bcy = by - cy;
+  s1 = acx * bcy;
+  c2 = splitter * acx;
+  ahi = c2 - (c2 - acx);
+  alo = acx - ahi;
+  c2 = splitter * bcy;
+  bhi = c2 - (c2 - bcy);
+  blo = bcy - bhi;
+  s0 = alo * blo - (s1 - ahi * bhi - alo * bhi - ahi * blo);
+  t12 = acy * bcx;
+  c2 = splitter * acy;
+  ahi = c2 - (c2 - acy);
+  alo = acy - ahi;
+  c2 = splitter * bcx;
+  bhi = c2 - (c2 - bcx);
+  blo = bcx - bhi;
+  t02 = alo * blo - (t12 - ahi * bhi - alo * bhi - ahi * blo);
+  _i = s0 - t02;
+  bvirt = s0 - _i;
+  B[0] = s0 - (_i + bvirt) + (bvirt - t02);
+  _j = s1 + _i;
+  bvirt = _j - s1;
+  _0 = s1 - (_j - bvirt) + (_i - bvirt);
+  _i = _0 - t12;
+  bvirt = _0 - _i;
+  B[1] = _0 - (_i + bvirt) + (bvirt - t12);
+  u3 = _j + _i;
+  bvirt = u3 - _j;
+  B[2] = _j - (u3 - bvirt) + (_i - bvirt);
+  B[3] = u3;
+  let det = estimate(4, B);
+  let errbound = ccwerrboundB * detsum;
+  if (det >= errbound || -det >= errbound) {
+    return det;
+  }
+  bvirt = ax - acx;
+  acxtail = ax - (acx + bvirt) + (bvirt - cx);
+  bvirt = bx - bcx;
+  bcxtail = bx - (bcx + bvirt) + (bvirt - cx);
+  bvirt = ay - acy;
+  acytail = ay - (acy + bvirt) + (bvirt - cy);
+  bvirt = by - bcy;
+  bcytail = by - (bcy + bvirt) + (bvirt - cy);
+  if (acxtail === 0 && acytail === 0 && bcxtail === 0 && bcytail === 0) {
+    return det;
+  }
+  errbound = ccwerrboundC * detsum + resulterrbound * Math.abs(det);
+  det += acx * bcytail + bcy * acxtail - (acy * bcxtail + bcx * acytail);
+  if (det >= errbound || -det >= errbound) return det;
+  s1 = acxtail * bcy;
+  c2 = splitter * acxtail;
+  ahi = c2 - (c2 - acxtail);
+  alo = acxtail - ahi;
+  c2 = splitter * bcy;
+  bhi = c2 - (c2 - bcy);
+  blo = bcy - bhi;
+  s0 = alo * blo - (s1 - ahi * bhi - alo * bhi - ahi * blo);
+  t12 = acytail * bcx;
+  c2 = splitter * acytail;
+  ahi = c2 - (c2 - acytail);
+  alo = acytail - ahi;
+  c2 = splitter * bcx;
+  bhi = c2 - (c2 - bcx);
+  blo = bcx - bhi;
+  t02 = alo * blo - (t12 - ahi * bhi - alo * bhi - ahi * blo);
+  _i = s0 - t02;
+  bvirt = s0 - _i;
+  u[0] = s0 - (_i + bvirt) + (bvirt - t02);
+  _j = s1 + _i;
+  bvirt = _j - s1;
+  _0 = s1 - (_j - bvirt) + (_i - bvirt);
+  _i = _0 - t12;
+  bvirt = _0 - _i;
+  u[1] = _0 - (_i + bvirt) + (bvirt - t12);
+  u3 = _j + _i;
+  bvirt = u3 - _j;
+  u[2] = _j - (u3 - bvirt) + (_i - bvirt);
+  u[3] = u3;
+  const C1len = sum(4, B, 4, u, C1);
+  s1 = acx * bcytail;
+  c2 = splitter * acx;
+  ahi = c2 - (c2 - acx);
+  alo = acx - ahi;
+  c2 = splitter * bcytail;
+  bhi = c2 - (c2 - bcytail);
+  blo = bcytail - bhi;
+  s0 = alo * blo - (s1 - ahi * bhi - alo * bhi - ahi * blo);
+  t12 = acy * bcxtail;
+  c2 = splitter * acy;
+  ahi = c2 - (c2 - acy);
+  alo = acy - ahi;
+  c2 = splitter * bcxtail;
+  bhi = c2 - (c2 - bcxtail);
+  blo = bcxtail - bhi;
+  t02 = alo * blo - (t12 - ahi * bhi - alo * bhi - ahi * blo);
+  _i = s0 - t02;
+  bvirt = s0 - _i;
+  u[0] = s0 - (_i + bvirt) + (bvirt - t02);
+  _j = s1 + _i;
+  bvirt = _j - s1;
+  _0 = s1 - (_j - bvirt) + (_i - bvirt);
+  _i = _0 - t12;
+  bvirt = _0 - _i;
+  u[1] = _0 - (_i + bvirt) + (bvirt - t12);
+  u3 = _j + _i;
+  bvirt = u3 - _j;
+  u[2] = _j - (u3 - bvirt) + (_i - bvirt);
+  u[3] = u3;
+  const C2len = sum(C1len, C1, 4, u, C2);
+  s1 = acxtail * bcytail;
+  c2 = splitter * acxtail;
+  ahi = c2 - (c2 - acxtail);
+  alo = acxtail - ahi;
+  c2 = splitter * bcytail;
+  bhi = c2 - (c2 - bcytail);
+  blo = bcytail - bhi;
+  s0 = alo * blo - (s1 - ahi * bhi - alo * bhi - ahi * blo);
+  t12 = acytail * bcxtail;
+  c2 = splitter * acytail;
+  ahi = c2 - (c2 - acytail);
+  alo = acytail - ahi;
+  c2 = splitter * bcxtail;
+  bhi = c2 - (c2 - bcxtail);
+  blo = bcxtail - bhi;
+  t02 = alo * blo - (t12 - ahi * bhi - alo * bhi - ahi * blo);
+  _i = s0 - t02;
+  bvirt = s0 - _i;
+  u[0] = s0 - (_i + bvirt) + (bvirt - t02);
+  _j = s1 + _i;
+  bvirt = _j - s1;
+  _0 = s1 - (_j - bvirt) + (_i - bvirt);
+  _i = _0 - t12;
+  bvirt = _0 - _i;
+  u[1] = _0 - (_i + bvirt) + (bvirt - t12);
+  u3 = _j + _i;
+  bvirt = u3 - _j;
+  u[2] = _j - (u3 - bvirt) + (_i - bvirt);
+  u[3] = u3;
+  const Dlen = sum(C2len, C2, 4, u, D);
+  return D[Dlen - 1];
+}
+function orient2d(ax, ay, bx, by, cx, cy) {
+  const detleft = (ay - cy) * (bx - cx);
+  const detright = (ax - cx) * (by - cy);
+  const det = detleft - detright;
+  const detsum = Math.abs(detleft + detright);
+  if (Math.abs(det) >= ccwerrboundA * detsum) return det;
+  return -orient2dadapt(ax, ay, bx, by, cx, cy, detsum);
+}
+vec(4);
+vec(4);
+vec(4);
+vec(4);
+vec(4);
+vec(4);
+vec(4);
+vec(4);
+vec(4);
+vec(8);
+vec(8);
+vec(8);
+vec(4);
+vec(8);
+vec(8);
+vec(16);
+vec(12);
+vec(192);
+vec(192);
+vec(4);
+vec(4);
+vec(4);
+vec(4);
+vec(4);
+vec(4);
+vec(4);
+vec(4);
+vec(8);
+vec(8);
+vec(8);
+vec(8);
+vec(8);
+vec(8);
+vec(8);
+vec(8);
+vec(8);
+vec(4);
+vec(4);
+vec(4);
+vec(8);
+vec(16);
+vec(16);
+vec(16);
+vec(32);
+vec(32);
+vec(48);
+vec(64);
+vec(1152);
+vec(1152);
+vec(4);
+vec(4);
+vec(4);
+vec(4);
+vec(4);
+vec(4);
+vec(4);
+vec(4);
+vec(4);
+vec(4);
+vec(24);
+vec(24);
+vec(24);
+vec(24);
+vec(24);
+vec(24);
+vec(24);
+vec(24);
+vec(24);
+vec(24);
+vec(1152);
+vec(1152);
+vec(1152);
+vec(1152);
+vec(1152);
+vec(2304);
+vec(2304);
+vec(3456);
+vec(5760);
+vec(8);
+vec(8);
+vec(8);
+vec(16);
+vec(24);
+vec(48);
+vec(48);
+vec(96);
+vec(192);
+vec(384);
+vec(384);
+vec(384);
+vec(768);
+vec(96);
+vec(96);
+vec(96);
+vec(1152);
+const EPSILON = Math.pow(2, -52);
+const EDGE_STACK = new Uint32Array(512);
+class Delaunator {
+  /**
+   * Constructs a delaunay triangulation object given an array of points (`[x, y]` by default).
+   * `getX` and `getY` are optional functions of the form `(point) => value` for custom point formats.
+   *
+   * @template P
+   * @param {P[]} points
+   * @param {(p: P) => number} [getX]
+   * @param {(p: P) => number} [getY]
+   */
+  // @ts-expect-error TS2322
+  static from(points, getX = defaultGetX, getY = defaultGetY) {
+    const n = points.length;
+    const coords = new Float64Array(n * 2);
+    for (let i = 0; i < n; i++) {
+      const p = points[i];
+      coords[2 * i] = getX(p);
+      coords[2 * i + 1] = getY(p);
+    }
+    return new Delaunator(coords);
+  }
+  /**
+   * Constructs a delaunay triangulation object given an array of point coordinates of the form:
+   * `[x0, y0, x1, y1, ...]` (use a typed array for best performance). Duplicate points are skipped.
+   *
+   * @param {T} coords
+   */
+  constructor(coords) {
+    const n = coords.length >> 1;
+    if (n > 0 && typeof coords[0] !== "number") throw new Error("Expected coords to contain numbers.");
+    this.coords = coords;
+    const maxTriangles = Math.max(2 * n - 5, 0);
+    this._triangles = new Uint32Array(maxTriangles * 3);
+    this._halfedges = new Int32Array(maxTriangles * 3);
+    this._hashSize = Math.ceil(Math.sqrt(n));
+    this._hullPrev = new Uint32Array(n);
+    this._hullNext = new Uint32Array(n);
+    this._hullTri = new Uint32Array(n);
+    this._hullHash = new Int32Array(this._hashSize);
+    this._ids = new Uint32Array(n);
+    this._dists = new Float64Array(n);
+    this.trianglesLen = 0;
+    this._cx = 0;
+    this._cy = 0;
+    this._hullStart = 0;
+    this.hull = this._triangles;
+    this.triangles = this._triangles;
+    this.halfedges = this._halfedges;
+    this.update();
+  }
+  /**
+   * Updates the triangulation if you modified `delaunay.coords` values in place, avoiding expensive memory allocations.
+   * Useful for iterative relaxation algorithms such as Lloyd's.
+   */
+  update() {
+    const { coords, _hullPrev: hullPrev, _hullNext: hullNext, _hullTri: hullTri, _hullHash: hullHash } = this;
+    const n = coords.length >> 1;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i < n; i++) {
+      const x = coords[2 * i];
+      const y = coords[2 * i + 1];
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+      this._ids[i] = i;
+    }
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    let i0 = 0, i1 = 0, i2 = 0;
+    for (let i = 0, minDist = Infinity; i < n; i++) {
+      const d = dist(cx, cy, coords[2 * i], coords[2 * i + 1]);
+      if (d < minDist) {
+        i0 = i;
+        minDist = d;
+      }
+    }
+    const i0x = coords[2 * i0];
+    const i0y = coords[2 * i0 + 1];
+    for (let i = 0, minDist = Infinity; i < n; i++) {
+      if (i === i0) continue;
+      const d = dist(i0x, i0y, coords[2 * i], coords[2 * i + 1]);
+      if (d < minDist && d > 0) {
+        i1 = i;
+        minDist = d;
+      }
+    }
+    let i1x = coords[2 * i1];
+    let i1y = coords[2 * i1 + 1];
+    let minRadius = Infinity;
+    for (let i = 0; i < n; i++) {
+      if (i === i0 || i === i1) continue;
+      const r = circumradius(i0x, i0y, i1x, i1y, coords[2 * i], coords[2 * i + 1]);
+      if (r < minRadius) {
+        i2 = i;
+        minRadius = r;
+      }
+    }
+    let i2x = coords[2 * i2];
+    let i2y = coords[2 * i2 + 1];
+    if (minRadius === Infinity) {
+      for (let i = 0; i < n; i++) {
+        this._dists[i] = coords[2 * i] - coords[0] || coords[2 * i + 1] - coords[1];
+      }
+      quicksort(this._ids, this._dists, 0, n - 1);
+      const hull = new Uint32Array(n);
+      let j = 0;
+      for (let i = 0, d0 = -Infinity; i < n; i++) {
+        const id = this._ids[i];
+        const d = this._dists[id];
+        if (d > d0) {
+          hull[j++] = id;
+          d0 = d;
+        }
+      }
+      this.hull = hull.subarray(0, j);
+      this.triangles = new Uint32Array(0);
+      this.halfedges = new Int32Array(0);
+      return;
+    }
+    if (orient2d(i0x, i0y, i1x, i1y, i2x, i2y) < 0) {
+      const i = i1;
+      const x = i1x;
+      const y = i1y;
+      i1 = i2;
+      i1x = i2x;
+      i1y = i2y;
+      i2 = i;
+      i2x = x;
+      i2y = y;
+    }
+    const center = circumcenter(i0x, i0y, i1x, i1y, i2x, i2y);
+    this._cx = center.x;
+    this._cy = center.y;
+    for (let i = 0; i < n; i++) {
+      this._dists[i] = dist(coords[2 * i], coords[2 * i + 1], center.x, center.y);
+    }
+    quicksort(this._ids, this._dists, 0, n - 1);
+    this._hullStart = i0;
+    let hullSize = 3;
+    hullNext[i0] = hullPrev[i2] = i1;
+    hullNext[i1] = hullPrev[i0] = i2;
+    hullNext[i2] = hullPrev[i1] = i0;
+    hullTri[i0] = 0;
+    hullTri[i1] = 1;
+    hullTri[i2] = 2;
+    hullHash.fill(-1);
+    hullHash[this._hashKey(i0x, i0y)] = i0;
+    hullHash[this._hashKey(i1x, i1y)] = i1;
+    hullHash[this._hashKey(i2x, i2y)] = i2;
+    this.trianglesLen = 0;
+    this._addTriangle(i0, i1, i2, -1, -1, -1);
+    for (let k2 = 0, xp = 0, yp = 0; k2 < this._ids.length; k2++) {
+      const i = this._ids[k2];
+      const x = coords[2 * i];
+      const y = coords[2 * i + 1];
+      if (k2 > 0 && Math.abs(x - xp) <= EPSILON && Math.abs(y - yp) <= EPSILON) continue;
+      xp = x;
+      yp = y;
+      if (i === i0 || i === i1 || i === i2) continue;
+      let start = 0;
+      for (let j = 0, key = this._hashKey(x, y); j < this._hashSize; j++) {
+        start = hullHash[(key + j) % this._hashSize];
+        if (start !== -1 && start !== hullNext[start]) break;
+      }
+      start = hullPrev[start];
+      let e = start, q;
+      while (q = hullNext[e], orient2d(x, y, coords[2 * e], coords[2 * e + 1], coords[2 * q], coords[2 * q + 1]) >= 0) {
+        e = q;
+        if (e === start) {
+          e = -1;
+          break;
+        }
+      }
+      if (e === -1) continue;
+      let t = this._addTriangle(e, i, hullNext[e], -1, -1, hullTri[e]);
+      hullTri[i] = this._legalize(t + 2);
+      hullTri[e] = t;
+      hullSize++;
+      let n2 = hullNext[e];
+      while (q = hullNext[n2], orient2d(x, y, coords[2 * n2], coords[2 * n2 + 1], coords[2 * q], coords[2 * q + 1]) < 0) {
+        t = this._addTriangle(n2, i, q, hullTri[i], -1, hullTri[n2]);
+        hullTri[i] = this._legalize(t + 2);
+        hullNext[n2] = n2;
+        hullSize--;
+        n2 = q;
+      }
+      if (e === start) {
+        while (q = hullPrev[e], orient2d(x, y, coords[2 * q], coords[2 * q + 1], coords[2 * e], coords[2 * e + 1]) < 0) {
+          t = this._addTriangle(q, i, e, -1, hullTri[e], hullTri[q]);
+          this._legalize(t + 2);
+          hullTri[q] = t;
+          hullNext[e] = e;
+          hullSize--;
+          e = q;
+        }
+      }
+      this._hullStart = hullPrev[i] = e;
+      hullNext[e] = hullPrev[n2] = i;
+      hullNext[i] = n2;
+      hullHash[this._hashKey(x, y)] = i;
+      hullHash[this._hashKey(coords[2 * e], coords[2 * e + 1])] = e;
+    }
+    this.hull = new Uint32Array(hullSize);
+    for (let i = 0, e = this._hullStart; i < hullSize; i++) {
+      this.hull[i] = e;
+      e = hullNext[e];
+    }
+    this.triangles = this._triangles.subarray(0, this.trianglesLen);
+    this.halfedges = this._halfedges.subarray(0, this.trianglesLen);
+  }
+  /**
+   * Calculate an angle-based key for the edge hash used for advancing convex hull.
+   *
+   * @param {number} x
+   * @param {number} y
+   * @private
+   */
+  _hashKey(x, y) {
+    return Math.floor(pseudoAngle(x - this._cx, y - this._cy) * this._hashSize) % this._hashSize;
+  }
+  /**
+   * Flip an edge in a pair of triangles if it doesn't satisfy the Delaunay condition.
+   *
+   * @param {number} a
+   * @private
+   */
+  _legalize(a2) {
+    const { _triangles: triangles, _halfedges: halfedges, coords } = this;
+    let i = 0;
+    let ar = 0;
+    while (true) {
+      const b = halfedges[a2];
+      const a0 = a2 - a2 % 3;
+      ar = a0 + (a2 + 2) % 3;
+      if (b === -1) {
+        if (i === 0) break;
+        a2 = EDGE_STACK[--i];
+        continue;
+      }
+      const b0 = b - b % 3;
+      const al = a0 + (a2 + 1) % 3;
+      const bl = b0 + (b + 2) % 3;
+      const p0 = triangles[ar];
+      const pr = triangles[a2];
+      const pl = triangles[al];
+      const p1 = triangles[bl];
+      const illegal = inCircle(
+        coords[2 * p0],
+        coords[2 * p0 + 1],
+        coords[2 * pr],
+        coords[2 * pr + 1],
+        coords[2 * pl],
+        coords[2 * pl + 1],
+        coords[2 * p1],
+        coords[2 * p1 + 1]
+      );
+      if (illegal) {
+        triangles[a2] = p1;
+        triangles[b] = p0;
+        const hbl = halfedges[bl];
+        if (hbl === -1) {
+          let e = this._hullStart;
+          do {
+            if (this._hullTri[e] === bl) {
+              this._hullTri[e] = a2;
+              break;
+            }
+            e = this._hullPrev[e];
+          } while (e !== this._hullStart);
+        }
+        this._link(a2, hbl);
+        this._link(b, halfedges[ar]);
+        this._link(ar, bl);
+        const br = b0 + (b + 1) % 3;
+        if (i < EDGE_STACK.length) {
+          EDGE_STACK[i++] = br;
+        }
+      } else {
+        if (i === 0) break;
+        a2 = EDGE_STACK[--i];
+      }
+    }
+    return ar;
+  }
+  /**
+   * Link two half-edges to each other.
+   * @param {number} a
+   * @param {number} b
+   * @private
+   */
+  _link(a2, b) {
+    this._halfedges[a2] = b;
+    if (b !== -1) this._halfedges[b] = a2;
+  }
+  /**
+   * Add a new triangle given vertex indices and adjacent half-edge ids.
+   *
+   * @param {number} i0
+   * @param {number} i1
+   * @param {number} i2
+   * @param {number} a
+   * @param {number} b
+   * @param {number} c
+   * @private
+   */
+  _addTriangle(i0, i1, i2, a2, b, c2) {
+    const t = this.trianglesLen;
+    this._triangles[t] = i0;
+    this._triangles[t + 1] = i1;
+    this._triangles[t + 2] = i2;
+    this._link(t, a2);
+    this._link(t + 1, b);
+    this._link(t + 2, c2);
+    this.trianglesLen += 3;
+    return t;
+  }
+}
+function pseudoAngle(dx, dy) {
+  const p = dx / (Math.abs(dx) + Math.abs(dy));
+  return (dy > 0 ? 3 - p : 1 + p) / 4;
+}
+function dist(ax, ay, bx, by) {
+  const dx = ax - bx;
+  const dy = ay - by;
+  return dx * dx + dy * dy;
+}
+function inCircle(ax, ay, bx, by, cx, cy, px, py) {
+  const dx = ax - px;
+  const dy = ay - py;
+  const ex = bx - px;
+  const ey = by - py;
+  const fx = cx - px;
+  const fy = cy - py;
+  const ap = dx * dx + dy * dy;
+  const bp = ex * ex + ey * ey;
+  const cp = fx * fx + fy * fy;
+  return dx * (ey * cp - bp * fy) - dy * (ex * cp - bp * fx) + ap * (ex * fy - ey * fx) < 0;
+}
+function circumradius(ax, ay, bx, by, cx, cy) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const ex = cx - ax;
+  const ey = cy - ay;
+  const bl = dx * dx + dy * dy;
+  const cl = ex * ex + ey * ey;
+  const d = 0.5 / (dx * ey - dy * ex);
+  const x = (ey * bl - dy * cl) * d;
+  const y = (dx * cl - ex * bl) * d;
+  return x * x + y * y;
+}
+function circumcenter(ax, ay, bx, by, cx, cy) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const ex = cx - ax;
+  const ey = cy - ay;
+  const bl = dx * dx + dy * dy;
+  const cl = ex * ex + ey * ey;
+  const d = 0.5 / (dx * ey - dy * ex);
+  const x = ax + (ey * bl - dy * cl) * d;
+  const y = ay + (dx * cl - ex * bl) * d;
+  return { x, y };
+}
+function quicksort(ids, dists, left, right) {
+  if (right - left <= 20) {
+    for (let i = left + 1; i <= right; i++) {
+      const temp = ids[i];
+      const tempDist = dists[temp];
+      let j = i - 1;
+      while (j >= left && dists[ids[j]] > tempDist) ids[j + 1] = ids[j--];
+      ids[j + 1] = temp;
+    }
+  } else {
+    const median = left + right >> 1;
+    let i = left + 1;
+    let j = right;
+    swap(ids, median, i);
+    if (dists[ids[left]] > dists[ids[right]]) swap(ids, left, right);
+    if (dists[ids[i]] > dists[ids[right]]) swap(ids, i, right);
+    if (dists[ids[left]] > dists[ids[i]]) swap(ids, left, i);
+    const temp = ids[i];
+    const tempDist = dists[temp];
+    while (true) {
+      do
+        i++;
+      while (dists[ids[i]] < tempDist);
+      do
+        j--;
+      while (dists[ids[j]] > tempDist);
+      if (j < i) break;
+      swap(ids, i, j);
+    }
+    ids[left + 1] = ids[j];
+    ids[j] = temp;
+    if (right - i + 1 >= j - left) {
+      quicksort(ids, dists, i, right);
+      quicksort(ids, dists, left, j - 1);
+    } else {
+      quicksort(ids, dists, left, j - 1);
+      quicksort(ids, dists, i, right);
+    }
+  }
+}
+function swap(arr, i, j) {
+  const tmp = arr[i];
+  arr[i] = arr[j];
+  arr[j] = tmp;
+}
+function defaultGetX(p) {
+  return p[0];
+}
+function defaultGetY(p) {
+  return p[1];
+}
+const epsilon$2 = 1e-6;
+class Path2 {
+  constructor() {
+    this._x0 = this._y0 = // start of current subpath
+    this._x1 = this._y1 = null;
+    this._ = "";
+  }
+  moveTo(x, y) {
+    this._ += `M${this._x0 = this._x1 = +x},${this._y0 = this._y1 = +y}`;
+  }
+  closePath() {
+    if (this._x1 !== null) {
+      this._x1 = this._x0, this._y1 = this._y0;
+      this._ += "Z";
+    }
+  }
+  lineTo(x, y) {
+    this._ += `L${this._x1 = +x},${this._y1 = +y}`;
+  }
+  arc(x, y, r) {
+    x = +x, y = +y, r = +r;
+    const x0 = x + r;
+    const y0 = y;
+    if (r < 0) throw new Error("negative radius");
+    if (this._x1 === null) this._ += `M${x0},${y0}`;
+    else if (Math.abs(this._x1 - x0) > epsilon$2 || Math.abs(this._y1 - y0) > epsilon$2) this._ += "L" + x0 + "," + y0;
+    if (!r) return;
+    this._ += `A${r},${r},0,1,1,${x - r},${y}A${r},${r},0,1,1,${this._x1 = x0},${this._y1 = y0}`;
+  }
+  rect(x, y, w, h) {
+    this._ += `M${this._x0 = this._x1 = +x},${this._y0 = this._y1 = +y}h${+w}v${+h}h${-w}Z`;
+  }
+  value() {
+    return this._ || null;
+  }
+}
+class Polygon {
+  constructor() {
+    this._ = [];
+  }
+  moveTo(x, y) {
+    this._.push([x, y]);
+  }
+  closePath() {
+    this._.push(this._[0].slice());
+  }
+  lineTo(x, y) {
+    this._.push([x, y]);
+  }
+  value() {
+    return this._.length ? this._ : null;
+  }
+}
+class Voronoi {
+  constructor(delaunay, [xmin, ymin, xmax, ymax] = [0, 0, 960, 500]) {
+    if (!((xmax = +xmax) >= (xmin = +xmin)) || !((ymax = +ymax) >= (ymin = +ymin))) throw new Error("invalid bounds");
+    this.delaunay = delaunay;
+    this._circumcenters = new Float64Array(delaunay.points.length * 2);
+    this.vectors = new Float64Array(delaunay.points.length * 2);
+    this.xmax = xmax, this.xmin = xmin;
+    this.ymax = ymax, this.ymin = ymin;
+    this._init();
+  }
+  update() {
+    this.delaunay.update();
+    this._init();
+    return this;
+  }
+  _init() {
+    const { delaunay: { points, hull, triangles }, vectors } = this;
+    let bx, by;
+    const circumcenters = this.circumcenters = this._circumcenters.subarray(0, triangles.length / 3 * 2);
+    for (let i = 0, j = 0, n = triangles.length, x, y; i < n; i += 3, j += 2) {
+      const t12 = triangles[i] * 2;
+      const t22 = triangles[i + 1] * 2;
+      const t32 = triangles[i + 2] * 2;
+      const x12 = points[t12];
+      const y12 = points[t12 + 1];
+      const x2 = points[t22];
+      const y2 = points[t22 + 1];
+      const x3 = points[t32];
+      const y3 = points[t32 + 1];
+      const dx = x2 - x12;
+      const dy = y2 - y12;
+      const ex = x3 - x12;
+      const ey = y3 - y12;
+      const ab = (dx * ey - dy * ex) * 2;
+      if (Math.abs(ab) < 1e-9) {
+        if (bx === void 0) {
+          bx = by = 0;
+          for (const i2 of hull) bx += points[i2 * 2], by += points[i2 * 2 + 1];
+          bx /= hull.length, by /= hull.length;
+        }
+        const a2 = 1e9 * Math.sign((bx - x12) * ey - (by - y12) * ex);
+        x = (x12 + x3) / 2 - a2 * ey;
+        y = (y12 + y3) / 2 + a2 * ex;
+      } else {
+        const d = 1 / ab;
+        const bl = dx * dx + dy * dy;
+        const cl = ex * ex + ey * ey;
+        x = x12 + (ey * bl - dy * cl) * d;
+        y = y12 + (dx * cl - ex * bl) * d;
+      }
+      circumcenters[j] = x;
+      circumcenters[j + 1] = y;
+    }
+    let h = hull[hull.length - 1];
+    let p0, p1 = h * 4;
+    let x0, x1 = points[2 * h];
+    let y0, y1 = points[2 * h + 1];
+    vectors.fill(0);
+    for (let i = 0; i < hull.length; ++i) {
+      h = hull[i];
+      p0 = p1, x0 = x1, y0 = y1;
+      p1 = h * 4, x1 = points[2 * h], y1 = points[2 * h + 1];
+      vectors[p0 + 2] = vectors[p1] = y0 - y1;
+      vectors[p0 + 3] = vectors[p1 + 1] = x1 - x0;
+    }
+  }
+  render(context) {
+    const buffer = context == null ? context = new Path2() : void 0;
+    const { delaunay: { halfedges, inedges, hull }, circumcenters, vectors } = this;
+    if (hull.length <= 1) return null;
+    for (let i = 0, n = halfedges.length; i < n; ++i) {
+      const j = halfedges[i];
+      if (j < i) continue;
+      const ti = Math.floor(i / 3) * 2;
+      const tj = Math.floor(j / 3) * 2;
+      const xi = circumcenters[ti];
+      const yi = circumcenters[ti + 1];
+      const xj = circumcenters[tj];
+      const yj = circumcenters[tj + 1];
+      this._renderSegment(xi, yi, xj, yj, context);
+    }
+    let h0, h1 = hull[hull.length - 1];
+    for (let i = 0; i < hull.length; ++i) {
+      h0 = h1, h1 = hull[i];
+      const t = Math.floor(inedges[h1] / 3) * 2;
+      const x = circumcenters[t];
+      const y = circumcenters[t + 1];
+      const v = h0 * 4;
+      const p = this._project(x, y, vectors[v + 2], vectors[v + 3]);
+      if (p) this._renderSegment(x, y, p[0], p[1], context);
+    }
+    return buffer && buffer.value();
+  }
+  renderBounds(context) {
+    const buffer = context == null ? context = new Path2() : void 0;
+    context.rect(this.xmin, this.ymin, this.xmax - this.xmin, this.ymax - this.ymin);
+    return buffer && buffer.value();
+  }
+  renderCell(i, context) {
+    const buffer = context == null ? context = new Path2() : void 0;
+    const points = this._clip(i);
+    if (points === null || !points.length) return;
+    context.moveTo(points[0], points[1]);
+    let n = points.length;
+    while (points[0] === points[n - 2] && points[1] === points[n - 1] && n > 1) n -= 2;
+    for (let i2 = 2; i2 < n; i2 += 2) {
+      if (points[i2] !== points[i2 - 2] || points[i2 + 1] !== points[i2 - 1])
+        context.lineTo(points[i2], points[i2 + 1]);
+    }
+    context.closePath();
+    return buffer && buffer.value();
+  }
+  *cellPolygons() {
+    const { delaunay: { points } } = this;
+    for (let i = 0, n = points.length / 2; i < n; ++i) {
+      const cell = this.cellPolygon(i);
+      if (cell) cell.index = i, yield cell;
+    }
+  }
+  cellPolygon(i) {
+    const polygon = new Polygon();
+    this.renderCell(i, polygon);
+    return polygon.value();
+  }
+  _renderSegment(x0, y0, x1, y1, context) {
+    let S;
+    const c0 = this._regioncode(x0, y0);
+    const c1 = this._regioncode(x1, y1);
+    if (c0 === 0 && c1 === 0) {
+      context.moveTo(x0, y0);
+      context.lineTo(x1, y1);
+    } else if (S = this._clipSegment(x0, y0, x1, y1, c0, c1)) {
+      context.moveTo(S[0], S[1]);
+      context.lineTo(S[2], S[3]);
+    }
+  }
+  contains(i, x, y) {
+    if ((x = +x, x !== x) || (y = +y, y !== y)) return false;
+    return this.delaunay._step(i, x, y) === i;
+  }
+  *neighbors(i) {
+    const ci = this._clip(i);
+    if (ci) for (const j of this.delaunay.neighbors(i)) {
+      const cj = this._clip(j);
+      if (cj) loop: for (let ai = 0, li = ci.length; ai < li; ai += 2) {
+        for (let aj = 0, lj = cj.length; aj < lj; aj += 2) {
+          if (ci[ai] === cj[aj] && ci[ai + 1] === cj[aj + 1] && ci[(ai + 2) % li] === cj[(aj + lj - 2) % lj] && ci[(ai + 3) % li] === cj[(aj + lj - 1) % lj]) {
+            yield j;
+            break loop;
+          }
+        }
+      }
+    }
+  }
+  _cell(i) {
+    const { circumcenters, delaunay: { inedges, halfedges, triangles } } = this;
+    const e0 = inedges[i];
+    if (e0 === -1) return null;
+    const points = [];
+    let e = e0;
+    do {
+      const t = Math.floor(e / 3);
+      points.push(circumcenters[t * 2], circumcenters[t * 2 + 1]);
+      e = e % 3 === 2 ? e - 2 : e + 1;
+      if (triangles[e] !== i) break;
+      e = halfedges[e];
+    } while (e !== e0 && e !== -1);
+    return points;
+  }
+  _clip(i) {
+    if (i === 0 && this.delaunay.hull.length === 1) {
+      return [this.xmax, this.ymin, this.xmax, this.ymax, this.xmin, this.ymax, this.xmin, this.ymin];
+    }
+    const points = this._cell(i);
+    if (points === null) return null;
+    const { vectors: V } = this;
+    const v = i * 4;
+    return this._simplify(V[v] || V[v + 1] ? this._clipInfinite(i, points, V[v], V[v + 1], V[v + 2], V[v + 3]) : this._clipFinite(i, points));
+  }
+  _clipFinite(i, points) {
+    const n = points.length;
+    let P = null;
+    let x0, y0, x1 = points[n - 2], y1 = points[n - 1];
+    let c0, c1 = this._regioncode(x1, y1);
+    let e0, e1 = 0;
+    for (let j = 0; j < n; j += 2) {
+      x0 = x1, y0 = y1, x1 = points[j], y1 = points[j + 1];
+      c0 = c1, c1 = this._regioncode(x1, y1);
+      if (c0 === 0 && c1 === 0) {
+        e0 = e1, e1 = 0;
+        if (P) P.push(x1, y1);
+        else P = [x1, y1];
+      } else {
+        let S, sx0, sy0, sx1, sy1;
+        if (c0 === 0) {
+          if ((S = this._clipSegment(x0, y0, x1, y1, c0, c1)) === null) continue;
+          [sx0, sy0, sx1, sy1] = S;
+        } else {
+          if ((S = this._clipSegment(x1, y1, x0, y0, c1, c0)) === null) continue;
+          [sx1, sy1, sx0, sy0] = S;
+          e0 = e1, e1 = this._edgecode(sx0, sy0);
+          if (e0 && e1) this._edge(i, e0, e1, P, P.length);
+          if (P) P.push(sx0, sy0);
+          else P = [sx0, sy0];
+        }
+        e0 = e1, e1 = this._edgecode(sx1, sy1);
+        if (e0 && e1) this._edge(i, e0, e1, P, P.length);
+        if (P) P.push(sx1, sy1);
+        else P = [sx1, sy1];
+      }
+    }
+    if (P) {
+      e0 = e1, e1 = this._edgecode(P[0], P[1]);
+      if (e0 && e1) this._edge(i, e0, e1, P, P.length);
+    } else if (this.contains(i, (this.xmin + this.xmax) / 2, (this.ymin + this.ymax) / 2)) {
+      return [this.xmax, this.ymin, this.xmax, this.ymax, this.xmin, this.ymax, this.xmin, this.ymin];
+    }
+    return P;
+  }
+  _clipSegment(x0, y0, x1, y1, c0, c1) {
+    const flip = c0 < c1;
+    if (flip) [x0, y0, x1, y1, c0, c1] = [x1, y1, x0, y0, c1, c0];
+    while (true) {
+      if (c0 === 0 && c1 === 0) return flip ? [x1, y1, x0, y0] : [x0, y0, x1, y1];
+      if (c0 & c1) return null;
+      let x, y, c2 = c0 || c1;
+      if (c2 & 8) x = x0 + (x1 - x0) * (this.ymax - y0) / (y1 - y0), y = this.ymax;
+      else if (c2 & 4) x = x0 + (x1 - x0) * (this.ymin - y0) / (y1 - y0), y = this.ymin;
+      else if (c2 & 2) y = y0 + (y1 - y0) * (this.xmax - x0) / (x1 - x0), x = this.xmax;
+      else y = y0 + (y1 - y0) * (this.xmin - x0) / (x1 - x0), x = this.xmin;
+      if (c0) x0 = x, y0 = y, c0 = this._regioncode(x0, y0);
+      else x1 = x, y1 = y, c1 = this._regioncode(x1, y1);
+    }
+  }
+  _clipInfinite(i, points, vx0, vy0, vxn, vyn) {
+    let P = Array.from(points), p;
+    if (p = this._project(P[0], P[1], vx0, vy0)) P.unshift(p[0], p[1]);
+    if (p = this._project(P[P.length - 2], P[P.length - 1], vxn, vyn)) P.push(p[0], p[1]);
+    if (P = this._clipFinite(i, P)) {
+      for (let j = 0, n = P.length, c0, c1 = this._edgecode(P[n - 2], P[n - 1]); j < n; j += 2) {
+        c0 = c1, c1 = this._edgecode(P[j], P[j + 1]);
+        if (c0 && c1) j = this._edge(i, c0, c1, P, j), n = P.length;
+      }
+    } else if (this.contains(i, (this.xmin + this.xmax) / 2, (this.ymin + this.ymax) / 2)) {
+      P = [this.xmin, this.ymin, this.xmax, this.ymin, this.xmax, this.ymax, this.xmin, this.ymax];
+    }
+    return P;
+  }
+  _edge(i, e0, e1, P, j) {
+    while (e0 !== e1) {
+      let x, y;
+      switch (e0) {
+        case 5:
+          e0 = 4;
+          continue;
+        // top-left
+        case 4:
+          e0 = 6, x = this.xmax, y = this.ymin;
+          break;
+        // top
+        case 6:
+          e0 = 2;
+          continue;
+        // top-right
+        case 2:
+          e0 = 10, x = this.xmax, y = this.ymax;
+          break;
+        // right
+        case 10:
+          e0 = 8;
+          continue;
+        // bottom-right
+        case 8:
+          e0 = 9, x = this.xmin, y = this.ymax;
+          break;
+        // bottom
+        case 9:
+          e0 = 1;
+          continue;
+        // bottom-left
+        case 1:
+          e0 = 5, x = this.xmin, y = this.ymin;
+          break;
+      }
+      if ((P[j] !== x || P[j + 1] !== y) && this.contains(i, x, y)) {
+        P.splice(j, 0, x, y), j += 2;
+      }
+    }
+    return j;
+  }
+  _project(x0, y0, vx, vy) {
+    let t = Infinity, c2, x, y;
+    if (vy < 0) {
+      if (y0 <= this.ymin) return null;
+      if ((c2 = (this.ymin - y0) / vy) < t) y = this.ymin, x = x0 + (t = c2) * vx;
+    } else if (vy > 0) {
+      if (y0 >= this.ymax) return null;
+      if ((c2 = (this.ymax - y0) / vy) < t) y = this.ymax, x = x0 + (t = c2) * vx;
+    }
+    if (vx > 0) {
+      if (x0 >= this.xmax) return null;
+      if ((c2 = (this.xmax - x0) / vx) < t) x = this.xmax, y = y0 + (t = c2) * vy;
+    } else if (vx < 0) {
+      if (x0 <= this.xmin) return null;
+      if ((c2 = (this.xmin - x0) / vx) < t) x = this.xmin, y = y0 + (t = c2) * vy;
+    }
+    return [x, y];
+  }
+  _edgecode(x, y) {
+    return (x === this.xmin ? 1 : x === this.xmax ? 2 : 0) | (y === this.ymin ? 4 : y === this.ymax ? 8 : 0);
+  }
+  _regioncode(x, y) {
+    return (x < this.xmin ? 1 : x > this.xmax ? 2 : 0) | (y < this.ymin ? 4 : y > this.ymax ? 8 : 0);
+  }
+  _simplify(P) {
+    if (P && P.length > 4) {
+      for (let i = 0; i < P.length; i += 2) {
+        const j = (i + 2) % P.length, k2 = (i + 4) % P.length;
+        if (P[i] === P[j] && P[j] === P[k2] || P[i + 1] === P[j + 1] && P[j + 1] === P[k2 + 1]) {
+          P.splice(j, 2), i -= 2;
+        }
+      }
+      if (!P.length) P = null;
+    }
+    return P;
+  }
+}
+const tau$1 = 2 * Math.PI, pow = Math.pow;
+function pointX(p) {
+  return p[0];
+}
+function pointY(p) {
+  return p[1];
+}
+function collinear(d) {
+  const { triangles, coords } = d;
+  for (let i = 0; i < triangles.length; i += 3) {
+    const a2 = 2 * triangles[i], b = 2 * triangles[i + 1], c2 = 2 * triangles[i + 2], cross2 = (coords[c2] - coords[a2]) * (coords[b + 1] - coords[a2 + 1]) - (coords[b] - coords[a2]) * (coords[c2 + 1] - coords[a2 + 1]);
+    if (cross2 > 1e-10) return false;
+  }
+  return true;
+}
+function jitter(x, y, r) {
+  return [x + Math.sin(x + y) * r, y + Math.cos(x - y) * r];
+}
+class Delaunay {
+  static from(points, fx = pointX, fy = pointY, that) {
+    return new Delaunay("length" in points ? flatArray(points, fx, fy, that) : Float64Array.from(flatIterable(points, fx, fy, that)));
+  }
+  constructor(points) {
+    this._delaunator = new Delaunator(points);
+    this.inedges = new Int32Array(points.length / 2);
+    this._hullIndex = new Int32Array(points.length / 2);
+    this.points = this._delaunator.coords;
+    this._init();
+  }
+  update() {
+    this._delaunator.update();
+    this._init();
+    return this;
+  }
+  _init() {
+    const d = this._delaunator, points = this.points;
+    if (d.hull && d.hull.length > 2 && collinear(d)) {
+      this.collinear = Int32Array.from({ length: points.length / 2 }, (_, i) => i).sort((i, j) => points[2 * i] - points[2 * j] || points[2 * i + 1] - points[2 * j + 1]);
+      const e = this.collinear[0], f = this.collinear[this.collinear.length - 1], bounds = [points[2 * e], points[2 * e + 1], points[2 * f], points[2 * f + 1]], r = 1e-8 * Math.hypot(bounds[3] - bounds[1], bounds[2] - bounds[0]);
+      for (let i = 0, n = points.length / 2; i < n; ++i) {
+        const p = jitter(points[2 * i], points[2 * i + 1], r);
+        points[2 * i] = p[0];
+        points[2 * i + 1] = p[1];
+      }
+      this._delaunator = new Delaunator(points);
+    } else {
+      delete this.collinear;
+    }
+    const halfedges = this.halfedges = this._delaunator.halfedges;
+    const hull = this.hull = this._delaunator.hull;
+    const triangles = this.triangles = this._delaunator.triangles;
+    const inedges = this.inedges.fill(-1);
+    const hullIndex = this._hullIndex.fill(-1);
+    for (let e = 0, n = halfedges.length; e < n; ++e) {
+      const p = triangles[e % 3 === 2 ? e - 2 : e + 1];
+      if (halfedges[e] === -1 || inedges[p] === -1) inedges[p] = e;
+    }
+    for (let i = 0, n = hull.length; i < n; ++i) {
+      hullIndex[hull[i]] = i;
+    }
+    if (hull.length <= 2 && hull.length > 0) {
+      this.triangles = new Int32Array(3).fill(-1);
+      this.halfedges = new Int32Array(3).fill(-1);
+      this.triangles[0] = hull[0];
+      inedges[hull[0]] = 1;
+      if (hull.length === 2) {
+        inedges[hull[1]] = 0;
+        this.triangles[1] = hull[1];
+        this.triangles[2] = hull[1];
+      }
+    }
+  }
+  voronoi(bounds) {
+    return new Voronoi(this, bounds);
+  }
+  *neighbors(i) {
+    const { inedges, hull, _hullIndex, halfedges, triangles, collinear: collinear2 } = this;
+    if (collinear2) {
+      const l = collinear2.indexOf(i);
+      if (l > 0) yield collinear2[l - 1];
+      if (l < collinear2.length - 1) yield collinear2[l + 1];
+      return;
+    }
+    const e0 = inedges[i];
+    if (e0 === -1) return;
+    let e = e0, p0 = -1;
+    do {
+      yield p0 = triangles[e];
+      e = e % 3 === 2 ? e - 2 : e + 1;
+      if (triangles[e] !== i) return;
+      e = halfedges[e];
+      if (e === -1) {
+        const p = hull[(_hullIndex[i] + 1) % hull.length];
+        if (p !== p0) yield p;
+        return;
+      }
+    } while (e !== e0);
+  }
+  find(x, y, i = 0) {
+    if ((x = +x, x !== x) || (y = +y, y !== y)) return -1;
+    const i0 = i;
+    let c2;
+    while ((c2 = this._step(i, x, y)) >= 0 && c2 !== i && c2 !== i0) i = c2;
+    return c2;
+  }
+  _step(i, x, y) {
+    const { inedges, hull, _hullIndex, halfedges, triangles, points } = this;
+    if (points.length < 2) return -1;
+    if (inedges[i] === -1) return (i + 1) % (points.length >> 1);
+    let c2 = i;
+    let dc = pow(x - points[i * 2], 2) + pow(y - points[i * 2 + 1], 2);
+    const e0 = inedges[i];
+    let e = e0;
+    do {
+      let t = triangles[e];
+      const dt = pow(x - points[t * 2], 2) + pow(y - points[t * 2 + 1], 2);
+      if (dt < dc) dc = dt, c2 = t;
+      e = e % 3 === 2 ? e - 2 : e + 1;
+      if (triangles[e] !== i) break;
+      e = halfedges[e];
+      if (e === -1) {
+        e = hull[(_hullIndex[i] + 1) % hull.length];
+        if (e !== t) {
+          if (pow(x - points[e * 2], 2) + pow(y - points[e * 2 + 1], 2) < dc) return e;
+        }
+        break;
+      }
+    } while (e !== e0);
+    return c2;
+  }
+  render(context) {
+    const buffer = context == null ? context = new Path2() : void 0;
+    const { points, halfedges, triangles } = this;
+    for (let i = 0, n = halfedges.length; i < n; ++i) {
+      const j = halfedges[i];
+      if (j < i) continue;
+      const ti = triangles[i] * 2;
+      const tj = triangles[j] * 2;
+      context.moveTo(points[ti], points[ti + 1]);
+      context.lineTo(points[tj], points[tj + 1]);
+    }
+    this.renderHull(context);
+    return buffer && buffer.value();
+  }
+  renderPoints(context, r) {
+    if (r === void 0 && (!context || typeof context.moveTo !== "function")) r = context, context = null;
+    r = r == void 0 ? 2 : +r;
+    const buffer = context == null ? context = new Path2() : void 0;
+    const { points } = this;
+    for (let i = 0, n = points.length & -2; i < n; i += 2) {
+      const x = points[i], y = points[i + 1];
+      context.moveTo(x + r, y);
+      context.arc(x, y, r, 0, tau$1);
+    }
+    return buffer && buffer.value();
+  }
+  renderHull(context) {
+    const buffer = context == null ? context = new Path2() : void 0;
+    const { hull, points } = this;
+    const h = hull[0] * 2, n = hull.length;
+    context.moveTo(points[h], points[h + 1]);
+    for (let i = 1; i < n; ++i) {
+      const h2 = 2 * hull[i];
+      context.lineTo(points[h2], points[h2 + 1]);
+    }
+    context.closePath();
+    return buffer && buffer.value();
+  }
+  hullPolygon() {
+    const polygon = new Polygon();
+    this.renderHull(polygon);
+    return polygon.value();
+  }
+  renderTriangle(i, context) {
+    const buffer = context == null ? context = new Path2() : void 0;
+    const { points, triangles } = this;
+    const t02 = triangles[i *= 3] * 2;
+    const t12 = triangles[i + 1] * 2;
+    const t22 = triangles[i + 2] * 2;
+    context.moveTo(points[t02], points[t02 + 1]);
+    context.lineTo(points[t12], points[t12 + 1]);
+    context.lineTo(points[t22], points[t22 + 1]);
+    context.closePath();
+    return buffer && buffer.value();
+  }
+  *trianglePolygons() {
+    const { triangles } = this;
+    for (let i = 0, n = triangles.length / 3; i < n; ++i) {
+      yield this.trianglePolygon(i);
+    }
+  }
+  trianglePolygon(i) {
+    const polygon = new Polygon();
+    this.renderTriangle(i, polygon);
+    return polygon.value();
+  }
+}
+function flatArray(points, fx, fy, that) {
+  const n = points.length;
+  const array = new Float64Array(n * 2);
+  for (let i = 0; i < n; ++i) {
+    const p = points[i];
+    array[i * 2] = fx.call(that, p, i, points);
+    array[i * 2 + 1] = fy.call(that, p, i, points);
+  }
+  return array;
+}
+function* flatIterable(points, fx, fy, that) {
+  let i = 0;
+  for (const p of points) {
+    yield fx.call(that, p, i, points);
+    yield fy.call(that, p, i, points);
+    ++i;
   }
 }
 function initRange(domain, range) {
@@ -18334,20 +19779,20 @@ function withPath(shape) {
     }
     return shape;
   };
-  return () => new Path(digits);
+  return () => new Path$1(digits);
 }
 const sqrt3$2 = sqrt(3);
 var asterisk = {
   draw(context, size) {
     const r = sqrt(size + min(size / 28, 0.75)) * 0.59436;
     const t = r / 2;
-    const u = t * sqrt3$2;
+    const u2 = t * sqrt3$2;
     context.moveTo(0, r);
     context.lineTo(0, -r);
-    context.moveTo(-u, -t);
-    context.lineTo(u, t);
-    context.moveTo(-u, t);
-    context.lineTo(u, -t);
+    context.moveTo(-u2, -t);
+    context.lineTo(u2, t);
+    context.moveTo(-u2, t);
+    context.lineTo(u2, -t);
   }
 };
 var circle = {
@@ -18460,10 +19905,10 @@ var triangle2 = {
   draw(context, size) {
     const s2 = sqrt(size) * 0.6824;
     const t = s2 / 2;
-    const u = s2 * sqrt3 / 2;
+    const u2 = s2 * sqrt3 / 2;
     context.moveTo(0, -s2);
-    context.lineTo(u, t);
-    context.lineTo(-u, t);
+    context.lineTo(u2, t);
+    context.lineTo(-u2, t);
     context.closePath();
   }
 };
@@ -19270,7 +20715,7 @@ function fieldRectOrNull(defaultValue = null) {
     )
   });
 }
-function fieldTransformOrRect(defaultValue = TransformMatrix.identity) {
+function fieldTransformOrRect(defaultValue = AffineTransform.identity) {
   return field(defaultValue, {
     serialize: (val) => val instanceof Rect ? [val.topLeft, val.bottomRight] : val.toYXMatrix(),
     deserialize: jsonDeserializer((json) => {
@@ -20114,22 +21559,25 @@ const _BSpline = class _BSpline {
     for (const sp of this.segments) if (sp) bbox = bbox.union(sp.bbox());
     return bbox;
   }
+  arcLength(fastUpperBound = true) {
+    return this.segments.reduce((sum2, seg) => sum2 + seg.arcLength(fastUpperBound), 0);
+  }
   /** Evaluate the position along the BSpline for u in [0, segments.length]. */
-  evaluate(u) {
+  evaluate(u2) {
     if (this.segments.length === 0) {
       return new Point(Number.NaN, Number.NaN);
     }
-    const curveId = Math.max(0, Math.min(this.segments.length - 1, Math.floor(u)));
-    const localT = u - curveId;
+    const curveId = Math.max(0, Math.min(this.segments.length - 1, Math.floor(u2)));
+    const localT = u2 - curveId;
     return this.segments[curveId].evaluate(localT);
   }
   /** Evaluate the tangent along the BSpline for u in [0, segments.length]. */
-  evaluateTangent(u, normalized = false) {
+  evaluateTangent(u2, normalized = false) {
     if (this.segments.length === 0) {
       return new Point(Number.NaN, Number.NaN);
     }
-    const curveId = Math.max(0, Math.min(this.segments.length - 1, Math.floor(u)));
-    const localT = u - curveId;
+    const curveId = Math.max(0, Math.min(this.segments.length - 1, Math.floor(u2)));
+    const localT = u2 - curveId;
     return this.segments[curveId].evaluateTangent(localT, normalized);
   }
   /** Convert a relative arc-length position pos in [0, 1] to the global parameter u in [0, segments.length]. */
@@ -20177,11 +21625,11 @@ const _BSpline = class _BSpline {
     style
   } = {}) {
     if (this.segments.length === 0) return null;
-    const u = this.relativePosToT(pos);
-    const point2 = this.evaluate(u);
+    const u2 = this.relativePosToT(pos);
+    const point2 = this.evaluate(u2);
     let rotationTransform = "";
     if (orientation !== "none") {
-      let tan = this.evaluateTangent(u);
+      let tan = this.evaluateTangent(u2);
       if (orientation === "reverse") tan = tan.neg();
       const angleDeg = Math.atan2(tan.y, tan.x) * 180 / Math.PI;
       rotationTransform = ` rotate(${angleDeg}deg)`;
@@ -20220,6 +21668,307 @@ let BSpline = _BSpline;
 const fieldBSpline = () => field(null, {
   deserialize: BSpline.deserializeList
 });
+function arrayStartsWith(arr, prefix) {
+  if (prefix.length > arr.length) return false;
+  for (let i = 0; i < prefix.length; i++) {
+    if (arr[i] !== prefix[i]) return false;
+  }
+  return true;
+}
+const INVALID_PATH = ["__INVALID_PATH__"];
+function anchorSquareDistance(pos, anchor, anchorSqrDist = (pos.x - anchor.pos.x) ** 2 + (pos.y - anchor.pos.y) ** 2) {
+  const p = anchor.pos;
+  let minSqDist = anchorSqrDist;
+  if (anchor.prevPos) minSqDist = Math.min(minSqDist, squareDistToSegment(pos, anchor.prevPos, p));
+  if (anchor.nextPos) minSqDist = Math.min(minSqDist, squareDistToSegment(pos, p, anchor.nextPos));
+  return minSqDist;
+}
+const EMPTY_HIT_INDEX = {
+  delaunay: null,
+  anchors: [],
+  maxRadiusPx: 0,
+  maxHalfSegmentScene: 0
+};
+const HitMapContext = reactExports.createContext(null);
+class HitMap {
+  constructor(rootPath = []) {
+    this.rootPath = rootPath;
+    this.anchorsByTarget = new PathMapping();
+    this.localInfoHooks = new PathMapping();
+    this.localTransforms = new PathMapping();
+    this.revision = 0;
+    this.listeners = /* @__PURE__ */ new Set();
+    this.lastIdxByPointer = /* @__PURE__ */ new Map();
+    this.subscribe = (listener) => {
+      this.listeners.add(listener);
+      return () => this.listeners.delete(listener);
+    };
+    this.getRevision = () => this.revision;
+    this.visitedGen = new Uint8Array(0);
+    this.searchGen = 0;
+  }
+  bumpRevision() {
+    this.revision += 1;
+    for (const listener of this.listeners) listener();
+    this.lastIdxByPointer.clear();
+  }
+  _fromRootPath(path) {
+    if (!arrayStartsWith(path, this.rootPath)) {
+      console.error(`Path ${path.join(".")} is not under root path ${this.rootPath.join(".")}`);
+      return INVALID_PATH;
+    }
+    return path.slice(this.rootPath.length);
+  }
+  setLocalTransform(path, transform) {
+    path = this._fromRootPath(path);
+    if (path === INVALID_PATH) return;
+    const prev = this.localTransforms.get(path);
+    if (prev && prev === transform) return;
+    this.localTransforms.set(path, transform);
+    if (this.anchorsByTarget.hasDescendant(path)) this.bumpRevision();
+  }
+  removeLocalTransform(path) {
+    path = this._fromRootPath(path);
+    if (path === INVALID_PATH) return;
+    this.localTransforms.delete(path);
+    if (this.anchorsByTarget.hasDescendant(path)) this.bumpRevision();
+  }
+  registerLocalInfoHook(path, hook) {
+    path = this._fromRootPath(path);
+    if (path === INVALID_PATH) return;
+    this.localInfoHooks.set(path, hook);
+  }
+  unregisterLocalInfoHook(path) {
+    path = this._fromRootPath(path);
+    if (path === INVALID_PATH) return;
+    this.localInfoHooks.delete(path);
+  }
+  _getLocalInfo(targetPath) {
+    const zIndexes = [];
+    let visible = true;
+    for (const hook of this.localInfoHooks.ancestors(targetPath)) {
+      if (!hook) {
+        zIndexes.push(void 0);
+        continue;
+      }
+      const info = hook();
+      zIndexes.push(info.zIndex);
+      if (!info.visible) {
+        visible = false;
+        break;
+      }
+    }
+    return { visible, zIndexes };
+  }
+  registerAnchor(targetPath, anchors) {
+    targetPath = this._fromRootPath(targetPath);
+    if (targetPath === INVALID_PATH) return;
+    const prevAnchors = this.anchorsByTarget.get(targetPath);
+    if (prevAnchors && prevAnchors === anchors) return;
+    if (anchors.length === 0) {
+      if (this.anchorsByTarget.delete(targetPath)) this.bumpRevision();
+    } else {
+      this.anchorsByTarget.set(targetPath, anchors);
+      this.bumpRevision();
+    }
+  }
+  unregisterAnchor(targetPath) {
+    targetPath = this._fromRootPath(targetPath);
+    if (targetPath === INVALID_PATH) return;
+    if (this.anchorsByTarget.delete(targetPath)) this.bumpRevision();
+  }
+  async buildIndex() {
+    const anchorGroups = [];
+    const byExactCoord = /* @__PURE__ */ new Map();
+    let maxRadiusPx = 0;
+    let maxSegmentSq = 0;
+    for (const [targetPath, anchors] of this.anchorsByTarget) {
+      let transform = AffineTransform.identity();
+      for (const localTransform of this.localTransforms.ancestors(targetPath)) {
+        if (localTransform) transform = transform.compose(localTransform);
+      }
+      const compiledForTarget = new Array(anchors.length);
+      for (let i = 0; i < anchors.length; i++) {
+        const anchor = anchors[i];
+        const pos = transform.apply(anchor.localPos);
+        const compiled = { ...anchor, target: targetPath, pos };
+        compiledForTarget[i] = compiled;
+        if (anchor.radius > maxRadiusPx) maxRadiusPx = anchor.radius;
+        let byY = byExactCoord.get(pos.x);
+        if (!byY) {
+          byY = /* @__PURE__ */ new Map();
+          byExactCoord.set(pos.x, byY);
+        }
+        const groupIdx = byY.get(pos.y);
+        if (groupIdx === void 0) {
+          byY.set(pos.y, anchorGroups.length);
+          anchorGroups.push([compiled]);
+        } else {
+          anchorGroups[groupIdx].push(compiled);
+        }
+      }
+      for (let i = 0; i < anchors.length; i++) {
+        const anchor = anchors[i];
+        const curr = compiledForTarget[i];
+        if (anchor.linkPrev && i > 0) {
+          const prev = compiledForTarget[i - 1];
+          curr.prevPos = prev.pos;
+          const segSq = (curr.pos.x - prev.pos.x) ** 2 + (curr.pos.y - prev.pos.y) ** 2;
+          if (segSq > maxSegmentSq) maxSegmentSq = segSq;
+        }
+        if (anchor.linkNext && i < anchors.length - 1) {
+          const next = compiledForTarget[i + 1];
+          curr.nextPos = next.pos;
+          const segSq = (curr.pos.x - next.pos.x) ** 2 + (curr.pos.y - next.pos.y) ** 2;
+          if (segSq > maxSegmentSq) maxSegmentSq = segSq;
+        }
+      }
+    }
+    if (anchorGroups.length === 0) return EMPTY_HIT_INDEX;
+    const coords = new Float64Array(anchorGroups.length * 2);
+    for (let i = 0; i < anchorGroups.length; i++) {
+      coords[i * 2] = anchorGroups[i][0].pos.x;
+      coords[i * 2 + 1] = anchorGroups[i][0].pos.y;
+    }
+    const delaunay = new Delaunay(coords);
+    return { delaunay, anchors: anchorGroups, maxRadiusPx, maxHalfSegmentScene: Math.sqrt(maxSegmentSq) / 2 };
+  }
+  hit(hitIndex, cursor, eventType, pixelSize, pointerId = 0) {
+    const { delaunay, anchors, maxRadiusPx, maxHalfSegmentScene } = hitIndex;
+    if (!delaunay || anchors.length === 0 || pixelSize <= 0) return null;
+    const startIdx = delaunay.find(cursor.x, cursor.y, this.lastIdxByPointer.get(pointerId) ?? 0);
+    console.log("--- HIT ---", cursor, startIdx, maxHalfSegmentScene);
+    if (startIdx < 0) return null;
+    this.lastIdxByPointer.set(pointerId, startIdx);
+    if (this.visitedGen.length < anchors.length) this.visitedGen = new Uint8Array(anchors.length);
+    const gen = this.searchGen = this.searchGen % 255 + 1;
+    this.visitedGen[startIdx] = gen;
+    const invPixelSize = 1 / pixelSize;
+    const maxSearchScene = maxHalfSegmentScene + (maxRadiusPx + 16) * invPixelSize;
+    const maxSearchSceneSq = maxSearchScene * maxSearchScene;
+    const queue = [startIdx];
+    const localInfoCache = /* @__PURE__ */ new Map();
+    let best = null;
+    for (let head = 0; head < queue.length; head++) {
+      const id = queue[head];
+      const group = anchors[id];
+      const p = group[0].pos;
+      const dx = cursor.x - p.x;
+      const dy = cursor.y - p.y;
+      const anchorSqrDist = dx * dx + dy * dy;
+      if (head > 0 && anchorSqrDist > maxSearchSceneSq) continue;
+      for (const nb of delaunay.neighbors(id)) {
+        if (this.visitedGen[nb] !== gen) {
+          this.visitedGen[nb] = gen;
+          queue.push(nb);
+        }
+      }
+      for (let g = 0; g < group.length; g++) {
+        const candidate = group[g];
+        if (!candidate.events.has(eventType)) continue;
+        const radiusScene = candidate.radius * invPixelSize;
+        if (anchorSquareDistance(cursor, candidate, anchorSqrDist) > radiusScene * radiusScene) continue;
+        let info = localInfoCache.get(candidate.target);
+        if (!info) {
+          info = this._getLocalInfo(candidate.target);
+          localInfoCache.set(candidate.target, info);
+        }
+        if (!info.visible) continue;
+        const zIndexes = [...info.zIndexes, candidate.zIndex];
+        const cmp = best === null ? 1 : compareZIndexes(zIndexes, best.zIndexes);
+        if (cmp >= 0) best = { anchor: candidate, zIndexes };
+      }
+    }
+    return best ? best.anchor : null;
+  }
+}
+function useHitAnchors(targetPath, anchors) {
+  const ctx = reactExports.useContext(HitMapContext);
+  reactExports.useEffect(() => {
+    if (!ctx) return;
+    if (anchors.length === 0) {
+      ctx.unregisterAnchor(targetPath);
+      return;
+    }
+    ctx.registerAnchor(targetPath, anchors);
+    return () => ctx.unregisterAnchor(targetPath);
+  }, [ctx, targetPath, anchors]);
+}
+function useHitMap(rootPath = []) {
+  const hitmap = reactExports.useMemo(() => new HitMap(rootPath), []);
+  const revision = reactExports.useSyncExternalStore(hitmap.subscribe, hitmap.getRevision, hitmap.getRevision);
+  const hitIndex = useAsyncValue(() => hitmap.buildIndex(), [hitmap, revision], EMPTY_HIT_INDEX).data;
+  const Provider = reactExports.useMemo(() => {
+    return function HitMapProvider({ children }) {
+      const value = reactExports.useMemo(() => hitmap, []);
+      return /* @__PURE__ */ jsxRuntimeExports.jsx(HitMapContext.Provider, { value, children });
+    };
+  }, [hitmap]);
+  const hit = reactExports.useCallback(
+    (scenePos, eventType, pixelSize, pointerId = 0) => {
+      const { delaunay, anchors } = hitIndex;
+      if (!delaunay || anchors.length === 0 || pixelSize <= 0) return null;
+      return hitmap.hit(hitIndex, scenePos, eventType, pixelSize, pointerId);
+    },
+    [hitIndex]
+  );
+  return { registry: hitmap, Provider, hit };
+}
+function compareZIndexes(a2, b) {
+  const len = Math.max(a2.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const zA = a2[i] ?? 0;
+    const zB = b[i] ?? 0;
+    if (zA !== zB) return zA > zB ? 1 : -1;
+  }
+  return 0;
+}
+class PathMapping {
+  constructor() {
+    this.map = /* @__PURE__ */ new Map();
+  }
+  get(path) {
+    const entry = this.map.get(path.join("."));
+    return entry ? entry.value : void 0;
+  }
+  set(path, value) {
+    this.map.set(path.join("."), { path, value });
+  }
+  delete(path) {
+    return this.map.delete(path.join("."));
+  }
+  has(path) {
+    return this.map.has(path.join("."));
+  }
+  ancestors(path) {
+    const out = [];
+    for (let i = 1; i <= path.length; i++) {
+      const ancestorPath = path.slice(0, i);
+      const entry = this.map.get(ancestorPath.join("."));
+      if (entry) out.push(entry.value);
+      else out.push(void 0);
+    }
+    return out;
+  }
+  hasAncestor(path) {
+    for (let i = 1; i <= path.length; i++) {
+      const ancestorPath = path.slice(0, i);
+      if (this.map.has(ancestorPath.join("."))) return true;
+    }
+    return false;
+  }
+  hasDescendant(prefix) {
+    for (const { path } of this.map.values()) {
+      if (arrayStartsWith(path, prefix)) return true;
+    }
+    return false;
+  }
+  *[Symbol.iterator]() {
+    for (const { path, value } of this.map.values()) {
+      yield [path, value];
+    }
+  }
+}
 const D3_SYMBOL_MAP = {
   asterisk,
   circle,
@@ -20244,7 +21993,9 @@ const GraphNodesSchema = {
   size: field(10),
   line_width: field(2),
   highlighted: field(null),
-  onPulseHighlight: command()
+  onPulseHighlight: command(),
+  clickable: field(false),
+  hoverable: field(false)
 };
 const GraphEdgesSchema = {
   adj_list: field([]),
@@ -20256,7 +22007,9 @@ const GraphEdgesSchema = {
   line_width: field(3),
   mid_arrow: field(0),
   highlighted: field(null),
-  onPulseHighlight: command()
+  onPulseHighlight: command(),
+  clickable: field(false),
+  hoverable: field(false)
 };
 const GraphSchema = {
   ...BaseLayer2DSchema,
@@ -20271,13 +22024,13 @@ function resolveLabelText(labelField, index) {
 }
 registerLayerType(
   "Graph",
-  ({ model: model2 }) => {
-    const { nodes, edges, only_highlight } = model2;
+  ({ model: model2, store }) => {
+    const { only_highlight } = model2;
+    const { nodes } = model2;
     const pulsedNodes = usePulseHighlight(nodes.onPulseHighlight);
-    const pulsedEdges = usePulseHighlight(edges.onPulseHighlight);
     const symbolPathCache = reactExports.useMemo(() => {
       const cache = /* @__PURE__ */ new Map();
-      const generator = Symbol$1().size(1);
+      const generator = Symbol$1().size(Math.PI / 4);
       for (const [name, symType] of Object.entries(D3_SYMBOL_MAP))
         cache.set(name, generator.type(symType)() ?? "");
       return cache;
@@ -20342,11 +22095,54 @@ registerLayerType(
       return nodeData.flatMap((n, i) => {
         const text = resolveLabelText(nodes.label, i);
         if (!text) return [];
-        const o = Math.sqrt(n.size) + n.lineWidth;
+        const o = n.size * 0.5 + n.lineWidth;
         const offset = new Point(-o, o);
         return [renderLabel({ key: `nl-${i}`, text, pos: n.pos, offset, color: n.fillColor, variant: "node" })];
       });
     }, [nodeData, nodes.label]);
+    const nodeAnchors = reactExports.useMemo(() => {
+      const eventsByIdx = resolveElementEvents(nodeData.length, nodes.clickable, nodes.hoverable);
+      if (eventsByIdx.length === 0) return [];
+      const anchors = [];
+      for (let i = 0; i < nodeData.length; i++) {
+        const events = eventsByIdx[i];
+        if (!events) continue;
+        const n = nodeData[i];
+        anchors.push({
+          elemID: i,
+          localPos: n.pos,
+          radius: n.size * 0.5 + n.lineWidth + 10,
+          zIndex: 1,
+          events
+        });
+      }
+      if (nodes.label) {
+        anchors.push(
+          ...nodeData.flatMap((n, i) => {
+            const events = eventsByIdx[i];
+            if (!events) return [];
+            const text = resolveLabelText(nodes.label, i);
+            if (!text) return [];
+            const o = n.size * 0.5 + n.lineWidth;
+            const offset = new Point(-o, o);
+            return [
+              {
+                elemID: i,
+                localPos: n.pos.add(offset),
+                radius: 10,
+                zIndex: 1,
+                events
+              }
+            ];
+          })
+        );
+      }
+      console.log("nodeAnchors", nodeData, anchors);
+      return anchors;
+    }, [nodeData, nodes.clickable, nodes.hoverable, nodes.label]);
+    useHitAnchors(store.sub("nodes").path, nodeAnchors);
+    const { edges } = model2;
+    const pulsedEdges = usePulseHighlight(edges.onPulseHighlight);
     let edgesMode = edges.mode;
     if (edgesMode === "auto") edgesMode = (edges.bspline && "bspline") ?? (edges.curve && "curve") ?? "line";
     const edgesSourceDep = { bspline: edges.bspline, curve: edges.curve, line: nodes.pos }[edgesMode];
@@ -20413,13 +22209,41 @@ registerLayerType(
         if (!e) return [];
         const text = resolveLabelText(edges.label, i);
         if (!text) return [];
-        const u = e.curve.relativePosToT(0.5);
-        const mid = e.curve.evaluate(u);
+        const u2 = e.curve.relativePosToT(0.5);
+        const mid = e.curve.evaluate(u2);
         if (!mid) return [];
-        const offset = e.curve.evaluateTangent(u).rot90().normalized().multiply(10);
+        const offset = e.curve.evaluateTangent(u2).rot90().normalized().multiply(10);
         return [renderLabel({ key: `el-${i}`, text, pos: mid, offset, color: e.color, variant: "edge" })];
       });
     }, [edgeData, edges.label]);
+    const edgeAnchors = reactExports.useMemo(() => {
+      const eventsByIdx = resolveElementEvents(edgeData.length, edges.clickable, edges.hoverable);
+      if (eventsByIdx.length === 0) return [];
+      const anchors = [];
+      for (let i = 0; i < edgeData.length; i++) {
+        const events = eventsByIdx[i];
+        const e = edgeData[i];
+        if (!events || !e) continue;
+        const len = e.curve.arcLength(true);
+        const numSamples = Math.max(2, Math.ceil(len / 5) + 1);
+        for (let s2 = 0; s2 < numSamples; s2++) {
+          const u2 = e.curve.relativePosToT(s2 / (numSamples - 1));
+          const pt = e.curve.evaluate(u2);
+          if (!pt) continue;
+          anchors.push({
+            elemID: i,
+            localPos: pt,
+            radius: e.lineWidth * 0.5 + 6,
+            zIndex: 0,
+            events,
+            linkPrev: s2 > 0,
+            linkNext: s2 < numSamples - 1
+          });
+        }
+      }
+      return anchors;
+    }, [edgeData, edges.clickable, edges.hoverable]);
+    useHitAnchors(store.sub("edges").path, edgeAnchors);
     return /* @__PURE__ */ jsxRuntimeExports.jsxs("g", { className: "graph-layer", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx(
         Highlighter,
@@ -20620,6 +22444,21 @@ function Highlighter({ highlighted, pulsing, createHighlight, deps, className })
     );
   }) });
 }
+const CLICK_AND_HOVER = /* @__PURE__ */ new Set(["click", "hover"]);
+const HOVER_ONLY = /* @__PURE__ */ new Set(["hover"]);
+function resolveElementEvents(count, clickable, hoverable) {
+  if (!clickable && !hoverable) return [];
+  const clickSet = Array.isArray(clickable) ? new Set(clickable) : null;
+  const hoverSet = Array.isArray(hoverable) ? new Set(hoverable) : null;
+  const out = new Array(count).fill(null);
+  for (let i = 0; i < count; i++) {
+    const canClick = clickable === true || clickSet !== null && clickSet.has(i);
+    const canHover = canClick || hoverable === true || hoverSet !== null && hoverSet.has(i);
+    if (canClick) out[i] = CLICK_AND_HOVER;
+    else if (canHover) out[i] = HOVER_ONLY;
+  }
+  return out;
+}
 function LayersRenderer({ layersStore, sceneDomain, pixelSize }) {
   const UI_MIN_SCALE = 0.4, UI_MAX_SCALE = 2.5, UI_SCALE_EXP = 0.2;
   const uiScale = Math.min(Math.max(Math.pow(pixelSize, UI_SCALE_EXP), UI_MIN_SCALE), UI_MAX_SCALE) / pixelSize;
@@ -20708,7 +22547,7 @@ const LayerItem = React.memo(function LayerItem2({
   if (!LayerComponent) throw new Error(`Unknown layer type: ${model2.layer_type}`);
   const localBbox = LayerComponent.useBbox(model2);
   const matrix = React.useMemo(() => {
-    if (model2.transform instanceof Rect) return TransformMatrix.fitRect(localBbox, model2.transform);
+    if (model2.transform instanceof Rect) return AffineTransform.fitRect(localBbox, model2.transform);
     const [[oyNorm, oxNorm], mode] = model2.transform_origin;
     if (mode === "rel") {
       if (localBbox.isEmpty()) return model2.transform;
@@ -20725,6 +22564,21 @@ const LayerItem = React.memo(function LayerItem2({
   React.useEffect(() => {
     if (!model2._bbox.equals(worldBbox)) model2.set({ _bbox: worldBbox });
   }, [model2, worldBbox]);
+  const hitmap = React.useContext(HitMapContext);
+  React.useEffect(() => {
+    if (!hitmap) return;
+    hitmap.setLocalTransform(layerStore.path, matrix);
+    return () => hitmap.removeLocalTransform(layerStore.path);
+  }, [hitmap, layerStore.path, matrix]);
+  const getLayer = layerStore.useGetter();
+  React.useEffect(() => {
+    if (!hitmap) return;
+    hitmap.registerLocalInfoHook(layerStore.path, () => {
+      const curr = getLayer();
+      return { zIndex: curr.z_index, visible: curr.visibility };
+    });
+    return () => hitmap.unregisterLocalInfoHook(layerStore.path);
+  }, [hitmap, layerStore.path, getLayer]);
   return /* @__PURE__ */ jsxRuntimeExports.jsx(
     "g",
     {
@@ -21388,6 +23242,7 @@ const View2DSchema = {
   cursor_group: field(null),
   transform_group: field(null),
   click: event(),
+  hover: event(),
   onSetView: command(),
   onCenterView: command(),
   onResetView: command()
@@ -21396,6 +23251,7 @@ const [createView2DStore, view2DStore] = createNeoscopeStore(View2DSchema);
 const View2D = ({ store }) => {
   const {
     click,
+    hover,
     onCenterView,
     onSetView,
     onResetView,
@@ -21426,13 +23282,6 @@ const View2D = ({ store }) => {
     (pos) => useCursorStore.getState(activeCursorGroup).setCursorPos(pos),
     [activeCursorGroup]
   );
-  useScenePointerEventListener(
-    zoomController,
-    {
-      onClick: (ev) => click(pointerEventToClickEvent(ev))
-    },
-    setCursorPos
-  );
   onSetView((rect, animate, allow_zoom) => {
     delay(
       () => zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : void 0, allow_zoom)
@@ -21442,6 +23291,34 @@ const View2D = ({ store }) => {
     delay(() => zoomController.setCenter(asPoint(center), "scene", animate ? { duration: 500 } : void 0));
   });
   onResetView((animate) => delay(() => zoomController.setZoom(0, animate ? { duration: 500 } : void 0)));
+  const { Provider: HitMapProvider, hit } = useHitMap(store.path);
+  const hoveredRef = reactExports.useRef(null);
+  useScenePointerEventListener(
+    zoomController,
+    {
+      onClick: (ev) => {
+        const hitAnchor = hit(ev.cursor, "click", pixelSize, ev.pointerId);
+        click({
+          ...pointerEventToClickEvent(ev),
+          element: hitAnchor ? { path: hitAnchor.target, id: hitAnchor.elemID } : null
+        });
+      },
+      onMove: (ev) => {
+        const hitAnchor = hit(ev.cursor, "hover", pixelSize, ev.pointerId);
+        const prev = hoveredRef.current;
+        const changed = hitAnchor === null !== (prev === null) || hitAnchor !== null && prev !== null && (hitAnchor.elemID !== prev.elemID || hitAnchor.target.join(".") !== prev.target.join("."));
+        if (changed) {
+          console.log("hover changed", hitAnchor, prev);
+          hoveredRef.current = hitAnchor ? { target: hitAnchor.target, elemID: hitAnchor.elemID } : null;
+          hover({
+            ...pointerEventToClickEvent(ev),
+            element: hitAnchor ? { path: hitAnchor.target, id: hitAnchor.elemID } : null
+          });
+        }
+      }
+    },
+    setCursorPos
+  );
   return /* @__PURE__ */ jsxRuntimeExports.jsx(
     ZoomViewport,
     {
@@ -21453,7 +23330,7 @@ const View2D = ({ store }) => {
       topRuler,
       cursorGroup: activeCursorGroup,
       roundViewportCorners: true,
-      children: ({ pixelSize: pixelSize2, zoomState: zoomState2 }) => /* @__PURE__ */ jsxRuntimeExports.jsx(LayersRenderer, { layersStore: store.sub("layers"), sceneDomain: zoomState2.sceneDomain, pixelSize: pixelSize2 })
+      children: ({ pixelSize: pixelSize2, zoomState: zoomState2 }) => /* @__PURE__ */ jsxRuntimeExports.jsx(HitMapProvider, { children: /* @__PURE__ */ jsxRuntimeExports.jsx(LayersRenderer, { layersStore: store.sub("layers"), sceneDomain: zoomState2.sceneDomain, pixelSize: pixelSize2 }) })
     }
   );
 };

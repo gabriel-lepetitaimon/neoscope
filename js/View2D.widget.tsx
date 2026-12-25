@@ -17,10 +17,15 @@ import { fieldRectOrNull } from "./framework-glue/basic-fields";
 import { LayerSchemas, LayersRenderer } from "./layers-2d/layers-renderer";
 import { ClickEvent, pointerEventToClickEvent, ZoomViewport } from "./components/ZoomViewport";
 import { usePendingQueue } from "./utils/react";
+import { useHitMap } from "./utils/hitmap";
 
 /*************************************************************************
  *  === View2D MODEL ===
  *************************************************************************/
+interface View2DClickEvent extends ClickEvent {
+  element: { path: string[]; id: number } | null;
+}
+
 export const View2DSchema = {
   ...ViewerWidgetSchema,
   layers: recordOfDiscriminated("layer_type", LayerSchemas),
@@ -29,7 +34,8 @@ export const View2DSchema = {
   top_ruler: field(true),
   cursor_group: field<string | number | null>(null),
   transform_group: field<string | number | null>(null),
-  click: event<(event: ClickEvent) => void>(),
+  click: event<(event: View2DClickEvent) => void>(),
+  hover: event<(event: View2DClickEvent) => void>(),
   onSetView: command<(rect: RectLike, animate: boolean, allow_zoom: "in-out" | "in" | "out" | "none") => void>(),
   onCenterView: command<(center: PointLikeDict, animate?: boolean) => void>(),
   onResetView: command<(animate: boolean) => void>(),
@@ -43,6 +49,7 @@ const [createView2DStore, view2DStore] = createNeoscopeStore(View2DSchema);
 export const View2D: ViewerWidgetComponent<typeof View2DSchema> = ({ store }) => {
   const {
     click,
+    hover,
     onCenterView,
     onSetView,
     onResetView,
@@ -80,13 +87,7 @@ export const View2D: ViewerWidgetComponent<typeof View2DSchema> = ({ store }) =>
     (pos: Point | null) => useCursorStore.getState(activeCursorGroup).setCursorPos(pos),
     [activeCursorGroup],
   );
-  useScenePointerEventListener(
-    zoomController,
-    {
-      onClick: (ev) => click(pointerEventToClickEvent(ev)),
-    },
-    setCursorPos,
-  );
+
   onSetView((rect, animate, allow_zoom) => {
     delay(() =>
       zoomController.setVisibleRect(asRect(rect), "scene", animate ? { duration: 500 } : undefined, allow_zoom),
@@ -96,6 +97,42 @@ export const View2D: ViewerWidgetComponent<typeof View2DSchema> = ({ store }) =>
     delay(() => zoomController.setCenter(asPoint(center), "scene", animate ? { duration: 500 } : undefined));
   });
   onResetView((animate) => delay(() => zoomController.setZoom(0, animate ? { duration: 500 } : undefined)));
+
+  // === HitMap ===
+  const { Provider: HitMapProvider, hit } = useHitMap(store.path);
+  const hoveredRef = React.useRef<{ target: string[]; elemID: number } | null>(null);
+
+  useScenePointerEventListener(
+    zoomController,
+    {
+      onClick: (ev) => {
+        const hitAnchor = hit(ev.cursor, "click", pixelSize, ev.pointerId);
+        click({
+          ...pointerEventToClickEvent(ev),
+          element: hitAnchor ? { path: hitAnchor.target, id: hitAnchor.elemID } : null,
+        });
+      },
+      onMove: (ev) => {
+        const hitAnchor = hit(ev.cursor, "hover", pixelSize, ev.pointerId);
+        const prev = hoveredRef.current;
+        const changed =
+          (hitAnchor === null) !== (prev === null) ||
+          (hitAnchor !== null &&
+            prev !== null &&
+            (hitAnchor.elemID !== prev.elemID || hitAnchor.target.join(".") !== prev.target.join(".")));
+
+        if (changed) {
+          console.log("hover changed", hitAnchor, prev);
+          hoveredRef.current = hitAnchor ? { target: hitAnchor.target, elemID: hitAnchor.elemID } : null;
+          hover({
+            ...pointerEventToClickEvent(ev),
+            element: hitAnchor ? { path: hitAnchor.target, id: hitAnchor.elemID } : null,
+          });
+        }
+      },
+    },
+    setCursorPos,
+  );
 
   // === RENDER ===
   return (
@@ -110,7 +147,9 @@ export const View2D: ViewerWidgetComponent<typeof View2DSchema> = ({ store }) =>
       roundViewportCorners
     >
       {({ pixelSize, zoomState }) => (
-        <LayersRenderer layersStore={store.sub("layers")} sceneDomain={zoomState.sceneDomain} pixelSize={pixelSize} />
+        <HitMapProvider>
+          <LayersRenderer layersStore={store.sub("layers")} sceneDomain={zoomState.sceneDomain} pixelSize={pixelSize} />
+        </HitMapProvider>
       )}
     </ZoomViewport>
   );
