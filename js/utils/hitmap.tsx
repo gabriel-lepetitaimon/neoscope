@@ -12,6 +12,7 @@ export interface HitAnchor {
   elemID: number;
   localPos: Point;
   radius: number; // Hit tolerance radius in screen pixels
+  influenceRadius: number; // Additional radius of influence for nearby segments in screen pixels
   zIndex: number;
   events: ReadonlySet<HitEventType>;
   linkPrev?: boolean;
@@ -178,7 +179,8 @@ export class HitMap {
         const pos = transform.apply(anchor.localPos);
         const compiled: CompiledHitAnchor = { ...anchor, target: targetPath, pos };
         compiledForTarget[i] = compiled;
-        if (anchor.radius > maxRadiusPx) maxRadiusPx = anchor.radius;
+        const fullRadius = anchor.radius + anchor.influenceRadius;
+        if (fullRadius > maxRadiusPx) maxRadiusPx = fullRadius;
 
         let byY = byExactCoord.get(pos.x);
         if (!byY) {
@@ -257,6 +259,7 @@ export class HitMap {
     interface CandidateInfo {
       anchor: CompiledHitAnchor;
       zIndexes: (number | undefined)[];
+      sqrDistance: number;
     }
     let best: CandidateInfo | null = null;
 
@@ -288,8 +291,10 @@ export class HitMap {
         if (!candidate.events.has(eventType)) continue;
 
         // 2. It's too far away from the pointer position according to its hit radius
-        const radiusScene = candidate.radius * invPixelSize;
-        if (anchorSquareDistance(cursor, candidate, anchorSqrDist) > radiusScene * radiusScene) continue;
+        const radiusScene = (candidate.radius + candidate.influenceRadius) * invPixelSize;
+
+        const sqrDist = anchorSquareDistance(cursor, candidate, anchorSqrDist);
+        if (sqrDist > radiusScene * radiusScene) continue;
 
         // 3. It's not visible according to its local info hooks (if any)
         let info = localInfoCache.get(candidate.target);
@@ -302,7 +307,12 @@ export class HitMap {
 
         // -- Check if this candidate is better than the best candidate so far --
         const cmp = best === null ? 1 : compareZIndexes(zIndexes, best.zIndexes);
-        if (cmp >= 0) best = { anchor: candidate, zIndexes };
+        if (cmp >= 0) {
+          const hardRadiusScene = candidate.radius * invPixelSize;
+          const sqrDistance = Math.max(sqrDist - hardRadiusScene * hardRadiusScene, 0);
+          if (cmp > 0 || sqrDistance <= best!.sqrDistance)
+            best = { anchor: candidate, zIndexes, sqrDistance: sqrDistance };
+        }
       }
     }
 

@@ -21802,7 +21802,8 @@ class HitMap {
         const pos = transform.apply(anchor.localPos);
         const compiled = { ...anchor, target: targetPath, pos };
         compiledForTarget[i] = compiled;
-        if (anchor.radius > maxRadiusPx) maxRadiusPx = anchor.radius;
+        const fullRadius = anchor.radius + anchor.influenceRadius;
+        if (fullRadius > maxRadiusPx) maxRadiusPx = fullRadius;
         let byY = byExactCoord.get(pos.x);
         if (!byY) {
           byY = /* @__PURE__ */ new Map();
@@ -21875,8 +21876,9 @@ class HitMap {
       for (let g = 0; g < group.length; g++) {
         const candidate = group[g];
         if (!candidate.events.has(eventType)) continue;
-        const radiusScene = candidate.radius * invPixelSize;
-        if (anchorSquareDistance(cursor, candidate, anchorSqrDist) > radiusScene * radiusScene) continue;
+        const radiusScene = (candidate.radius + candidate.influenceRadius) * invPixelSize;
+        const sqrDist = anchorSquareDistance(cursor, candidate, anchorSqrDist);
+        if (sqrDist > radiusScene * radiusScene) continue;
         let info = localInfoCache.get(candidate.target);
         if (!info) {
           info = this._getLocalInfo(candidate.target);
@@ -21885,7 +21887,12 @@ class HitMap {
         if (!info.visible) continue;
         const zIndexes = [...info.zIndexes, candidate.zIndex];
         const cmp = best === null ? 1 : compareZIndexes(zIndexes, best.zIndexes);
-        if (cmp >= 0) best = { anchor: candidate, zIndexes };
+        if (cmp >= 0) {
+          const hardRadiusScene = candidate.radius * invPixelSize;
+          const sqrDistance = Math.max(sqrDist - hardRadiusScene * hardRadiusScene, 0);
+          if (cmp > 0 || sqrDistance <= best.sqrDistance)
+            best = { anchor: candidate, zIndexes, sqrDistance };
+        }
       }
     }
     return best ? best.anchor : null;
@@ -22120,7 +22127,8 @@ registerLayerType(
         anchors.push({
           elemID: i,
           localPos: n.pos,
-          radius: n.size * 0.5 + n.lineWidth + 10,
+          radius: n.size * 0.5 + n.lineWidth,
+          influenceRadius: 10,
           zIndex: 1,
           events
         });
@@ -22139,6 +22147,7 @@ registerLayerType(
                 elemID: i,
                 localPos: n.pos.add(offset),
                 radius: 10,
+                influenceRadius: 10,
                 zIndex: 1,
                 events
               }
@@ -22242,7 +22251,8 @@ registerLayerType(
           anchors.push({
             elemID: i,
             localPos: pt,
-            radius: e.lineWidth * 0.5 + 6,
+            radius: e.lineWidth * 0.5,
+            influenceRadius: 10,
             zIndex: 0,
             events,
             linkPrev: s2 > 0,

@@ -200,8 +200,9 @@ export const GraphLayer = registerLayerType<typeof GraphSchema>(
         anchors.push({
           elemID: i,
           localPos: n.pos,
-          radius: n.size * 0.5 + n.lineWidth + 10,
-          zIndex: 1,
+          radius: n.size * 0.5 + n.lineWidth,
+          influenceRadius: 10,
+          zIndex: 2,
           events,
         });
       }
@@ -219,6 +220,7 @@ export const GraphLayer = registerLayerType<typeof GraphSchema>(
                 elemID: i,
                 localPos: n.pos.add(offset),
                 radius: 10,
+                influenceRadius: 10,
                 zIndex: 1,
                 events,
               },
@@ -345,7 +347,8 @@ export const GraphLayer = registerLayerType<typeof GraphSchema>(
           anchors.push({
             elemID: i,
             localPos: pt,
-            radius: e.lineWidth * 0.5 + 6,
+            radius: e.lineWidth * 0.5,
+            influenceRadius: 10,
             zIndex: 0,
             events,
             linkPrev: s > 0,
