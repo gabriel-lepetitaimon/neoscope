@@ -19338,7 +19338,7 @@ registerLayerType(
           localPos: n.pos,
           radius: n.size * 0.5 + n.lineWidth,
           influenceRadius: 10,
-          zIndex: 1,
+          zIndex: 2,
           events
         });
       }

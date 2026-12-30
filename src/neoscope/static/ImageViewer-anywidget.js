@@ -16632,7 +16632,7 @@ const useSyncedTransformStore = createInstanciatedStore("Viewer2D.transform", (s
   sourceId: null,
   setSyncedTransform: (transform, sourceId) => set({ transform, sourceId })
 }));
-function useZoomTransform(sceneDomain, maxScale, sceneOuterRect, syncGroup) {
+function useZoomTransform(sceneDomain, maxScale, sceneOuterRect, syncGroup, shiftByHalfAPixel = false) {
   const [, redraw] = reactExports.useReducer((c) => c + 1, 0);
   const instanceSymbolRef = reactExports.useRef(/* @__PURE__ */ Symbol("zoom-view"));
   const syncGroupRef = reactExports.useRef(syncGroup);
@@ -16653,6 +16653,9 @@ function useZoomTransform(sceneDomain, maxScale, sceneOuterRect, syncGroup) {
     );
   }
   const controller = controllerRef.current;
+  if (shiftByHalfAPixel) {
+    sceneDomain = sceneDomain.translate(-0.5);
+  }
   reactExports.useEffect(() => {
     if (syncGroup == null) return;
     const applyIncoming = (t) => {
@@ -17033,6 +17036,7 @@ class ZoomAreaState {
     return this.zoomArea.toRelativeCoord(p, this._t, coord);
   }
   view2scene(p) {
+    console.log(p, this.zoomArea.viewSize.divide(2), this.scale, this.center);
     return p.subtract(this.zoomArea.viewSize.divide(2)).divide(this.scale).add(this.center);
   }
   scene2view(p) {
@@ -18493,7 +18497,9 @@ function RulerAxis(props) {
       }
     );
     const skipIntervals = new Array();
+    console.log(domainMin - rangeMin, domainMin, rangeMin, scale, axisSize);
     const firstTickPos = (domainMin - rangeMin) * scale;
+    const firstLabelValue = Math.round(domainMin) !== domainMin ? Math.floor(domainMin + 0.5) : domainMin;
     const firstLabel = /* @__PURE__ */ jsxRuntimeExports.jsx(
       TickLabel,
       {
@@ -18501,7 +18507,7 @@ function RulerAxis(props) {
         length: thickness,
         tickLength: 1,
         horizontal: hor,
-        label: domainMin.toString(),
+        label: firstLabelValue.toString(),
         labelAnchor: "after",
         pos: firstTickPos
       }
@@ -18514,6 +18520,7 @@ function RulerAxis(props) {
       skipIntervals.push(firstTickInterval);
     }
     const endTickPos = (domainMax - rangeMin) * scale;
+    const endLabelValue = Math.round(domainMax) !== domainMax ? Math.ceil(domainMax + 0.5) : domainMax;
     const endLabel = /* @__PURE__ */ jsxRuntimeExports.jsx(
       TickLabel,
       {
@@ -18521,7 +18528,7 @@ function RulerAxis(props) {
         length: thickness,
         tickLength: 1,
         horizontal: hor,
-        label: domainMax.toString(),
+        label: endLabelValue.toString(),
         labelAnchor: "before",
         pos: endTickPos
       }
@@ -18641,12 +18648,12 @@ function RulerAxis(props) {
   });
   useEventListener(ref, "mousedown", (e) => {
     if (ref.current === null || props.onSetCenter === void 0 || !forceOverview) return;
-    let startPos = ((hor ? e.clientX : e.clientY) - ref.current.getBoundingClientRect()[hor ? "left" : "top"] + rangeMin) / scale;
+    let startPos = ((hor ? e.clientX : e.clientY) - ref.current.getBoundingClientRect()[hor ? "left" : "top"] + rangeMin - 0.5) / scale;
     const startCenter = props.center?.() ?? center;
     if (!highlightArea || !inInterval(startPos, highlightArea)) startPos = void 0;
     const onMouseMove = (e2) => {
       if (ref.current === null || props.onSetCenter === void 0) return;
-      const c = ((hor ? e2.clientX : e2.clientY) - ref.current.getBoundingClientRect()[hor ? "left" : "top"] + rangeMin) / scale;
+      const c = ((hor ? e2.clientX : e2.clientY) - ref.current.getBoundingClientRect()[hor ? "left" : "top"] + rangeMin - 0.5) / scale;
       if (startPos === void 0) {
         props.onSetCenter(c);
       } else {
@@ -18661,9 +18668,7 @@ function RulerAxis(props) {
       if (!cursorPos2.in(rect)) setForceOverview(false);
     };
     mouseDown.current = true;
-    if (startPos === void 0) {
-      onMouseMove(e);
-    }
+    if (startPos === void 0) onMouseMove(e);
     captureMouseEvents(e, onMouseMove, onMouseUp);
   });
   return /* @__PURE__ */ jsxRuntimeExports.jsx(
@@ -18771,7 +18776,18 @@ function CursorOverlay({ cursorGroup, cursorPos: directCursorPos, transform }) {
     height: "100%",
     pointerEvents: "none"
   };
-  return /* @__PURE__ */ jsxRuntimeExports.jsx("svg", { style: svgStyle, children: /* @__PURE__ */ jsxRuntimeExports.jsx("rect", { x: cursorPos.x, y: cursorPos.y, width: 3, height: 3, fill: "white", stroke: "grey", strokeWidth: 1 }) });
+  return /* @__PURE__ */ jsxRuntimeExports.jsx("svg", { style: svgStyle, children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+    "rect",
+    {
+      x: cursorPos.x - 1.5,
+      y: cursorPos.y - 1.5,
+      width: 3,
+      height: 3,
+      fill: "white",
+      stroke: "grey",
+      strokeWidth: 1
+    }
+  ) });
 }
 function WidgetLoadingBar() {
   let { loading } = useResourceLoading();

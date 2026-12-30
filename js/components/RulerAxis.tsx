@@ -153,14 +153,16 @@ export default function RulerAxis(props: AxisRulerProps) {
 
     const skipIntervals = new Array<Interval>();
 
+    console.log(domainMin - rangeMin, domainMin, rangeMin, scale, axisSize);
     const firstTickPos = (domainMin - rangeMin) * scale;
+    const firstLabelValue = Math.round(domainMin) !== domainMin ? Math.floor(domainMin + 0.5) : domainMin;
     const firstLabel = (
       <TickLabel
         className={"BoundariesLabelTick"}
         length={thickness}
         tickLength={1}
         horizontal={hor}
-        label={domainMin.toString()}
+        label={firstLabelValue.toString()}
         labelAnchor={"after"}
         pos={firstTickPos}
       />
@@ -174,13 +176,14 @@ export default function RulerAxis(props: AxisRulerProps) {
     }
 
     const endTickPos = (domainMax - rangeMin) * scale;
+    const endLabelValue = Math.round(domainMax) !== domainMax ? Math.ceil(domainMax + 0.5) : domainMax;
     const endLabel = (
       <TickLabel
         className={"BoundariesLabelTick"}
         length={thickness}
         tickLength={1}
         horizontal={hor}
-        label={domainMax.toString()}
+        label={endLabelValue.toString()}
         labelAnchor={"before"}
         pos={endTickPos}
       />
@@ -336,7 +339,8 @@ export default function RulerAxis(props: AxisRulerProps) {
     if (ref.current === null || props.onSetCenter === undefined || !forceOverview) return;
 
     let startPos: number | undefined =
-      ((hor ? e.clientX : e.clientY) - ref.current.getBoundingClientRect()[hor ? "left" : "top"] + rangeMin) / scale;
+      ((hor ? e.clientX : e.clientY) - ref.current.getBoundingClientRect()[hor ? "left" : "top"] + rangeMin - 0.5) /
+      scale;
     const startCenter = props.center?.() ?? center;
 
     if (!highlightArea || !inInterval(startPos, highlightArea)) startPos = undefined;
@@ -344,7 +348,8 @@ export default function RulerAxis(props: AxisRulerProps) {
     const onMouseMove = (e: MouseEvent) => {
       if (ref.current === null || props.onSetCenter === undefined) return;
       const c =
-        ((hor ? e.clientX : e.clientY) - ref.current.getBoundingClientRect()[hor ? "left" : "top"] + rangeMin) / scale;
+        ((hor ? e.clientX : e.clientY) - ref.current.getBoundingClientRect()[hor ? "left" : "top"] + rangeMin - 0.5) /
+        scale;
       if (startPos === undefined) {
         props.onSetCenter(c);
       } else {
@@ -362,9 +367,8 @@ export default function RulerAxis(props: AxisRulerProps) {
     };
 
     mouseDown.current = true;
-    if (startPos === undefined) {
-      onMouseMove(e);
-    }
+    if (startPos === undefined) onMouseMove(e);
+
     captureMouseEvents(e, onMouseMove, onMouseUp);
   });
 

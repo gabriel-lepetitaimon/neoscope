@@ -20,6 +20,7 @@ export function useZoomTransform(
   maxScale: number,
   sceneOuterRect?: Rect,
   syncGroup?: string | number | null,
+  shiftByHalfAPixel: boolean = false,
 ): [ZoomAreaState, ZoomAreaController, (node: HTMLElement | null) => void] {
   const [, redraw] = useReducer((c) => c + 1, 0);
   const instanceSymbolRef = useRef<symbol>(Symbol("zoom-view"));
@@ -45,6 +46,10 @@ export function useZoomTransform(
   const controller = controllerRef.current;
 
   // Initial synchronisation + subscription upon syncGroup change
+  if (shiftByHalfAPixel) {
+    sceneDomain = sceneDomain.translate(-0.5);
+    if (sceneOuterRect) sceneOuterRect = sceneOuterRect.translate(-0.5);
+  }
   useEffect(() => {
     if (syncGroup == null) return;
 
@@ -583,6 +588,7 @@ export class ZoomAreaState {
   }
 
   view2scene(p: Point): Point {
+    console.log(p, this.zoomArea.viewSize.divide(2), this.scale, this.center);
     return p.subtract(this.zoomArea.viewSize.divide(2)).divide(this.scale).add(this.center);
   }
 

@@ -31,7 +31,15 @@ export default function CursorOverlay({ cursorGroup, cursorPos: directCursorPos,
 
   return (
     <svg style={svgStyle}>
-      <rect x={cursorPos.x} y={cursorPos.y} width={3} height={3} fill="white" stroke="grey" strokeWidth={1} />
+      <rect
+        x={cursorPos.x - 1.5}
+        y={cursorPos.y - 1.5}
+        width={3}
+        height={3}
+        fill="white"
+        stroke="grey"
+        strokeWidth={1}
+      />
     </svg>
   );
 }
